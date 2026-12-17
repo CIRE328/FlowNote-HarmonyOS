@@ -1,0 +1,280 @@
+// CommonComponents.ets
+// 复用型 UI 组件：状态标签、章节标题、空状态。
+
+import { Theme } from './Theme';
+import { NoteItem, VerifyState, MediaType } from '../model/DataModels';
+
+// 校验状态标签：已核对/已修正/待确认/未核对
+@Component
+export struct VerifyTag {
+  @Prop state: VerifyState;
+
+  build() {
+    Text(this.label())
+      .fontSize(Theme.FS_TINY)
+      .fontColor(this.color())
+      .backgroundColor(this.bg())
+      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+      .borderRadius(10)
+  }
+
+  private label(): string {
+    if (this.state === VerifyState.CONFIRMED) {
+      return '已核对';
+    }
+    if (this.state === VerifyState.CORRECTED) {
+      return '已修正';
+    }
+    if (this.state === VerifyState.DOUBT) {
+      return '待确认';
+    }
+    return '未核对';
+  }
+
+  private color(): string {
+    if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
+      return Theme.SUCCESS;
+    }
+    if (this.state === VerifyState.DOUBT) {
+      return Theme.WARNING;
+    }
+    return Theme.TEXT_HINT;
+  }
+
+  private bg(): string {
+    if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
+      return '#E8F5E9';
+    }
+    if (this.state === VerifyState.DOUBT) {
+      return '#FFF3E0';
+    }
+    return '#F5F5F5';
+  }
+}
+
+// 卡片式小标题
+@Component
+export struct SectionTitle {
+  @Prop title: string;
+  @Prop subtitle: string;
+
+  build() {
+    Column() {
+      Text(this.title)
+        .fontSize(Theme.FS_H2)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+        .textAlign(TextAlign.Start)
+      if (this.subtitle.length > 0) {
+        Text(this.subtitle)
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .textAlign(TextAlign.Start)
+          .margin({ top: 4 })
+      }
+    }
+    .width('100%')
+    .margin({ bottom: Theme.SP_MD })
+  }
+}
+
+// 单个笔记卡片：展示正文、时间码、来源标注、置信度、术语标签、校验状态、修正历史
+@Component
+export struct NoteCard {
+  @Prop note: NoteItem;
+  @Prop index: number;
+  @Prop inDb: boolean = false;         // 是否已进入「已确认记录数据库」
+  @Prop sceneLabel: string = '课堂';   // 需求 4：课堂 / 课下
+  onConfirm?: () => void;
+  onCorrect?: () => void;
+  onRevoke?: () => void;      // 撤销入库（用户可控）
+  onOpenImage?: () => void;   // 点击图片查看大图
+  onSpeak?: () => void;       // 朗读这条笔记（TTS）
+  onDoubt?: () => void;       // 结合画像主动发现疑难点（云端生成）
+  @State showHistory: boolean = false;
+
+  build() {
+    Column() {
+      Row() {
+        Text(`#${this.index + 1}  ${this.note.sourceLabel()}`)
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.PRIMARY)
+          .fontWeight(FontWeight.Medium)
+        Blank()
+        Text(this.sceneLabel)
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.ACCENT)
+          .backgroundColor(Theme.ACCENT_LIGHT)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(8)
+          .margin({ right: 6 })
+        Text(this.note.timeText())
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .margin({ right: 8 })
+        VerifyTag({ state: this.note.verify })
+      }
+      .width('100%')
+      .margin({ bottom: Theme.SP_SM })
+
+      // 真实素材展示：图片缩略图（可点击查看）/ 语音朗读入口
+      if (this.note.mediaType === MediaType.IMAGE && this.note.mediaUri.length > 0) {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          Image(this.note.mediaUri)
+            .width('100%')
+            .height(150)
+            .objectFit(ImageFit.Cover)
+            .borderRadius(8)
+          Text('点击查看')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Color.White)
+            .backgroundColor('#66000000')
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(4)
+            .margin({ right: 6, bottom: 6 })
+        }
+        .width('100%')
+        .borderRadius(8)
+        .onClick(() => { if (this.onOpenImage) { this.onOpenImage(); } })
+        .margin({ bottom: Theme.SP_SM })
+      }
+      if (this.note.mediaType === MediaType.AUDIO && this.note.mediaUri.length > 0) {
+        Row() {
+          Text('音频')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Color.White)
+            .backgroundColor(Theme.ACCENT)
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .borderRadius(10)
+          Text('▶ 朗读这条')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.PRIMARY)
+            .margin({ left: 8 })
+            .onClick(() => { if (this.onSpeak) { this.onSpeak(); } })
+        }
+        .width('100%')
+        .margin({ bottom: Theme.SP_SM })
+      }
+
+      Text(this.note.text)
+        .fontSize(Theme.FS_BODY)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+        .textAlign(TextAlign.Start)
+
+      // 术语 / 实体标签：由端侧 NLP 分词与实体抽取产出
+      if (this.note.hasTags()) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.note.tagList(), (tag: string, i: number) => {
+            Text(tag)
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.ACCENT)
+              .backgroundColor(Theme.ACCENT_LIGHT)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(4)
+              .margin({ right: 6, bottom: 4 })
+          }, (tag: string, i: number) => tag + '_' + i.toString())
+        }
+        .width('100%')
+        .margin({ top: 6 })
+      }
+
+      Row() {
+        Text(`来源：${this.note.sourceRef}`)
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_SECONDARY)
+        Blank()
+        Text(`置信度 ${this.note.confidencePercent()}%`)
+          .fontSize(Theme.FS_TINY)
+          .fontColor(this.note.confidence >= 0.75 ? Theme.SUCCESS : Theme.WARNING)
+      }
+      .width('100%')
+      .margin({ top: Theme.SP_SM })
+
+      // 修正留痕
+      if (this.note.hasHistory()) {
+        Row() {
+          Text(`已修正 ${this.note.historyLines().length} 次`)
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.SUCCESS)
+          Text(this.showHistory ? '收起' : '查看')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.PRIMARY)
+            .margin({ left: 6 })
+        }
+        .width('100%')
+        .margin({ top: 6 })
+        .onClick(() => { this.showHistory = !this.showHistory; })
+
+        if (this.showHistory) {
+          Column() {
+            ForEach(this.note.historyLines(), (line: string, i: number) => {
+              Text(line)
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.TEXT_SECONDARY)
+                .width('100%')
+                .margin({ top: 2 })
+            }, (line: string, i: number) => i.toString() + '_' + line)
+          }
+          .width('100%')
+          .padding(Theme.SP_SM)
+          .backgroundColor(Theme.BG)
+          .borderRadius(6)
+          .margin({ top: 4 })
+        }
+      }
+
+      // 需求 5：每条记录都保留「确认无误 / 我要修正」，去掉「核对提示」
+      Row() {
+        Button(this.inDb ? '确认无误（已入库）' : '确认无误并入库')
+          .fontSize(Theme.FS_TINY)
+          .height(28)
+          .layoutWeight(1)
+          .backgroundColor(this.inDb ? Theme.TEXT_HINT : Theme.SUCCESS)
+          .onClick(() => { if (this.onConfirm) { this.onConfirm(); } })
+        Blank().width(8)
+        Button('我要修正')
+          .fontSize(Theme.FS_TINY)
+          .height(28)
+          .layoutWeight(1)
+          .backgroundColor(Theme.WARNING)
+          .onClick(() => { if (this.onCorrect) { this.onCorrect(); } })
+      }
+      .width('100%')
+      .margin({ top: Theme.SP_SM })
+
+      if (this.inDb) {
+        Row() {
+          Text('✓ 已进入数据库，参与用户画像')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.SUCCESS)
+            .layoutWeight(1)
+          Text('撤销入库')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.PRIMARY)
+            .onClick(() => { if (this.onRevoke) { this.onRevoke(); } })
+        }
+        .width('100%')
+        .margin({ top: 6 })
+      }
+
+      // AI 主动发现疑难点：结合用户画像，由云端生成、用户确认
+      Button('结合画像找疑点')
+        .fontSize(Theme.FS_TINY)
+        .height(30)
+        .width('100%')
+        .backgroundColor(Theme.ACCENT_LIGHT)
+        .fontColor(Theme.ACCENT)
+        .onClick(() => { if (this.onDoubt) { this.onDoubt(); } })
+        .margin({ top: Theme.SP_SM })
+    }
+    .width('100%')
+    .padding(Theme.SP_MD)
+    .backgroundColor(Theme.CARD)
+    .borderRadius(12)
+    .border({ width: 1, color: Theme.DIVIDER })
+    .margin({ bottom: Theme.SP_MD })
+  }
+}

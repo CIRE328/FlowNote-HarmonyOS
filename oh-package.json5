@@ -1,0 +1,11 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "flownote",
+  "version": "1.0.0",
+  "description": "接力式 AI 学习流 - HarmonyOS NEXT 参赛作品",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

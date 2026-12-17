@@ -1,0 +1,833 @@
+// CapturePage.ets
+// 环节 1：课堂采集（全部使用真实设备与端侧 AI 能力，无文字模拟）
+//   · 拍照 / 相册选图 -> 华为端侧 OCR 识别板书文字 -> 生成笔记
+//   · 语音采集       -> 华为端侧语音识别实时转写 -> 生成笔记
+// 识别与采集均调用系统真实 API；失败时给出明确提示，不做假数据填充。
+
+import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
+         StudyScene, SceneUtil } from '../model/DataModels';
+import { StorageService } from '../model/StorageService';
+import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
+import { DeviceService } from '../model/DeviceService';
+import { DeviceTypeService } from '../model/DeviceTypeService';
+import { AICapabilityService, SpeechSession } from '../model/AICapabilityService';
+import { DocumentParseService } from '../model/DocumentParseService';
+import { MediaImportService } from '../model/MediaImportService';
+import { CloudLLMService } from '../model/CloudLLMService';
+import { LLMConfigService } from '../model/LLMConfigService';
+import { Theme } from '../components/Theme';
+import { SectionTitle } from '../components/CommonComponents';
+import { HandwritingBoard } from '../components/HandwritingBoard';
+import { formatTime } from '../model/DataModels';
+import { promptAction } from '@kit.ArkUI';
+
+@Component
+export struct CapturePage {
+  @StorageLink('flownote_sessions') sessions: StudySession[] = [];
+  @StorageLink('flownote_active_id') activeId: string = '';
+  @State busy: boolean = false;          // 拍照/选图识别中
+  @State busyText: string = '';
+  @State voiceActive: boolean = false;   // 语音识别进行中
+  @State voiceText: string = '';         // 实时转写文本
+  @State lastImageUri: string = '';
+  @State doubtText: string = '';
+  @State elapsedMs: number = 0;
+  @State showHandwriting: boolean = false;
+  @State translateEnabled: boolean = false;   // 采集后自动翻译（走云端大模型）
+  @State targetLang: string = 'en';           // 'en'=中→英, 'zh'=英→中
+  @State importBusy: boolean = false;         // 文档/音视频解析中
+  @State importBusyText: string = '';
+  onGoNotes?: () => void;
+
+  private speech: SpeechSession | null = null;
+  private timerId: number = -1;
+  // 会话列表被清空时的占位会话：用户此时采集会先把它落盘成真实会话
+  private emptySession: StudySession | null = null;
+
+  // 课堂计时：以会话创建时间为起点，作为所有笔记的时间轴基准
+  aboutToAppear(): void {
+    this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
+    this.timerId = setInterval(() => {
+      this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
+    }, 1000);
+  }
+
+  aboutToDisappear(): void {
+    if (this.timerId !== -1) {
+      clearInterval(this.timerId);
+      this.timerId = -1;
+    }
+    if (this.speech !== null) {
+      this.speech.stop();
+      this.speech = null;
+    }
+  }
+
+  private currentSession(): StudySession {
+    for (const session of this.sessions) {
+      if (session.id === this.activeId) {
+        return session;
+      }
+    }
+    if (this.sessions.length === 0) {
+      // 清除数据后会话为空：复用同一个占位会话，避免界面读取 undefined，
+      // 也保证用户在采集页切换的「课堂内/课下」场景能带到新会话里。
+      if (this.emptySession === null) {
+        this.emptySession = new StudySession(
+          's_' + Date.now().toString(),
+          '新学习会话', '', Date.now(),
+          DeviceTypeService.categoryLabel(DeviceTypeService.detect().autoCategory));
+      }
+      return this.emptySession;
+    }
+    return this.sessions[0];
+  }
+
+  // 写入前确保存在真实会话：会话列表为空时把占位会话落盘
+  private ensureSession(): StudySession {
+    const session: StudySession = this.currentSession();
+    if (this.sessions.length === 0) {
+      this.emptySession = null;
+      this.sessions = [session];
+      this.activeId = session.id;
+      StorageService.saveSessions(this.sessions);
+    }
+    return session;
+  }
+
+  // 统一把一条笔记写入当前会话并持久化
+  private commitNote(note: NoteItem): void {
+    const session: StudySession = this.ensureSession();
+    // 相对会话开始的时间戳：多模态时间轴对齐的基准
+    const offset: number = Math.max(0, Date.now() - session.createdAt);
+    note.timestamp = offset;
+    // 来源标注追加时间码，便于在笔记页按时间轴定位
+    note.sourceRef = note.sourceRef + ' · ' + formatTime(offset);
+    session.notes.push(note);
+    this.sessions = [...this.sessions];   // 触发响应式刷新
+    StorageService.saveSessions(this.sessions);
+    // 开启翻译时，对非译文笔记异步生成译文（fire-and-forget，译文不会再次触发翻译）
+    if (this.translateEnabled && note.source !== NoteSource.TRANSLATION && note.text.trim().length > 0) {
+      this.translateText(note.text);
+    }
+  }
+
+  // 用云端大模型翻译一段文本，结果作为一条「待核对」译文笔记
+  private async translateText(text: string): Promise<void> {
+    try {
+      const config = await LLMConfigService.load();
+      const target: string = this.targetLang === 'en' ? '英语' : '中文';
+      const result = await CloudLLMService.translate(text, target, config);
+      if (result.ok && result.content.trim().length > 0) {
+        const translated: string = result.content.trim();
+        const note = new NoteItem(
+          'trans-' + Date.now().toString(),
+          translated,
+          NoteSource.TRANSLATION,
+          '云端翻译 · ' + this.targetLangLabel(),
+          0,
+          0.7
+        );
+        note.originalText = text;
+        note.verify = VerifyState.DOUBT;   // 云端生成，需核对
+        this.commitNote(note);
+        promptAction.showToast({ message: '已生成译文笔记', duration: 1800 });
+      } else {
+        promptAction.showToast({ message: '翻译失败：' + result.error, duration: 2600 });
+      }
+    } catch (error) {
+      console.warn('[FlowNote] translate error: ' + JSON.stringify(error));
+    }
+  }
+
+  private targetLangLabel(): string {
+    return this.targetLang === 'en' ? '中→英' : '英→中';
+  }
+
+  // ===== 课下采集：导入文档（PDF / DOCX / PPTX），端侧解析文字 =====
+  private async importDocument(): Promise<void> {
+    const picked = await DeviceService.pickDocument(getContext(this), [
+      'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
+    ]);
+    if (!picked.success) {
+      promptAction.showToast({ message: picked.message, duration: 2200 });
+      return;
+    }
+    const suffix: string = DeviceService.fileSuffix(picked.fileName);
+    if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx') {
+      promptAction.showToast({ message: '仅支持 PDF / Word / PPT 文档', duration: 2200 });
+      return;
+    }
+    this.importBusy = true;
+    this.importBusyText = '正在解析文档…';
+    let sandboxPath: string = '';
+    try {
+      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+    } catch (error) {
+      this.importBusy = false;
+      this.importBusyText = '';
+      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      return;
+    }
+    const result = await DocumentParseService.parse(sandboxPath, suffix);
+    this.importBusy = false;
+    this.importBusyText = '';
+
+    if (result.success && result.text.trim().length > 0) {
+      let text: string = result.text.trim();
+      if (text.length > 3000) {
+        text = text.substring(0, 3000) + '\n…（内容过长已截断，完整内容见原始文件）';
+      }
+      const note = new NoteItem(
+        'doc-' + Date.now().toString(),
+        text,
+        NoteSource.DOCUMENT,
+        '导入文档 · ' + picked.fileName + ' · 端侧解析',
+        0,
+        0.85
+      );
+      note.mediaUri = picked.uri;
+      note.mediaType = MediaType.DOCUMENT;
+      this.commitNote(note);
+      promptAction.showToast({ message: result.message + '，已加入笔记', duration: 2200 });
+    } else {
+      promptAction.showToast({ message: result.message, duration: 2600 });
+    }
+  }
+
+  // ===== 课下采集：导入音视频，提取元数据；音频可走云端转写 =====
+  private async importMedia(): Promise<void> {
+    const picked = await DeviceService.pickDocument(getContext(this), [
+      '音频|.mp3,.m4a,.wav,.aac,.flac', '视频|.mp4,.mov,.mkv'
+    ]);
+    if (!picked.success) {
+      promptAction.showToast({ message: picked.message, duration: 2200 });
+      return;
+    }
+    const suffix: string = DeviceService.fileSuffix(picked.fileName);
+    const isAudio: boolean = suffix === 'mp3' || suffix === 'm4a' || suffix === 'wav' ||
+      suffix === 'aac' || suffix === 'flac';
+    this.importBusy = true;
+    this.importBusyText = '正在读取媒体信息…';
+    let sandboxPath: string = '';
+    try {
+      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+    } catch (error) {
+      this.importBusy = false;
+      this.importBusyText = '';
+      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      return;
+    }
+
+    const meta = await MediaImportService.extractMetadata(sandboxPath);
+    if (!meta.success) {
+      this.importBusy = false;
+      this.importBusyText = '';
+      promptAction.showToast({ message: meta.message, duration: 2600 });
+      return;
+    }
+
+    // 先生成一条「媒体信息」笔记
+    const summary: string = MediaImportService.summarize(meta, picked.fileName);
+    const note = new NoteItem(
+      'media-' + Date.now().toString(),
+      summary,
+      NoteSource.MEDIA,
+      '导入音视频 · ' + picked.fileName,
+      0,
+      0.9
+    );
+    note.mediaUri = picked.uri;
+    note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
+    this.commitNote(note);
+
+    if (isAudio) {
+      // 音频：尝试走云端 /audio/transcriptions 转写内容
+      this.importBusyText = '正在云端转写音频…';
+      const config = await LLMConfigService.load();
+      const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
+      if (trans.ok && trans.content.trim().length > 0) {
+        const transNote = new NoteItem(
+          'media-asr-' + Date.now().toString(),
+          trans.content.trim(),
+          NoteSource.AUDIO,
+          '音频转写 · 云端生成 · ' + picked.fileName,
+          0,
+          0.7
+        );
+        transNote.mediaUri = picked.uri;
+        transNote.mediaType = MediaType.AUDIO;
+        transNote.verify = VerifyState.DOUBT;
+        this.commitNote(transNote);
+        promptAction.showToast({ message: '音频已转写并加入笔记', duration: 2200 });
+      } else {
+        promptAction.showToast({
+          message: '音频转写失败：' + trans.error + '（已保留媒体信息）',
+          duration: 3000
+        });
+      }
+    } else {
+      promptAction.showToast({ message: '视频已导入，内容转写需先抽音轨，当前不支持', duration: 2600 });
+    }
+    this.importBusy = false;
+    this.importBusyText = '';
+  }
+
+  // ===== 采集 1：拍照 + OCR =====
+  private async capturePhoto(): Promise<void> {
+    const result = await DeviceService.takePhoto(getContext(this));
+    if (!result.success) {
+      promptAction.showToast({ message: result.message, duration: 2200 });
+      return;
+    }
+    this.lastImageUri = result.uri;
+    await this.recognizeIntoNote(result.uri, '拍照');
+  }
+
+  // ===== 采集 2：相册选图 + OCR =====
+  private async pickAndRecognize(): Promise<void> {
+    const result = await DeviceService.pickFromGallery(getContext(this));
+    if (!result.success) {
+      promptAction.showToast({ message: result.message, duration: 2200 });
+      return;
+    }
+    this.lastImageUri = result.uri;
+    await this.recognizeIntoNote(result.uri, '相册选图');
+  }
+
+  // 图片 -> 端侧 OCR -> 笔记
+  private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
+    this.busy = true;
+    this.busyText = '正在识别文字…';
+    const ocr = await AICapabilityService.recognizeImage(uri);
+    this.busy = false;
+    this.busyText = '';
+
+    const recognized = ocr.success && ocr.text.trim().length > 0;
+    const text = recognized ? ocr.text.trim() : '（未识别到文字，可稍后在笔记中手动补充）';
+    const note = new NoteItem(
+      'ocr-' + Date.now().toString(),
+      text,
+      NoteSource.OCR,
+      origin + ' · 端侧OCR',
+      0,
+      recognized ? 0.9 : 0.4
+    );
+    note.mediaUri = uri;
+    note.mediaType = MediaType.IMAGE;
+    if (!recognized) {
+      note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
+    }
+    this.commitNote(note);
+    promptAction.showToast({
+      message: recognized ? '已识别并加入笔记' : (ocr.success ? '未识别到文字，已加入待补充' : ocr.message),
+      duration: 2400
+    });
+  }
+
+  // ===== 采集 3：语音 + 端侧实时转写 =====
+  private async toggleVoice(): Promise<void> {
+    if (!this.voiceActive) {
+      // 需要麦克风权限
+      const granted = await DeviceService.ensureMicPermission(getContext(this));
+      if (!granted) {
+        promptAction.showToast({ message: '未获得麦克风权限', duration: 2200 });
+        return;
+      }
+      const session = new SpeechSession();
+      const ok = await session.start((text: string) => {
+        this.voiceText = text;
+      });
+      if (!ok) {
+        promptAction.showToast({ message: '当前设备不支持端侧语音识别，请用拍照或选图采集', duration: 2800 });
+        return;
+      }
+      this.speech = session;
+      this.voiceActive = true;
+      this.voiceText = '';
+    } else {
+      await this.stopVoice();
+    }
+  }
+
+  private async stopVoice(): Promise<void> {
+    if (this.speech === null) {
+      return;
+    }
+    const text = await this.speech.stop();
+    this.speech = null;
+    this.voiceActive = false;
+
+    if (text.trim().length === 0) {
+      promptAction.showToast({ message: '未识别到语音内容', duration: 2200 });
+      this.voiceText = '';
+      return;
+    }
+    const note = new NoteItem(
+      'asr-' + Date.now().toString(),
+      text.trim(),
+      NoteSource.AUDIO,
+      '语音 · 端侧识别',
+      0,
+      0.92
+    );
+    this.commitNote(note);
+    this.voiceText = '';
+    promptAction.showToast({ message: '语音已转写并加入笔记', duration: 2200 });
+  }
+
+  // ===== 采集 4：手动记录存疑点（随时标记"没听懂"） =====
+  private addDoubtNote(): void {
+    const text = this.doubtText.trim();
+    if (text.length === 0) {
+      promptAction.showToast({ message: '请先写下没听懂的地方', duration: 1800 });
+      return;
+    }
+    const note = new NoteItem(
+      'doubt-' + Date.now().toString(),
+      text,
+      NoteSource.HANDWRITING,
+      '手动存疑',
+      0,
+      0.5
+    );
+    note.verify = VerifyState.DOUBT;
+    this.commitNote(note);
+    this.doubtText = '';
+    promptAction.showToast({ message: '已标记存疑，将在笔记中高亮', duration: 1800 });
+  }
+
+  // 保存手写批注为图片笔记
+  private saveHandwriting(uri: string): void {
+    this.showHandwriting = false;
+    this.lastImageUri = uri;
+    const note = new NoteItem(
+      'hw-' + Date.now().toString(),
+      '手写批注',
+      NoteSource.HANDWRITING,
+      '手写批注',
+      0,
+      0.95
+    );
+    note.mediaUri = uri;
+    note.mediaType = MediaType.IMAGE;
+    this.commitNote(note);
+    promptAction.showToast({ message: '手写批注已加入笔记', duration: 1800 });
+  }
+
+  // 最近 3 条采集（倒序），用于即时回显
+  private recentNotes(): NoteItem[] {
+    const notes = this.currentSession().notes;
+    const total = notes.length;
+    const result: NoteItem[] = [];
+    const start = total > 3 ? total - 3 : 0;
+    for (let i = total - 1; i >= start; i--) {
+      result.push(notes[i]);
+    }
+    return result;
+  }
+
+  // 本会话中图片类笔记数量
+  private imageCount(): number {
+    let count = 0;
+    for (const note of this.currentSession().notes) {
+      if (note.mediaType === MediaType.IMAGE) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  // 待确认（存疑/未核对）数量
+  private pendingCount(): number {
+    return this.currentSession().doubtCount();
+  }
+
+  build() {
+    Scroll() {
+      Column() {
+        SectionTitle({
+          title: '学习采集',
+          subtitle: '拍照/语音/文档/音视频采集 · 可选云端翻译 · 区分课堂与课下'
+        })
+
+        // 【需求 4】场景标记：整节会话统一为课堂 / 课下，笔记继承该场景
+        Column() {
+          Row() {
+            Text('本节场景')
+              .fontSize(Theme.FS_BODY)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Theme.TEXT)
+            Blank()
+            Text('影响画像与学习计划的课堂内外建议')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+          }
+          .width('100%')
+          Row() {
+            this.sceneButton('课堂内', StudyScene.IN_CLASS)
+            Blank().width(10)
+            this.sceneButton('课下', StudyScene.AFTER_CLASS)
+          }
+          .width('100%')
+          .margin({ top: Theme.SP_SM })
+        }
+        .width('100%')
+        .padding(Theme.SP_MD)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(10)
+        .border({ width: 1, color: Theme.DIVIDER })
+        .margin({ bottom: Theme.SP_MD })
+
+        // 采集后翻译（可选，走云端大模型，课上/课下均可用）
+        Column() {
+          Row() {
+            Text('采集后翻译')
+              .fontSize(Theme.FS_BODY)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Theme.TEXT)
+            Blank()
+            Toggle({ type: ToggleType.Switch, isOn: this.translateEnabled })
+              .onChange((value: boolean) => { this.translateEnabled = value; })
+          }
+          .width('100%')
+          if (this.translateEnabled) {
+            Row() {
+              Text('目标语言')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT_SECONDARY)
+              Blank().width(10)
+              this.langButton('中→英', 'en')
+              Blank().width(8)
+              this.langButton('英→中', 'zh')
+            }
+            .width('100%')
+            .margin({ top: Theme.SP_SM })
+            Text('翻译由云端大模型生成，译文单独记为「待核对」笔记')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+              .margin({ top: Theme.SP_SM })
+          }
+        }
+        .width('100%')
+        .padding(Theme.SP_MD)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(10)
+        .border({ width: 1, color: Theme.DIVIDER })
+        .margin({ bottom: Theme.SP_MD })
+
+        // 课下导入：文档解析 + 音视频（仅课下场景）
+        if (this.currentSession().scene === StudyScene.AFTER_CLASS) {
+          Column() {
+            Row() {
+              Text('课下导入')
+                .fontSize(Theme.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Theme.TEXT)
+              Blank()
+              if (this.importBusy) {
+                Text(this.importBusyText)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.PRIMARY)
+              }
+            }
+            .width('100%')
+            Row() {
+              Button('导入文档')
+                .fontSize(Theme.FS_SMALL)
+                .layoutWeight(1)
+                .height(42)
+                .backgroundColor(Theme.CARD)
+                .fontColor(Theme.PRIMARY)
+                .border({ width: 1, color: Theme.PRIMARY })
+                .enabled(!this.importBusy && !this.busy && !this.voiceActive)
+                .onClick(() => { this.importDocument(); })
+              Blank().width(10)
+              Button('导入音视频')
+                .fontSize(Theme.FS_SMALL)
+                .layoutWeight(1)
+                .height(42)
+                .backgroundColor(Theme.CARD)
+                .fontColor(Theme.PRIMARY)
+                .border({ width: 1, color: Theme.PRIMARY })
+                .enabled(!this.importBusy && !this.busy && !this.voiceActive)
+                .onClick(() => { this.importMedia(); })
+            }
+            .width('100%')
+            .margin({ top: Theme.SP_SM })
+            Text('文档（PDF/Word/PPT）端侧解析文字；音频可走云端转写，视频仅提取媒体信息')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+              .margin({ top: Theme.SP_SM })
+          }
+          .width('100%')
+          .padding(Theme.SP_LG)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(12)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 本节概览（含课堂时长，作为时间轴基准）
+        Row() {
+          this.statItem('课堂时长', formatTime(this.elapsedMs), Theme.PRIMARY)
+          this.statItem('采集', this.currentSession().noteCount().toString(), Theme.TEXT)
+          this.statItem('待确认', this.pendingCount().toString(), Theme.WARNING)
+          this.statItem('图片', this.imageCount().toString(), Theme.ACCENT)
+        }
+        .width('100%')
+        .padding({ top: Theme.SP_MD, bottom: Theme.SP_MD })
+        .backgroundColor(Theme.CARD)
+        .borderRadius(10)
+        .margin({ bottom: Theme.SP_MD })
+
+        // 采集操作
+        Column() {
+          Button(this.busy ? this.busyText : '拍照识别板书')
+            .width('100%')
+            .height(46)
+            .fontSize(Theme.FS_BODY)
+            .backgroundColor(Theme.PRIMARY)
+            .enabled(!this.busy && !this.voiceActive)
+            .onClick(() => { this.capturePhoto(); })
+            .margin({ bottom: Theme.SP_MD })
+
+          Row() {
+            Button('相册选图')
+              .fontSize(Theme.FS_SMALL)
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor(Theme.CARD)
+              .fontColor(Theme.PRIMARY)
+              .border({ width: 1, color: Theme.PRIMARY })
+              .enabled(!this.busy && !this.voiceActive)
+              .onClick(() => { this.pickAndRecognize(); })
+            Blank().width(10)
+            Button(this.voiceActive ? '结束语音' : '语音转写')
+              .fontSize(Theme.FS_SMALL)
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor(this.voiceActive ? Theme.DANGER : Theme.ACCENT)
+              .enabled(!this.busy)
+              .onClick(() => { this.toggleVoice(); })
+          }
+          .width('100%')
+
+          Button('手写批注')
+            .width('100%')
+            .height(42)
+            .fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.CARD)
+            .fontColor(Theme.PRIMARY)
+            .border({ width: 1, color: Theme.PRIMARY })
+            .enabled(!this.busy && !this.voiceActive)
+            .onClick(() => { this.showHandwriting = true; })
+            .margin({ top: Theme.SP_SM })
+          if (this.voiceActive) {
+            Row() {
+              LoadingProgress().width(16).height(16).color(Theme.ACCENT)
+              Text(this.voiceText.length > 0 ? this.voiceText : '正在聆听…')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT)
+                .layoutWeight(1)
+                .margin({ left: 8 })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .padding(Theme.SP_MD)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .borderRadius(8)
+            .margin({ top: Theme.SP_MD })
+          }
+
+          // 识别中的加载态
+          if (this.busy) {
+            Row() {
+              LoadingProgress().width(16).height(16).color(Theme.PRIMARY)
+              Text('端侧 AI 识别中…')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT_SECONDARY)
+                .margin({ left: 8 })
+            }
+            .width('100%')
+            .padding({ top: Theme.SP_SM })
+          }
+
+          // 最近采集图片预览
+          if (this.lastImageUri.length > 0 && !this.voiceActive) {
+            Image(this.lastImageUri)
+              .width('100%')
+              .height(150)
+              .objectFit(ImageFit.Cover)
+              .borderRadius(8)
+              .margin({ top: Theme.SP_MD })
+          }
+        }
+        .width('100%')
+        .padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(12)
+        .margin({ bottom: Theme.SP_MD })
+
+        // 存疑点：随时记下没听懂的地方
+        Column() {
+          Row() {
+            Text('记下没听懂的点')
+              .fontSize(Theme.FS_BODY)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Theme.TEXT)
+            Blank()
+            Text(this.pendingCount().toString() + ' 条待确认')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.WARNING)
+          }
+          .width('100%')
+          .margin({ bottom: Theme.SP_SM })
+
+          Row() {
+            TextInput({ placeholder: '例如：为什么这里要取极限？', text: this.doubtText })
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(Theme.FS_SMALL)
+              .backgroundColor(Theme.BG)
+              .onChange((value: string) => { this.doubtText = value; })
+            Button('标记存疑')
+              .fontSize(Theme.FS_SMALL)
+              .height(40)
+              .backgroundColor(Theme.WARNING)
+              .margin({ left: Theme.SP_SM })
+              .onClick(() => { this.addDoubtNote(); })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(12)
+        .margin({ bottom: Theme.SP_MD })
+
+        // 最近采集回显
+        if (this.currentSession().noteCount() > 0) {
+          Column() {
+            Row() {
+              Text('最近采集')
+                .fontSize(Theme.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Theme.TEXT)
+              Blank()
+              Text('全部 →')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.PRIMARY)
+                .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
+            }
+            .width('100%')
+            .margin({ bottom: Theme.SP_SM })
+
+            ForEach(this.recentNotes(), (note: NoteItem, index: number) => {
+              Row() {
+                Text(note.sourceLabel())
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(note.verify === VerifyState.DOUBT ? Theme.WARNING : Theme.PRIMARY)
+                  .backgroundColor(note.verify === VerifyState.DOUBT ? '#FFF3E0' : Theme.PRIMARY_LIGHT)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .borderRadius(6)
+                Text(note.text)
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                  .margin({ left: 8 })
+              }
+              .width('100%')
+              .padding({ top: 6, bottom: 6 })
+              .border({ width: { bottom: 0.5 }, color: Theme.DIVIDER })
+            }, (note: NoteItem, index: number) => note.id)
+          }
+          .width('100%')
+          .padding(Theme.SP_LG)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(12)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 采集进度与下一步
+        Row() {
+          Text(`本节已采集 ${this.currentSession().noteCount()} 条`)
+            .fontSize(Theme.FS_BODY)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Theme.TEXT)
+          Blank()
+          Text('下一步：逐条确认入库 →')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.PRIMARY)
+            .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(Theme.SP_LG)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Theme.BG)
+    .bindContentCover($$this.showHandwriting, this.handwritingCover())
+  }
+
+  @Builder
+  handwritingCover() {
+    HandwritingBoard({
+      onSave: (uri: string) => { this.saveHandwriting(uri); },
+      onCancel: () => { this.showHandwriting = false; }
+    })
+  }
+
+  // 切换场景并持久化（需求 4）
+  private setScene(scene: string): void {
+    const session: StudySession = this.currentSession();
+    session.scene = scene;
+    this.sessions = [...this.sessions];
+    StorageService.saveSessions(this.sessions);
+    // 场景变化会影响画像的场景维度，刷新快照
+    ProfileSnapshotStore.refresh(this.sessions);
+    promptAction.showToast({ message: '本节已标记为：' + SceneUtil.label(scene), duration: 1600 });
+  }
+
+  @Builder
+  sceneButton(label: string, value: string) {
+    Button(label)
+      .fontSize(Theme.FS_SMALL)
+      .height(36)
+      .layoutWeight(1)
+      .backgroundColor(this.currentSession().scene === value ? Theme.PRIMARY : Theme.CARD)
+      .fontColor(this.currentSession().scene === value ? Color.White : Theme.TEXT_SECONDARY)
+      .border({ width: 1, color: this.currentSession().scene === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .onClick(() => { this.setScene(value); })
+  }
+
+  @Builder
+  langButton(label: string, value: string) {
+    Button(label)
+      .fontSize(Theme.FS_SMALL)
+      .height(32)
+      .layoutWeight(1)
+      .backgroundColor(this.targetLang === value ? Theme.PRIMARY : Theme.CARD)
+      .fontColor(this.targetLang === value ? Color.White : Theme.TEXT_SECONDARY)
+      .border({ width: 1, color: this.targetLang === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .onClick(() => { this.targetLang = value; })
+  }
+
+  @Builder
+  statItem(label: string, value: string, color: string) {
+    Column() {
+      Text(value)
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(color)
+      Text(label)
+        .fontSize(Theme.FS_TINY)
+        .fontColor(Theme.TEXT_SECONDARY)
+        .margin({ top: 2 })
+    }
+    .layoutWeight(1)
+  }
+}

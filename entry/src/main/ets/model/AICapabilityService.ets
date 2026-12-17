@@ -1,0 +1,228 @@
+// AICapabilityService.ets
+// 华为端侧 AI 能力封装：文字识别（OCR）+ 语音识别（ASR）。
+//
+// 【为什么用它 / 与小艺的关系】
+// Core Vision Kit 与 Core Speech Kit 是 HarmonyOS 系统级端侧 AI 能力，
+// 与小艺共用同一套端侧推理引擎。特点是：离线运行、数据不出设备、无需 API Key，
+// 直接回应赛题"数据诚实 / 隐私可控 / AI 贡献清晰"的要求。
+// 若要让"对小艺说一句话就唤起本应用"，需要另走意图框架（Intents Kit），
+// 且仅支持预置意图并需在 AGC 提交审核——本工程在"关于"页如实说明这一边界。
+//
+// 【API 依据】均已对照本机 HMS SDK（API 26）的 .d.ts 核实：
+//   @kit.CoreVisionKit : textRecognition.init() / recognizeText(visionInfo, config?)
+//                        VisionInfo{ pixelMap }、TextRecognitionResult{ value, blocks }
+//   @kit.CoreSpeechKit : speechRecognizer.createEngine({ language:'zh-CN', online:1 })
+//                        engine.setListener(RecognitionListener) / startListening(StartParams)
+//                        engine.cancel(sessionId) / shutdown()
+//                        注意 online: 1 表示「离线模式」（当前仅支持离线，端侧识别）
+//
+// 【可用性】端侧模型依赖真机；模拟器可能不支持，调用失败时返回失败态由 UI 提示。
+
+import { textRecognition } from '@kit.CoreVisionKit';
+import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { image } from '@kit.ImageKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+
+export interface OcrResult {
+  success: boolean;
+  text: string;
+  message: string;
+}
+
+export class AICapabilityService {
+  private static ocrReady: boolean = false;
+
+  // OCR 服务初始化（幂等）。失败不阻断，recognizeText 内部可能仍可自动初始化。
+  private static async ensureOcr(): Promise<void> {
+    if (AICapabilityService.ocrReady) {
+      return;
+    }
+    try {
+      await textRecognition.init();
+      AICapabilityService.ocrReady = true;
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] OCR init failed: ${e.code}`);
+    }
+  }
+
+  // 识别图片（uri 来自 cameraPicker / PhotoViewPicker）中的文字
+  static async recognizeImage(uri: string): Promise<OcrResult> {
+    await AICapabilityService.ensureOcr();
+    let file: fileIo.File | null = null;
+    let source: image.ImageSource | null = null;
+    let pixelMap: image.PixelMap | null = null;
+    try {
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      source = image.createImageSource(file.fd);
+      pixelMap = await source.createPixelMap();
+      const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
+      const config: textRecognition.TextRecognitionConfiguration = {
+        isDirectionDetectionSupported: false
+      };
+      const result: textRecognition.TextRecognitionResult =
+        await textRecognition.recognizeText(visionInfo, config);
+      const text: string = result.value !== undefined ? result.value : '';
+      return { success: true, text: text, message: '识别成功' };
+    } catch (error) {
+      const e = error as BusinessError;
+      return { success: false, text: '', message: '端侧 OCR 不可用：' + e.message };
+    } finally {
+      if (pixelMap !== null) {
+        try { await pixelMap.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (source !== null) {
+        try { await source.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (file !== null) {
+        try { fileIo.closeSync(file); } catch (e) { /* 忽略释放异常 */ }
+      }
+    }
+  }
+}
+
+// 一次语音识别会话：封装引擎生命周期与实时转写文本
+export class SpeechSession {
+  private engine: speechRecognizer.SpeechRecognitionEngine | null = null;
+  private sessionId: string = '';
+  private collected: string = '';
+
+  isActive(): boolean {
+    return this.engine !== null;
+  }
+
+  // 开始识别。onUpdate 会在每次识别结果更新时回调（含中间结果）
+  async start(onUpdate: (text: string) => void): Promise<boolean> {
+    try {
+      // online: 1 = 离线（端侧）模式，当前仅支持离线
+      const engine = await speechRecognizer.createEngine({ language: 'zh-CN', online: 1 });
+      this.engine = engine;
+      this.sessionId = 'flownote_' + Date.now().toString();
+      this.collected = '';
+
+      const listener: speechRecognizer.RecognitionListener = {
+        onStart: (sessionId: string, eventMessage: string): void => {
+          // 识别已开始
+        },
+        onEvent: (sessionId: string, eventCode: number, eventMessage: string): void => {
+          // 事件通知，此处无需处理
+        },
+        onResult: (sessionId: string, result: speechRecognizer.SpeechRecognitionResult): void => {
+          if (result.isFinal) {
+            this.collected = this.collected + result.result;
+            onUpdate(this.collected);
+          } else {
+            // 中间结果：叠加在已确认文本之后实时展示
+            onUpdate(this.collected + result.result);
+          }
+        },
+        onComplete: (sessionId: string, eventMessage: string): void => {
+          // 识别自然结束
+        },
+        onError: (sessionId: string, errorCode: number, errorMessage: string): void => {
+          console.warn(`[FlowNote] ASR error: ${errorCode}, ${errorMessage}`);
+        }
+      };
+      engine.setListener(listener);
+
+      const params: speechRecognizer.StartParams = {
+        sessionId: this.sessionId,
+        audioInfo: {
+          audioType: 'pcm',
+          sampleRate: 16000,
+          soundChannel: 1,
+          sampleBit: 16
+        }
+      };
+      engine.startListening(params);
+      return true;
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] ASR start failed: ${e.code}, ${e.message}`);
+      this.engine = null;
+      return false;
+    }
+  }
+
+  // 停止并返回已累积的转写文本
+  async stop(): Promise<string> {
+    const text: string = this.collected;
+    try {
+      if (this.engine !== null) {
+        this.engine.cancel(this.sessionId);
+        this.engine.shutdown();
+      }
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] ASR stop failed: ${e.code}`);
+    }
+    this.engine = null;
+    return text;
+  }
+}
+
+// 文本朗读：把笔记内容读出来（端侧 TTS，离线）
+export class TtsReader {
+  private engine: textToSpeech.TextToSpeechEngine | null = null;
+
+  private async ensureEngine(): Promise<textToSpeech.TextToSpeechEngine | null> {
+    if (this.engine !== null) {
+      return this.engine;
+    }
+    try {
+      const engine = await textToSpeech.createEngine({ language: 'zh-CN', person: 0, online: 1 });
+      const listener: textToSpeech.SpeakListener = {
+        onStart: (requestId: string, response: textToSpeech.StartResponse): void => {
+          // 开始播报
+        },
+        onComplete: (requestId: string, response: textToSpeech.CompleteResponse): void => {
+          // 播报完成
+        },
+        onStop: (requestId: string, response: textToSpeech.StopResponse): void => {
+          // 被停止
+        },
+        onError: (requestId: string, errorCode: number, errorMessage: string): void => {
+          console.warn(`[FlowNote] TTS error: ${errorCode}, ${errorMessage}`);
+        }
+      };
+      engine.setListener(listener);
+      this.engine = engine;
+      return engine;
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] TTS init failed: ${e.code}, ${e.message}`);
+      return null;
+    }
+  }
+
+  // 朗读一段文本；返回是否成功开始
+  async speak(text: string): Promise<boolean> {
+    if (text.length === 0) {
+      return false;
+    }
+    const engine = await this.ensureEngine();
+    if (engine === null) {
+      return false;
+    }
+    try {
+      engine.speak(text, { requestId: 'tts_' + Date.now().toString() });
+      return true;
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] TTS speak failed: ${e.code}`);
+      return false;
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.engine !== null) {
+      try {
+        this.engine.shutdown();
+      } catch (error) {
+        // 忽略释放异常
+      }
+      this.engine = null;
+    }
+  }
+}

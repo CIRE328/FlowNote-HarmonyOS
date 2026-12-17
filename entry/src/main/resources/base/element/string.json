@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "接力式 AI 学习流主模块"
+    },
+    {
+      "name": "ability_desc",
+      "value": "FlowNote 学习生产力应用"
+    },
+    {
+      "name": "ability_label",
+      "value": "接力学习"
+    },
+    {
+      "name": "mic_permission_reason",
+      "value": "用于录制课堂讲解音频，帮助你整理笔记与复习"
+    },
+    {
+      "name": "form_display_name",
+      "value": "复习提醒"
+    },
+    {
+      "name": "form_desc",
+      "value": "在桌面查看待复习内容，点击继续学习"
+    },
+    {
+      "name": "distributed_reason",
+      "value": "用于在手机、平板、电脑之间同步学习笔记与接力状态"
+    }
+  ]
+}

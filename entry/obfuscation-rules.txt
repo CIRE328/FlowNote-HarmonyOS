@@ -1,0 +1,3 @@
+-keep ./src/main/ets/**/*.ets
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
