@@ -8,7 +8,7 @@
 // 【需求 2 入口】页面提供「资料整理」按钮，跳转到「资料」页。
 // 【数据诚实】疑点建议仍标注「云端生成 / 端侧规则降级」；入库状态可见、可撤销。
 
-import { StudySession, NoteItem, VerifyState, SceneUtil } from '../model/DataModels';
+import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil } from '../model/DataModels';
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
@@ -37,6 +37,7 @@ export struct NotesPage {
   };
   @State doubtBusy: boolean = false;
   @State confirmBusy: boolean = false;
+  @State bilingualOnly: boolean = false;   // 原文-译文对照阅读模式
   // 接力恢复时下发的目标滚动位置，变化后自动滚动
   @StorageLink('flownote_pending_scroll') @Watch('onPendingScroll') pendingScroll: number = 0;
   // 设置页执行清除后自增，用于重新读取已确认入库记录
@@ -214,6 +215,18 @@ export struct NotesPage {
     return n;
   }
 
+  // 当前会话中带原文的译文笔记（用于原文-译文对照阅读）
+  private bilingualNotes(): NoteItem[] {
+    const result: NoteItem[] = [];
+    for (const note of this.currentSession().notes) {
+      if (note.source === NoteSource.TRANSLATION && note.originalText.length > 0 &&
+        note.originalText !== note.text) {
+        result.push(note);
+      }
+    }
+    return result;
+  }
+
   private previewImage(uri: string): void {
     if (uri.length > 0) {
       this.previewUri = uri;
@@ -293,25 +306,148 @@ export struct NotesPage {
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
-            .margin({ bottom: Theme.SP_LG })
+            .margin({ bottom: Theme.SP_MD })
 
-          // 笔记列表
-          ForEach(this.currentSession().notes, (note: NoteItem, index: number) => {
-            NoteCard({
-              note: note,
-              index: index,
-              inDb: this.isConfirmed(note.id),
-              sceneLabel: SceneUtil.label(this.currentSession().scene),
-              onConfirm: () => { this.confirmNote(note); },
-              onCorrect: () => this.openCorrection(note),
-              onRevoke: () => { this.revokeNote(note); },
-              onOpenImage: () => this.previewImage(note.mediaUri),
-              onSpeak: () => { this.speakNote(note); },
-              onDoubt: () => { this.discoverDoubts(note); }
-            })
-          }, (note: NoteItem) => note.id)
+          // 跨语言：原文-译文对照阅读模式
+          Row() {
+            Column() {
+              Text('原文-译文对照阅读')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT)
+              Text('将译文与对应原文并排对照（共 ' + this.bilingualNotes().length.toString() + ' 组）')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.TEXT_HINT)
+                .margin({ top: 2 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.bilingualOnly })
+              .onChange((isOn: boolean) => { this.bilingualOnly = isOn; })
+          }
+          .width('100%')
+          .padding(Theme.SP_MD)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(10)
+          .border({ width: 1, color: Theme.DIVIDER })
+          .margin({ bottom: Theme.SP_MD })
 
-          if (this.currentSession().noteCount() === 0) {
+          if (this.bilingualOnly) {
+            if (this.bilingualNotes().length === 0) {
+              Text('当前会话暂无译文笔记。可在「采集」页开启「采集后翻译」，或导入外文文档后开启翻译生成对照笔记。')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT_HINT)
+                .width('100%')
+                .margin({ top: Theme.SP_MD, bottom: Theme.SP_MD })
+            }
+            ForEach(this.bilingualNotes(), (note: NoteItem, index: number) => {
+              Column() {
+                Row() {
+                  Text('对照 #' + (index + 1).toString() + ' · ' + SceneUtil.label(this.currentSession().scene))
+                    .fontSize(Theme.FS_TINY)
+                    .fontColor(Theme.PRIMARY)
+                    .fontWeight(FontWeight.Medium)
+                  Blank()
+                  Text(note.verifyLabel())
+                    .fontSize(Theme.FS_TINY)
+                    .fontColor(Theme.WARNING)
+                }
+                .width('100%')
+                .margin({ bottom: Theme.SP_SM })
+
+                Row() {
+                  Column() {
+                    Text('原文')
+                      .fontSize(Theme.FS_TINY)
+                      .fontColor(Theme.TEXT_HINT)
+                    Text(note.originalText)
+                      .fontSize(Theme.FS_SMALL)
+                      .fontColor(Theme.TEXT)
+                      .width('100%')
+                      .margin({ top: 4 })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .padding(Theme.SP_SM)
+                  .backgroundColor(Theme.BG)
+                  .borderRadius(8)
+
+                  Blank().width(8)
+
+                  Column() {
+                    Text('译文（云端生成 · 待核对）')
+                      .fontSize(Theme.FS_TINY)
+                      .fontColor(Theme.TEXT_HINT)
+                    Text(note.text)
+                      .fontSize(Theme.FS_SMALL)
+                      .fontColor(Theme.TEXT)
+                      .width('100%')
+                      .margin({ top: 4 })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .padding(Theme.SP_SM)
+                  .backgroundColor(Theme.PRIMARY_LIGHT)
+                  .borderRadius(8)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+
+                Row() {
+                  Text('来源：' + note.sourceRef)
+                    .fontSize(Theme.FS_TINY)
+                    .fontColor(Theme.TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Text('置信度 ' + note.confidencePercent().toString() + '%')
+                    .fontSize(Theme.FS_TINY)
+                    .fontColor(Theme.WARNING)
+                }
+                .width('100%')
+                .margin({ top: Theme.SP_SM })
+
+                Row() {
+                  Button(this.isConfirmed(note.id) ? '确认无误（已入库）' : '确认无误并入库')
+                    .fontSize(Theme.FS_TINY)
+                    .height(28)
+                    .layoutWeight(1)
+                    .backgroundColor(this.isConfirmed(note.id) ? Theme.TEXT_HINT : Theme.SUCCESS)
+                    .onClick(() => { this.confirmNote(note); })
+                  Blank().width(8)
+                  Button('修订译文')
+                    .fontSize(Theme.FS_TINY)
+                    .height(28)
+                    .layoutWeight(1)
+                    .backgroundColor(Theme.WARNING)
+                    .onClick(() => { this.openCorrection(note); })
+                }
+                .width('100%')
+                .margin({ top: Theme.SP_SM })
+              }
+              .width('100%')
+              .padding(Theme.SP_MD)
+              .backgroundColor(Theme.CARD)
+              .borderRadius(12)
+              .border({ width: 1, color: Theme.DIVIDER })
+              .margin({ bottom: Theme.SP_MD })
+            }, (note: NoteItem) => note.id + '_bilingual')
+          } else {
+            // 笔记列表
+            ForEach(this.currentSession().notes, (note: NoteItem, index: number) => {
+              NoteCard({
+                note: note,
+                index: index,
+                inDb: this.isConfirmed(note.id),
+                sceneLabel: SceneUtil.label(this.currentSession().scene),
+                onConfirm: () => { this.confirmNote(note); },
+                onCorrect: () => this.openCorrection(note),
+                onRevoke: () => { this.revokeNote(note); },
+                onOpenImage: () => this.previewImage(note.mediaUri),
+                onSpeak: () => { this.speakNote(note); },
+                onDoubt: () => { this.discoverDoubts(note); }
+              })
+            }, (note: NoteItem) => note.id)
+          }
+
+          if (!this.bilingualOnly && this.currentSession().noteCount() === 0) {
             Text('暂无笔记，请先到「采集」页添加内容。')
               .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT_HINT)

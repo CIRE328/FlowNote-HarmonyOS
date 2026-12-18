@@ -9,6 +9,7 @@ import { StudySession, ReviewCard, CardKind } from '../model/DataModels';
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { NotificationService } from '../model/NotificationService';
+import { ReviewScheduler, ReviewSchedule } from '../model/ReviewScheduler';
 import { Theme } from '../components/Theme';
 import { SectionTitle } from '../components/CommonComponents';
 import { promptAction } from '@kit.ArkUI';
@@ -21,9 +22,11 @@ export struct ReviewPage {
   // 设置页执行清除后自增，触发复习卡按剩余数据重新生成
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
   @State cards: ReviewCard[] = [];
+  @State schedules: Record<string, ReviewSchedule> = {};   // 间隔重复排程（按 cardId）
   @State pushEnabled: boolean = true;
   @State showAnswer: Record<string, boolean> = {};
   @State refreshKey: number = 0;
+  @State dueOnly: boolean = false;           // 只看今日到期/已到期卡片
   onGoNotes?: () => void;
 
   private currentSession(): StudySession {
@@ -55,7 +58,7 @@ export struct ReviewPage {
     this.cards = AIService.generateReviewCards(session.notes);
   }
 
-  // 加载持久化的掌握度与推送开关（重启后保留，体现反馈闭环）
+  // 加载持久化的掌握度、排程与推送开关（重启后保留，体现反馈闭环）
   private async loadState(): Promise<void> {
     const pushStr = await StorageService.getString('review_push_enabled', 'true');
     this.pushEnabled = pushStr !== 'false';
@@ -73,14 +76,14 @@ export struct ReviewPage {
         card.mastery = level;
       }
     }
+    this.schedules = await ReviewScheduler.loadAll();
     this.cards = [...this.cards];
     this.syncWidgetCount();
   }
 
-  // 把待复习数写入 Preferences，供桌面卡片展示
+  // 把今日到期待复习数写入 Preferences，供桌面卡片展示
   private async syncWidgetCount(): Promise<void> {
-    const pending: number = this.cards.length - this.masteredCount();
-    await StorageService.putString('widget_pending_count', pending.toString());
+    await StorageService.putString('widget_pending_count', this.dueCount().toString());
   }
 
   // 保存掌握度（掌握度回流：下次生成卡片时恢复）
@@ -94,14 +97,71 @@ export struct ReviewPage {
     await StorageService.putString('review_mastery', JSON.stringify(map));
   }
 
-  // 用户反馈掌握度：回流到卡片，形成闭环
-  private markMastery(card: ReviewCard, level: number): void {
+  private scheduleOf(card: ReviewCard): ReviewSchedule | null {
+    const s: ReviewSchedule | undefined = this.schedules[card.id];
+    return s !== undefined && s !== null ? s : null;
+  }
+
+  private dueAt(card: ReviewCard): number {
+    const s: ReviewSchedule | null = this.scheduleOf(card);
+    return s !== null ? s.dueAt : 0;
+  }
+
+  private isDue(card: ReviewCard): boolean {
+    return ReviewScheduler.isDue(this.dueAt(card), Date.now());
+  }
+
+  private dueCount(): number {
+    let count: number = 0;
+    for (const card of this.cards) {
+      if (this.isDue(card)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private dueLabel(card: ReviewCard): string {
+    return ReviewScheduler.dueText(this.dueAt(card), Date.now());
+  }
+
+  private filterDue(list: ReviewCard[]): ReviewCard[] {
+    if (!this.dueOnly) {
+      return list;
+    }
+    const result: ReviewCard[] = [];
+    for (const card of list) {
+      if (this.isDue(card)) {
+        result.push(card);
+      }
+    }
+    return result;
+  }
+
+  // 用户反馈掌握度：按间隔重复算法自动排程，并回流到卡片与画像
+  private async markMastery(card: ReviewCard, level: number): Promise<void> {
+    const now: number = Date.now();
+    const quality: number = level >= 3 ? 4 : 2;
+    const next: ReviewSchedule =
+      ReviewScheduler.grade(card.id, this.scheduleOf(card), quality, now);
+    const nextMap: Record<string, ReviewSchedule> = {};
+    for (const key of Object.keys(this.schedules)) {
+      nextMap[key] = this.schedules[key];
+    }
+    nextMap[card.id] = next;
+    this.schedules = nextMap;
     card.mastery = level;
     card.reviewCount = card.reviewCount + 1;
     this.cards = [...this.cards];
-    this.saveMastery();
-    this.syncWidgetCount();
-    promptAction.showToast({ message: level >= 3 ? '已标记为掌握，将降低复习频率' : '已记录，将安排再次复习', duration: 2000 });
+    await this.saveMastery();
+    await ReviewScheduler.saveAll(this.schedules);
+    await this.syncWidgetCount();
+    promptAction.showToast({
+      message: level >= 3
+        ? '已掌握 · 排程：下次复习 ' + ReviewScheduler.dueText(next.dueAt, now)
+        : '需巩固 · 排程：' + ReviewScheduler.dueText(next.dueAt, now) + '再复习',
+      duration: 2200
+    });
   }
 
   private async togglePush(): Promise<void> {
@@ -125,9 +185,9 @@ export struct ReviewPage {
       promptAction.showToast({ message: '未获得通知权限', duration: 2000 });
       return;
     }
-    const pending: number = this.cards.length - this.masteredCount();
+    const pending: number = this.dueCount();
     if (pending <= 0) {
-      promptAction.showToast({ message: '当前没有待复习内容', duration: 1800 });
+      promptAction.showToast({ message: '当前没有到期需复习的内容', duration: 1800 });
       return;
     }
     const sent = await NotificationService.publishReviewReminder(pending);
@@ -145,14 +205,47 @@ export struct ReviewPage {
           subtitle: '基于你的核对与修正生成，掌握度反馈持续校准'
         })
 
-        // 复习概览：复习 / 错题 / 已掌握
+        // 复习概览：今日到期 / 复习 / 错题 / 已掌握
         Row() {
+          this.stat('今日到期', this.dueCount(), Theme.WARNING)
           this.stat('复习', this.reviewCards().length, Theme.PRIMARY)
           this.stat('错题', this.wrongCards().length, Theme.DANGER)
           this.stat('已掌握', this.masteredCount(), Theme.SUCCESS)
         }
         .width('100%')
         .padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(12)
+        .margin({ bottom: Theme.SP_MD })
+
+        // 间隔重复自动排程说明 + 只看今日到期
+        Column() {
+          Row() {
+            Column() {
+              Text('间隔重复 · 自动排程')
+                .fontSize(Theme.FS_BODY)
+                .fontColor(Theme.TEXT)
+              Text('已掌握：1 天 → 3 天 → 间隔 × 难度因子递增；需巩固：1 小时后重排')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.TEXT_HINT)
+                .margin({ top: 2 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.dueOnly })
+              .onChange((isOn: boolean) => { this.dueOnly = isOn; })
+          }
+          .width('100%')
+          Text(this.dueOnly
+            ? '当前只显示今日到期 / 已到期的卡片（共 ' + this.filterDue(this.cards).length.toString() + ' 张）'
+            : '当前显示全部卡片；打开右侧开关可只看今日到期（' + this.dueCount().toString() + ' 张）')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_SECONDARY)
+            .width('100%')
+            .margin({ top: 6 })
+        }
+        .width('100%')
+        .padding(Theme.SP_MD)
         .backgroundColor(Theme.CARD)
         .borderRadius(12)
         .margin({ bottom: Theme.SP_MD })
@@ -208,20 +301,29 @@ export struct ReviewPage {
           })
           .margin({ bottom: Theme.SP_LG })
 
-        // 错题卡（易错点优先）
-        if (this.wrongCards().length > 0) {
+        // 错题卡（易错点优先，按到期时间排序）
+        if (this.filterDue(this.wrongCards()).length > 0) {
           this.groupTitle('错题卡', '来自存疑、低置信度或被修正的内容')
-          ForEach(this.wrongCards(), (card: ReviewCard) => {
+          ForEach(this.filterDue(this.wrongCards()), (card: ReviewCard) => {
             this.cardItem(card, true)
           }, (card: ReviewCard) => card.id)
         }
 
         // 复习卡
-        if (this.reviewCards().length > 0) {
+        if (this.filterDue(this.reviewCards()).length > 0) {
           this.groupTitle('复习卡', '来自已核对 / 已修正的笔记')
-          ForEach(this.reviewCards(), (card: ReviewCard) => {
+          ForEach(this.filterDue(this.reviewCards()), (card: ReviewCard) => {
             this.cardItem(card, false)
           }, (card: ReviewCard) => card.id)
+        }
+
+        if (this.cards.length > 0 && this.filterDue(this.cards).length === 0) {
+          Text('今日暂无到期卡片，可关闭「只看今日到期」查看全部卡片。')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
         }
 
         if (this.cards.length === 0) {
@@ -276,7 +378,7 @@ export struct ReviewPage {
     return count;
   }
 
-  // 普通复习卡
+  // 普通复习卡（按到期时间先后排序：到期/新卡在前）
   private reviewCards(): ReviewCard[] {
     const result: ReviewCard[] = [];
     for (const card of this.cards) {
@@ -284,6 +386,7 @@ export struct ReviewPage {
         result.push(card);
       }
     }
+    result.sort((a: ReviewCard, b: ReviewCard) => this.dueAt(a) - this.dueAt(b));
     return result;
   }
 
@@ -295,6 +398,7 @@ export struct ReviewPage {
         result.push(card);
       }
     }
+    result.sort((a: ReviewCard, b: ReviewCard) => this.dueAt(a) - this.dueAt(b));
     return result;
   }
 
@@ -343,6 +447,10 @@ export struct ReviewPage {
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
           .borderRadius(6)
         Blank()
+        Text(this.dueLabel(card))
+          .fontSize(Theme.FS_TINY)
+          .fontColor(this.isDue(card) ? Theme.PRIMARY : Theme.TEXT_HINT)
+          .margin({ right: 8 })
         Text(card.masteryLabel())
           .fontSize(Theme.FS_TINY)
           .fontColor(card.mastery >= 3 ? Theme.SUCCESS : Theme.WARNING)

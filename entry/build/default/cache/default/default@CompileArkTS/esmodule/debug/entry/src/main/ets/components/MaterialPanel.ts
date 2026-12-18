@@ -19,6 +19,7 @@ interface MaterialPanel_Params {
     libEditCategory?: string;
     libEndpoint?: string;
     libSearchKey?: string;
+    libImportBusy?: boolean;
 }
 import { StudyScene, SceneUtil } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
 import type { StudySession } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
@@ -31,6 +32,9 @@ import { ProfileSnapshotStore } from "@bundle:com.flownote.learning/entry/ets/mo
 import { LLMConfigService } from "@bundle:com.flownote.learning/entry/ets/model/LLMConfigService";
 import type { LLMConfig } from "@bundle:com.flownote.learning/entry/ets/model/LLMConfigService";
 import { WebSearchService } from "@bundle:com.flownote.learning/entry/ets/model/WebSearchService";
+import { DeviceService } from "@bundle:com.flownote.learning/entry/ets/model/DeviceService";
+import { DocumentParseService } from "@bundle:com.flownote.learning/entry/ets/model/DocumentParseService";
+import fileIo from "@ohos:file.fs";
 import promptAction from "@ohos:promptAction";
 export class MaterialPanel extends ViewPU {
     constructor(parent, params, __localStorage, elmtId = -1, paramsLambda = undefined, extraInfo) {
@@ -55,6 +59,7 @@ export class MaterialPanel extends ViewPU {
         this.__libEditCategory = new ObservedPropertySimplePU('', this, "libEditCategory");
         this.__libEndpoint = new ObservedPropertySimplePU('', this, "libEndpoint");
         this.__libSearchKey = new ObservedPropertySimplePU('', this, "libSearchKey");
+        this.__libImportBusy = new ObservedPropertySimplePU(false, this, "libImportBusy");
         this.setInitiallyProvidedValue(params);
         this.declareWatch("dataRev", this.onDataReset);
         this.finalizeConstruction();
@@ -102,6 +107,9 @@ export class MaterialPanel extends ViewPU {
         if (params.libSearchKey !== undefined) {
             this.libSearchKey = params.libSearchKey;
         }
+        if (params.libImportBusy !== undefined) {
+            this.libImportBusy = params.libImportBusy;
+        }
     }
     updateStateVars(params: MaterialPanel_Params) {
     }
@@ -123,6 +131,7 @@ export class MaterialPanel extends ViewPU {
         this.__libEditCategory.purgeDependencyOnElmtId(rmElmtId);
         this.__libEndpoint.purgeDependencyOnElmtId(rmElmtId);
         this.__libSearchKey.purgeDependencyOnElmtId(rmElmtId);
+        this.__libImportBusy.purgeDependencyOnElmtId(rmElmtId);
     }
     aboutToBeDeleted() {
         this.__sessions.aboutToBeDeleted();
@@ -142,6 +151,7 @@ export class MaterialPanel extends ViewPU {
         this.__libEditCategory.aboutToBeDeleted();
         this.__libEndpoint.aboutToBeDeleted();
         this.__libSearchKey.aboutToBeDeleted();
+        this.__libImportBusy.aboutToBeDeleted();
         SubscriberManager.Get().delete(this.id__());
         this.aboutToBeDeletedInternal();
     }
@@ -265,6 +275,13 @@ export class MaterialPanel extends ViewPU {
     set libSearchKey(newValue: string) {
         this.__libSearchKey.set(newValue);
     }
+    private __libImportBusy: ObservedPropertySimplePU<boolean>;
+    get libImportBusy() {
+        return this.__libImportBusy.get();
+    }
+    set libImportBusy(newValue: boolean) {
+        this.__libImportBusy.set(newValue);
+    }
     aboutToAppear(): void {
         this.loadItems();
         this.loadSearchConfig();
@@ -316,6 +333,118 @@ export class MaterialPanel extends ViewPU {
         this.libShowAdd = false;
         await this.loadItems();
         promptAction.showToast({ message: '资料已保存到本机，画像已更新', duration: 1800 });
+    }
+    // 从文件导入资料：PDF / Word / PPT 走端侧解析，TXT / MD 直接读取，解析出的文本落入资料库
+    private async importFileToLibrary(): Promise<void> {
+        if (this.libImportBusy) {
+            return;
+        }
+        const picked = await DeviceService.pickDocument(getContext(this), [
+            'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', '文本|.txt,.md'
+        ]);
+        if (!picked.success) {
+            promptAction.showToast({ message: picked.message, duration: 2200 });
+            return;
+        }
+        const suffix: string = DeviceService.fileSuffix(picked.fileName);
+        if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx' && suffix !== 'txt' && suffix !== 'md') {
+            promptAction.showToast({ message: '仅支持 PDF / Word / PPT / TXT / MD 文件', duration: 2200 });
+            return;
+        }
+        this.libImportBusy = true;
+        let sandboxPath: string = '';
+        try {
+            sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+        }
+        catch (error) {
+            this.libImportBusy = false;
+            promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+            return;
+        }
+        let text: string = '';
+        let kindMsg: string = '文本导入成功';
+        try {
+            if (suffix === 'txt' || suffix === 'md') {
+                text = fileIo.readTextSync(sandboxPath);
+                kindMsg = '文本导入成功';
+            }
+            else {
+                const parsed = await DocumentParseService.parse(sandboxPath, suffix);
+                if (!parsed.success || parsed.text.trim().length === 0) {
+                    this.libImportBusy = false;
+                    if (suffix === 'pdf') {
+                        AlertDialog.show({
+                            title: 'PDF 识别失败',
+                            message: parsed.message,
+                            autoCancel: true,
+                            alignment: DialogAlignment.Center,
+                            confirm: {
+                                value: '知道了',
+                                action: () => { }
+                            }
+                        });
+                    }
+                    else {
+                        promptAction.showToast({ message: parsed.message, duration: 2600 });
+                    }
+                    return;
+                }
+                text = parsed.text.trim();
+                kindMsg = parsed.message;
+            }
+        }
+        catch (error) {
+            this.libImportBusy = false;
+            promptAction.showToast({ message: '解析文件失败', duration: 2200 });
+            return;
+        }
+        this.libImportBusy = false;
+        if (text.trim().length === 0) {
+            promptAction.showToast({ message: '未从文件中解析到文字内容', duration: 2400 });
+            return;
+        }
+        if (text.length > 6000) {
+            text = text.substring(0, 6000) + '\n…（内容过长已截断，完整内容见原始文件）';
+        }
+        const dot: number = picked.fileName.lastIndexOf('.');
+        const title: string = dot > 0 ? picked.fileName.substring(0, dot) : picked.fileName;
+        const item: MaterialItem = {
+            id: 'mat-' + Date.now().toString(),
+            title: title.length > 0 ? title : '导入资料',
+            content: text.trim(),
+            course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
+            scene: this.libScene,
+            lang: this.detectLang(text),
+            origin: MaterialOrigin.IMPORT,
+            category: '',
+            summary: '',
+            createdAt: Date.now()
+        };
+        await MaterialStore.add(item);
+        await ProfileSnapshotStore.refresh(this.sessions);
+        await this.loadItems();
+        this.libCourse = '';
+        this.libShowAdd = false;
+        promptAction.showToast({ message: kindMsg + '，已解析并保存到资料库', duration: 2400 });
+    }
+    // 简单语种判定：拉丁字母占比明显高于汉字时视为外文资料
+    private detectLang(text: string): string {
+        let cjk: number = 0;
+        let latin: number = 0;
+        const n: number = Math.min(text.length, 600);
+        for (let i = 0; i < n; i++) {
+            const c: number = text.charCodeAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) {
+                cjk++;
+            }
+            else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+                latin++;
+            }
+        }
+        if (latin > 20 && cjk < latin * 0.3) {
+            return MaterialLang.EN;
+        }
+        return MaterialLang.ZH;
     }
     private async removeItem(id: string): Promise<void> {
         await MaterialStore.remove(id);
@@ -486,7 +615,7 @@ export class MaterialPanel extends ViewPU {
                     let componentCall = new SectionTitle(this, {
                         title: '资料整理',
                         subtitle: '按用户画像分门别类 · 分类可修改 · 外文资料生成中文摘要'
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/components/MaterialPanel.ets", line: 269, col: 7 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/components/MaterialPanel.ets", line: 382, col: 7 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {
@@ -589,7 +718,7 @@ export class MaterialPanel extends ViewPU {
                     this.sceneChip.bind(this)('课下', StudyScene.AFTER_CLASS);
                     Row.pop();
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
-                        Text.create('说明：本版本接收纯文本（粘贴 / 端侧 OCR、ASR 文本）。ArkTS 端暂不解析 PDF、DOCX、视频与音频文件。');
+                        Text.create('说明：可粘贴纯文本，或从文件导入 PDF / Word / PPT / TXT / MD（端侧解析文字，扫描件/图片内文字无法提取）。导入后的解析内容会一并落入资料库。');
                         Text.fontSize(Theme.FS_TINY);
                         Text.fontColor(Theme.TEXT_HINT);
                         Text.width('100%');
@@ -597,12 +726,25 @@ export class MaterialPanel extends ViewPU {
                     }, Text);
                     Text.pop();
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Button.createWithLabel(this.libImportBusy ? '正在解析文件…' : '从文件导入（PDF / Word / PPT / TXT）');
+                        Button.width('100%');
+                        Button.height(38);
+                        Button.fontSize(Theme.FS_SMALL);
+                        Button.backgroundColor(Theme.CARD);
+                        Button.fontColor(Theme.PRIMARY);
+                        Button.border({ width: 1, color: Theme.PRIMARY });
+                        Button.enabled(!this.libImportBusy);
+                        Button.margin({ top: Theme.SP_SM });
+                        Button.onClick(() => { this.importFileToLibrary(); });
+                    }, Button);
+                    Button.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
                         Button.createWithLabel('保存到资料库');
                         Button.width('100%');
                         Button.height(38);
                         Button.fontSize(Theme.FS_SMALL);
                         Button.backgroundColor(Theme.PRIMARY);
-                        Button.margin({ top: Theme.SP_SM });
+                        Button.margin({ top: 6 });
                         Button.onClick(() => { this.addItem(); });
                     }, Button);
                     Button.pop();
@@ -783,8 +925,8 @@ export class MaterialPanel extends ViewPU {
                         Column.margin({ bottom: Theme.SP_MD });
                     }, Column);
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
-                        Text.create('可选：填写你自己的检索端点（支持 GET ?q=关键词，返回 {results:[{title,url,snippet}]}）。' +
-                            '未配置时整理功能照常可用，但会明确标注「未联网检索」，不会假称搜索过。');
+                        Text.create('默认使用内置搜索（必应 RSS，无需配置）。下方可填写自定义检索端点（支持 GET ?q=关键词，返回 {results:[{title,url,snippet}]}），填写后优先使用自定义端点；' +
+                            '两者都失败时会如实标注「未联网检索」，不会假称搜索过。');
                         Text.fontSize(Theme.FS_TINY);
                         Text.fontColor(Theme.TEXT_SECONDARY);
                         Text.width('100%');
@@ -1042,7 +1184,7 @@ export class MaterialPanel extends ViewPU {
                                 }, ForEach);
                                 ForEach.pop();
                                 this.observeComponentCreation2((elmtId, isInitialRender) => {
-                                    Text.create('说明：摘要与释义由你接入的云端大模型生成，未经事实核验；本版本不解析视频/音频。');
+                                    Text.create('说明：摘要与释义由你接入的云端大模型生成，未经事实核验；音视频内容可在采集页导入并转写。');
                                     Text.fontSize(Theme.FS_TINY);
                                     Text.fontColor(Theme.TEXT_HINT);
                                     Text.width('100%');

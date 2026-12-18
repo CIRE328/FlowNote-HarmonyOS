@@ -83,9 +83,8 @@ export struct LLMSettingsPanel {
   }
 
   build() {
-    Scroll() {
-      Column() {
-        Text('云端大模型接入')
+    Column() {
+        Text('在线大模型')
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -122,15 +121,22 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: 'https://api.deepseek.com/v1', text: this.baseUrl })
+          TextInput({ placeholder: '请输入服务地址', text: this.baseUrl })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.CARD)
             .borderRadius(8)
             .onChange((value: string) => { this.baseUrl = value; })
+          // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+          Text('示例：https://api.deepseek.com/v1')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .margin({ top: 4 })
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
         .margin({ bottom: Theme.SP_MD })
 
         Column() {
@@ -139,7 +145,7 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: 'sk-...', text: this.apiKey })
+          TextInput({ placeholder: '请输入API Key', text: this.apiKey })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -147,8 +153,15 @@ export struct LLMSettingsPanel {
             .borderRadius(8)
             .type(InputType.Password)
             .onChange((value: string) => { this.apiKey = value; })
+          // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+          Text('示例：sk-...')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .margin({ top: 4 })
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
         .margin({ bottom: Theme.SP_MD })
 
         Column() {
@@ -157,15 +170,22 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: 'deepseek-chat', text: this.model })
+          TextInput({ placeholder: '请输入模型名', text: this.model })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.CARD)
             .borderRadius(8)
             .onChange((value: string) => { this.model = value; })
+          // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+          Text('示例：deepseek-flash')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .margin({ top: 4 })
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
         .margin({ bottom: Theme.SP_SM })
 
         Text('兼容 OpenAI /chat/completions 协议的服务商均可接入；地址可填到 /v1 或完整接口路径。')
@@ -217,12 +237,8 @@ export struct LLMSettingsPanel {
           .border({ width: 1, color: Theme.DANGER })
           .onClick(() => { this.clearConfig(); })
           .margin({ top: Theme.SP_LG })
-      }
-      .width('100%')
-      .padding(Theme.SP_LG)
     }
     .width('100%')
-    .height('100%')
-    .backgroundColor(Theme.BG)
+    .alignItems(HorizontalAlign.Start)
   }
 }

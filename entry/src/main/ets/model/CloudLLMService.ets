@@ -90,6 +90,13 @@ interface AudioTranscriptionBody {
   error?: ResponseError;
 }
 
+// 音频/视频内容转写的「能力探测」结果
+export interface AudioCapability {
+  status: string;   // 'supported' | 'unsupported' | 'auth_error' | 'unknown' | 'unconfigured'
+  detail: string;
+  statusCode: number;
+}
+
 interface ChatRequest {
   model: string;
   messages: LLMMessage[];
@@ -336,6 +343,82 @@ export class CloudLLMService {
     } finally {
       request.destroy();
     }
+  }
+
+  // ===== 音视频转写能力探测 =====
+  // 运行期缓存：按「服务地址 + 模型 + Key」记录探测结果，配置变更后 key 变化自然失效
+  private static audioCapCache: Map<string, AudioCapability> = new Map();
+
+  private static audioCapKey(config: LLMConfig): string {
+    return config.baseUrl + '|' + config.model + '|' + config.apiKey;
+  }
+
+  // 探测所接大模型服务是否提供 /audio/transcriptions 接口。
+  // 做法：发送一个「不带文件」的最小 multipart 请求，按 HTTP 语义区分：
+  //  - 200 / 400 / 415 / 422：路由存在（只是缺少文件被拒）→ 支持；
+  //  - 404 / 405 / 501：路由不存在 → 不支持；
+  //  - 401 / 403：鉴权失败，单独返回；
+  //  - 其他状态或网络异常 → unknown，由调用方按真实请求结果再判定。
+  static async probeAudioSupport(config: LLMConfig): Promise<AudioCapability> {
+    if (!config.enabled) {
+      return { status: 'unconfigured', detail: '云端大模型已关闭，无法转写内容', statusCode: 0 };
+    }
+    if (!LLMConfigService.ready(config)) {
+      return { status: 'unconfigured', detail: '云端配置不完整，无法转写内容', statusCode: 0 };
+    }
+    const key: string = CloudLLMService.audioCapKey(config);
+    const cached: AudioCapability | undefined = CloudLLMService.audioCapCache.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const boundary: string = '----FlowNoteProbe' + Date.now().toString();
+    const enc: util.TextEncoder = new util.TextEncoder();
+    const bodyText: string = '--' + boundary + '\r\n' +
+      'Content-Disposition: form-data; name="model"\r\n\r\n' + config.model + '\r\n' +
+      '--' + boundary + '--\r\n';
+    const body: Uint8Array = enc.encodeInto(bodyText);
+    const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
+    const request: http.HttpRequest = http.createHttp();
+    let cap: AudioCapability = { status: 'unknown', detail: '无法判断服务是否支持转写', statusCode: 0 };
+    try {
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'multipart/form-data; boundary=' + boundary,
+          'Authorization': 'Bearer ' + config.apiKey
+        },
+        extraData: body.buffer,
+        connectTimeout: 8000,
+        readTimeout: 15000
+      };
+      const response: http.HttpResponse = await request.request(endpoint, options);
+      const code: number = response.responseCode;
+      if (code === 200 || code === 400 || code === 415 || code === 422) {
+        cap = { status: 'supported', detail: '服务提供音频转写接口', statusCode: code };
+      } else if (code === 404 || code === 405 || code === 501) {
+        cap = { status: 'unsupported', detail: '服务未提供音频转写接口（' + code.toString() + '）', statusCode: code };
+      } else if (code === 401 || code === 403) {
+        cap = { status: 'auth_error', detail: 'API Key 无效或权限不足（' + code.toString() + '）', statusCode: code };
+      } else {
+        cap = { status: 'unknown', detail: '能力探测返回 ' + code.toString(), statusCode: code };
+      }
+    } catch (error) {
+      const e: BusinessError = error as BusinessError;
+      const msg: string = e.message !== undefined ? e.message : '未知错误';
+      cap = { status: 'unknown', detail: '能力探测网络异常：' + msg, statusCode: 0 };
+    } finally {
+      request.destroy();
+    }
+    if (cap.status === 'supported' || cap.status === 'unsupported' || cap.status === 'auth_error') {
+      CloudLLMService.audioCapCache.set(key, cap);
+    }
+    return cap;
+  }
+
+  // 真实请求返回「接口不存在」类状态码后，把该配置记为不支持，界面据此暂时关闭入口
+  static markAudioUnsupported(config: LLMConfig, detail: string = '当前接入的大模型不支持音频转写接口'): void {
+    CloudLLMService.audioCapCache.set(CloudLLMService.audioCapKey(config),
+      { status: 'unsupported', detail: detail, statusCode: 404 });
   }
 
   private static fail(message: string, code: number, started: number): LLMResult {

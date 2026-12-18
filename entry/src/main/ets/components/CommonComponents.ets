@@ -2,7 +2,7 @@
 // 复用型 UI 组件：状态标签、章节标题、空状态。
 
 import { Theme } from './Theme';
-import { NoteItem, VerifyState, MediaType } from '../model/DataModels';
+import { NoteItem, VerifyState, MediaType, NoteSource } from '../model/DataModels';
 
 // 校验状态标签：已核对/已修正/待确认/未核对
 @Component
@@ -158,11 +158,69 @@ export struct NoteCard {
         .margin({ bottom: Theme.SP_SM })
       }
 
-      Text(this.note.text)
-        .fontSize(Theme.FS_BODY)
-        .fontColor(Theme.TEXT)
+      // 跨语言：译文笔记做「原文 · 译文」双栏对照阅读，而不是两条孤立记录
+      if (this.note.source === NoteSource.TRANSLATION && this.note.originalText.length > 0 &&
+        this.note.originalText !== this.note.text) {
+        Column() {
+          Row() {
+            Text('原文 · 译文对照阅读')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.PRIMARY)
+              .fontWeight(FontWeight.Bold)
+            Blank()
+            Text('云端翻译 · 待核对')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.WARNING)
+          }
+          .width('100%')
+          .margin({ bottom: 6 })
+
+          Row() {
+            Column() {
+              Text('原文')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.TEXT_HINT)
+              Text(this.note.originalText)
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT)
+                .width('100%')
+                .margin({ top: 4 })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            .padding(Theme.SP_SM)
+            .backgroundColor(Theme.BG)
+            .borderRadius(8)
+
+            Blank().width(8)
+
+            Column() {
+              Text('译文')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.TEXT_HINT)
+              Text(this.note.text)
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT)
+                .width('100%')
+                .margin({ top: 4 })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            .padding(Theme.SP_SM)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .borderRadius(8)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        }
         .width('100%')
-        .textAlign(TextAlign.Start)
+      } else {
+        Text(this.note.text)
+          .fontSize(Theme.FS_BODY)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .textAlign(TextAlign.Start)
+      }
 
       // 术语 / 实体标签：由端侧 NLP 分词与实体抽取产出
       if (this.note.hasTags()) {

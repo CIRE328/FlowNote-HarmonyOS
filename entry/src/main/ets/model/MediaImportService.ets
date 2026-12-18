@@ -4,10 +4,11 @@
 // 【能力来源（已对照本机 HarmonyOS API 26 SDK 核实）】
 //  - media.createAVMetadataExtractor() + fdSrc + fetchMetadata()（@kit.MediaKit）
 //    端侧提取，数据不出设备。
-// 【数据诚实】AVMetadataExtractor 只能取「元数据」，不能把音频内容转成文字——
-//    端侧转写需要先把 mp3/m4a 解码成 16kHz PCM，本机 SDK 无 AudioDecoder（无对应 ArkTS API）。
-//    因此「内容转写」走云端 /audio/transcriptions（见 CloudLLMService.transcribeAudio），
-//    视频（mp4/mov）因需先抽音轨，当前不支持内容转写，界面如实标注。
+// 【数据诚实】AVMetadataExtractor 只能取「元数据」，不能把音视频内容转成文字——
+//    因此「内容转写」走云端 /audio/transcriptions（见 CloudLLMService.transcribeAudio）。
+//    OpenAI 兼容转写接口通常同时接受音频与 mp4 等容器，故视频文件直接上传转写；
+//    程序先用 CloudLLMService.probeAudioSupport 探测所接服务是否提供该接口，
+//    支持则正常转写，不支持则弹窗提示并暂不开放内容转写（仍可导入媒体信息）。
 
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';

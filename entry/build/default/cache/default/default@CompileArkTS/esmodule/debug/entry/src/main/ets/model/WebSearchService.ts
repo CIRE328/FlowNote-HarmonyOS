@@ -64,14 +64,15 @@ export class WebSearchService {
     }
     static async search(query: string): Promise<WebSearchOutcome> {
         const endpoint: string = await WebSearchService.endpoint();
-        if (endpoint.length === 0) {
-            return { ok: false, hits: [], reason: '未配置检索端点，本次不联网', endpoint: '' };
-        }
-        const key: string = await WebSearchService.apiKey();
         const q: string = query.trim();
         if (q.length === 0) {
             return { ok: false, hits: [], reason: '检索关键词为空', endpoint: endpoint };
         }
+        // 未配置自定义端点时，走内置搜索（必应 RSS），用户无需配置即可联网检索
+        if (endpoint.length === 0) {
+            return await WebSearchService.builtinSearch(q);
+        }
+        const key: string = await WebSearchService.apiKey();
         const separator: string = endpoint.indexOf('?') >= 0 ? '&' : '?';
         const url: string = endpoint + separator + 'q=' + encodeURIComponent(q);
         const request: http.HttpRequest = http.createHttp();
@@ -115,6 +116,90 @@ export class WebSearchService {
         finally {
             request.destroy();
         }
+    }
+    // 内置搜索：必应 RSS（无需 Key）。先试国内可直连的 cn.bing.com，失败再试 www.bing.com。
+    private static async builtinSearch(q: string): Promise<WebSearchOutcome> {
+        const urls: string[] = [
+            'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(q),
+            'https://www.bing.com/search?format=rss&q=' + encodeURIComponent(q)
+        ];
+        let lastReason: string = '内置搜索未返回可解析的结果';
+        for (const url of urls) {
+            const request: http.HttpRequest = http.createHttp();
+            try {
+                const options: http.HttpRequestOptions = {
+                    method: http.RequestMethod.GET,
+                    header: {
+                        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+                        'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) FlowNote/1.1'
+                    },
+                    connectTimeout: 8000,
+                    readTimeout: 12000
+                };
+                const response: http.HttpResponse = await request.request(url, options);
+                if (response.responseCode === 200) {
+                    let raw: string = '';
+                    if (typeof response.result === 'string') {
+                        raw = response.result;
+                    }
+                    else {
+                        raw = JSON.stringify(response.result);
+                    }
+                    const hits: WebSearchHit[] = WebSearchService.parseRss(raw);
+                    if (hits.length > 0) {
+                        return {
+                            ok: true, hits: hits,
+                            reason: '内置搜索命中 ' + hits.length.toString() + ' 条',
+                            endpoint: '内置搜索（必应 RSS）'
+                        };
+                    }
+                    lastReason = '内置搜索未返回可解析的结果';
+                }
+                else {
+                    lastReason = '内置搜索返回 ' + response.responseCode.toString();
+                }
+            }
+            catch (error) {
+                const err: BusinessError = error as BusinessError;
+                const msg: string = err.message !== undefined ? err.message : '未知错误';
+                lastReason = '内置搜索失败：' + msg;
+            }
+            finally {
+                request.destroy();
+            }
+        }
+        return { ok: false, hits: [], reason: lastReason + '，本次不联网', endpoint: '内置搜索（必应 RSS）' };
+    }
+    // 解析必应 RSS：<item><title>..</title><link>..</link><description>..</description></item>
+    private static parseRss(raw: string): WebSearchHit[] {
+        const hits: WebSearchHit[] = [];
+        const itemPattern: RegExp = /<item>([\s\S]*?)<\/item>/g;
+        let m: RegExpExecArray | null = itemPattern.exec(raw);
+        while (m !== null && hits.length < MAX_HITS) {
+            const block: string = m[1];
+            const title: string = WebSearchService.stripTag(block, 'title');
+            const link: string = WebSearchService.stripTag(block, 'link');
+            const desc: string = WebSearchService.stripTag(block, 'description');
+            if (title.length > 0 || desc.length > 0) {
+                hits.push({ title: title, url: link, snippet: desc });
+            }
+            m = itemPattern.exec(raw);
+        }
+        return hits;
+    }
+    // 取 RSS 标签内容并去掉 CDATA / HTML 标签 / XML 实体
+    private static stripTag(block: string, tag: string): string {
+        const re: RegExp = new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>');
+        const m: RegExpExecArray | null = re.exec(block);
+        if (m === null) {
+            return '';
+        }
+        let text: string = m[1];
+        text = text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+        text = text.replace(/<[^>]+>/g, ' ');
+        text = text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+            .replace(/&#39;/g, '\'').replace(/&amp;/g, '&');
+        return text.replace(/\s+/g, ' ').trim();
     }
     // 宽松解析：兼容 results/data/items/organic 四种常见返回结构
     private static parseHits(raw: string): WebSearchHit[] {

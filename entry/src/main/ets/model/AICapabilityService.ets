@@ -47,6 +47,25 @@ export class AICapabilityService {
     }
   }
 
+  // 直接识别一个 PixelMap 中的文字（供扫描件/图片型 PDF 逐页渲染 OCR 使用）。
+  // 注意：不释放传入的 pixelMap，由调用方负责释放。
+  static async recognizePixelMap(pixelMap: image.PixelMap): Promise<OcrResult> {
+    await AICapabilityService.ensureOcr();
+    try {
+      const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
+      const config: textRecognition.TextRecognitionConfiguration = {
+        isDirectionDetectionSupported: false
+      };
+      const result: textRecognition.TextRecognitionResult =
+        await textRecognition.recognizeText(visionInfo, config);
+      const text: string = result.value !== undefined ? result.value : '';
+      return { success: true, text: text, message: '识别成功' };
+    } catch (error) {
+      const e: BusinessError = error as BusinessError;
+      return { success: false, text: '', message: '端侧 OCR 不可用：' + e.message };
+    }
+  }
+
   // 识别图片（uri 来自 cameraPicker / PhotoViewPicker）中的文字
   static async recognizeImage(uri: string): Promise<OcrResult> {
     await AICapabilityService.ensureOcr();

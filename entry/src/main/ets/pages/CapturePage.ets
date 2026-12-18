@@ -37,6 +37,8 @@ export struct CapturePage {
   @State targetLang: string = 'en';           // 'en'=中→英, 'zh'=英→中
   @State importBusy: boolean = false;         // 文档/音视频解析中
   @State importBusyText: string = '';
+  @State transcribeOpen: boolean = true;      // 当前所接大模型是否支持内容转写（不支持则暂不开放）
+  @State transcribeHint: string = '';         // 不支持/未配置时的界面提示
   onGoNotes?: () => void;
 
   private speech: SpeechSession | null = null;
@@ -50,6 +52,7 @@ export struct CapturePage {
     this.timerId = setInterval(() => {
       this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
     }, 1000);
+    this.checkTranscribeCapability();
   }
 
   aboutToDisappear(): void {
@@ -190,6 +193,18 @@ export struct CapturePage {
       note.mediaType = MediaType.DOCUMENT;
       this.commitNote(note);
       promptAction.showToast({ message: result.message + '，已加入笔记', duration: 2200 });
+    } else if (suffix === 'pdf') {
+      // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
+      AlertDialog.show({
+        title: 'PDF 识别失败',
+        message: result.message,
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        confirm: {
+          value: '知道了',
+          action: () => {}
+        }
+      });
     } else {
       promptAction.showToast({ message: result.message, duration: 2600 });
     }
@@ -241,36 +256,101 @@ export struct CapturePage {
     note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
     this.commitNote(note);
 
-    if (isAudio) {
-      // 音频：尝试走云端 /audio/transcriptions 转写内容
-      this.importBusyText = '正在云端转写音频…';
-      const config = await LLMConfigService.load();
-      const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
-      if (trans.ok && trans.content.trim().length > 0) {
-        const transNote = new NoteItem(
-          'media-asr-' + Date.now().toString(),
-          trans.content.trim(),
-          NoteSource.AUDIO,
-          '音频转写 · 云端生成 · ' + picked.fileName,
-          0,
-          0.7
-        );
-        transNote.mediaUri = picked.uri;
-        transNote.mediaType = MediaType.AUDIO;
-        transNote.verify = VerifyState.DOUBT;
-        this.commitNote(transNote);
-        promptAction.showToast({ message: '音频已转写并加入笔记', duration: 2200 });
-      } else {
-        promptAction.showToast({
-          message: '音频转写失败：' + trans.error + '（已保留媒体信息）',
-          duration: 3000
-        });
-      }
+    // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
+    this.importBusyText = '正在检测云端转写能力…';
+    const config = await LLMConfigService.load();
+    const cap = await CloudLLMService.probeAudioSupport(config);
+    if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
+      this.importBusy = false;
+      this.importBusyText = '';
+      this.markTranscribeClosed(cap.status);
+      const kindLabel: string = isAudio ? '音频' : '视频';
+      const reason: string = cap.status === 'unconfigured'
+        ? '尚未开启或未完整配置云端大模型（' + cap.detail + '）。'
+        : '当前接入的大模型服务不支持音频转写接口（' + cap.detail + '）。';
+      this.showTranscribeDialog('内容转写暂不开放',
+        reason + '暂不开放' + kindLabel + '内容转写，已仅保留媒体信息。');
+      return;
+    }
+    if (cap.status === 'auth_error') {
+      this.importBusy = false;
+      this.importBusyText = '';
+      promptAction.showToast({ message: cap.detail + '，无法转写（已保留媒体信息）', duration: 3000 });
+      return;
+    }
+
+    // supported：正常转写；unknown：按真实请求结果再判定
+    this.transcribeOpen = true;
+    this.transcribeHint = '';
+    this.importBusyText = isAudio ? '正在云端转写音频…' : '正在云端转写视频内容…';
+    const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
+    if (trans.ok && trans.content.trim().length > 0) {
+      const transNote = new NoteItem(
+        'media-asr-' + Date.now().toString(),
+        trans.content.trim(),
+        isAudio ? NoteSource.AUDIO : NoteSource.MEDIA,
+        (isAudio ? '音频转写 · 云端生成 · ' : '视频内容转写 · 云端生成 · ') + picked.fileName,
+        0,
+        0.7
+      );
+      transNote.mediaUri = picked.uri;
+      transNote.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
+      transNote.verify = VerifyState.DOUBT;
+      this.commitNote(transNote);
+      promptAction.showToast({ message: (isAudio ? '音频' : '视频') + '内容已转写并加入笔记', duration: 2200 });
+    } else if (trans.statusCode === 400 || trans.statusCode === 404 ||
+      trans.statusCode === 405 || trans.statusCode === 415 || trans.statusCode === 501) {
+      // 真实请求证实接口不存在/不支持：记为不支持并弹窗，暂不开放该功能
+      CloudLLMService.markAudioUnsupported(config, trans.error);
+      this.markTranscribeClosed('unsupported');
+      this.showTranscribeDialog('内容转写暂不开放',
+        '当前接入的大模型服务不支持音频转写接口（' + trans.error + '）。' +
+        '暂不开放内容转写，已仅保留媒体信息。');
     } else {
-      promptAction.showToast({ message: '视频已导入，内容转写需先抽音轨，当前不支持', duration: 2600 });
+      promptAction.showToast({
+        message: (isAudio ? '音频' : '视频') + '转写失败：' + trans.error + '（已保留媒体信息）',
+        duration: 3000
+      });
     }
     this.importBusy = false;
     this.importBusyText = '';
+  }
+
+  // 探测当前所接大模型是否支持内容转写；不支持/未配置时界面提示并暂不开放
+  private async checkTranscribeCapability(): Promise<void> {
+    try {
+      const config = await LLMConfigService.load();
+      const cap = await CloudLLMService.probeAudioSupport(config);
+      if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
+        this.markTranscribeClosed(cap.status);
+      } else {
+        this.transcribeOpen = true;
+        this.transcribeHint = '';
+      }
+    } catch (error) {
+      this.transcribeOpen = true;
+      this.transcribeHint = '';
+    }
+  }
+
+  private markTranscribeClosed(status: string): void {
+    this.transcribeOpen = false;
+    this.transcribeHint = status === 'unconfigured'
+      ? '内容转写：未配置云端大模型，暂不开放'
+      : '内容转写：当前模型不支持，暂不开放';
+  }
+
+  private showTranscribeDialog(title: string, message: string): void {
+    AlertDialog.show({
+      title: title,
+      message: message,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      confirm: {
+        value: '知道了',
+        action: () => {}
+      }
+    });
   }
 
   // ===== 采集 1：拍照 + OCR =====
@@ -555,7 +635,9 @@ export struct CapturePage {
             }
             .width('100%')
             .margin({ top: Theme.SP_SM })
-            Text('文档（PDF/Word/PPT）端侧解析文字；音频可走云端转写，视频仅提取媒体信息')
+            Text(this.transcribeHint.length > 0
+              ? this.transcribeHint + '（文档解析不受影响）'
+              : '文档（PDF/Word/PPT）端侧解析文字；音频/视频内容由云端大模型转写（当前模型支持时）')
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
               .margin({ top: Theme.SP_SM })

@@ -16,6 +16,8 @@ interface CapturePage_Params {
     targetLang?: string;
     importBusy?: boolean;
     importBusyText?: string;
+    transcribeOpen?: boolean;
+    transcribeHint?: string;
     onGoNotes?: () => void;
     speech?: SpeechSession | null;
     timerId?: number;
@@ -56,6 +58,8 @@ export class CapturePage extends ViewPU {
         this.__targetLang = new ObservedPropertySimplePU('en', this, "targetLang");
         this.__importBusy = new ObservedPropertySimplePU(false, this, "importBusy");
         this.__importBusyText = new ObservedPropertySimplePU('', this, "importBusyText");
+        this.__transcribeOpen = new ObservedPropertySimplePU(true, this, "transcribeOpen");
+        this.__transcribeHint = new ObservedPropertySimplePU('', this, "transcribeHint");
         this.onGoNotes = undefined;
         this.speech = null;
         this.timerId = -1;
@@ -100,6 +104,12 @@ export class CapturePage extends ViewPU {
         if (params.importBusyText !== undefined) {
             this.importBusyText = params.importBusyText;
         }
+        if (params.transcribeOpen !== undefined) {
+            this.transcribeOpen = params.transcribeOpen;
+        }
+        if (params.transcribeHint !== undefined) {
+            this.transcribeHint = params.transcribeHint;
+        }
         if (params.onGoNotes !== undefined) {
             this.onGoNotes = params.onGoNotes;
         }
@@ -130,6 +140,8 @@ export class CapturePage extends ViewPU {
         this.__targetLang.purgeDependencyOnElmtId(rmElmtId);
         this.__importBusy.purgeDependencyOnElmtId(rmElmtId);
         this.__importBusyText.purgeDependencyOnElmtId(rmElmtId);
+        this.__transcribeOpen.purgeDependencyOnElmtId(rmElmtId);
+        this.__transcribeHint.purgeDependencyOnElmtId(rmElmtId);
     }
     aboutToBeDeleted() {
         this.__sessions.aboutToBeDeleted();
@@ -146,6 +158,8 @@ export class CapturePage extends ViewPU {
         this.__targetLang.aboutToBeDeleted();
         this.__importBusy.aboutToBeDeleted();
         this.__importBusyText.aboutToBeDeleted();
+        this.__transcribeOpen.aboutToBeDeleted();
+        this.__transcribeHint.aboutToBeDeleted();
         SubscriberManager.Get().delete(this.id__());
         this.aboutToBeDeletedInternal();
     }
@@ -247,6 +261,20 @@ export class CapturePage extends ViewPU {
     set importBusyText(newValue: string) {
         this.__importBusyText.set(newValue);
     }
+    private __transcribeOpen: ObservedPropertySimplePU<boolean>; // 当前所接大模型是否支持内容转写（不支持则暂不开放）
+    get transcribeOpen() {
+        return this.__transcribeOpen.get();
+    }
+    set transcribeOpen(newValue: boolean) {
+        this.__transcribeOpen.set(newValue);
+    }
+    private __transcribeHint: ObservedPropertySimplePU<string>; // 不支持/未配置时的界面提示
+    get transcribeHint() {
+        return this.__transcribeHint.get();
+    }
+    set transcribeHint(newValue: string) {
+        this.__transcribeHint.set(newValue);
+    }
     private onGoNotes?: () => void;
     private speech: SpeechSession | null;
     private timerId: number;
@@ -258,6 +286,7 @@ export class CapturePage extends ViewPU {
         this.timerId = setInterval(() => {
             this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
         }, 1000);
+        this.checkTranscribeCapability();
     }
     aboutToDisappear(): void {
         if (this.timerId !== -1) {
@@ -377,6 +406,19 @@ export class CapturePage extends ViewPU {
             this.commitNote(note);
             promptAction.showToast({ message: result.message + '，已加入笔记', duration: 2200 });
         }
+        else if (suffix === 'pdf') {
+            // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
+            AlertDialog.show({
+                title: 'PDF 识别失败',
+                message: result.message,
+                autoCancel: true,
+                alignment: DialogAlignment.Center,
+                confirm: {
+                    value: '知道了',
+                    action: () => { }
+                }
+            });
+        }
         else {
             promptAction.showToast({ message: result.message, duration: 2600 });
         }
@@ -418,31 +460,92 @@ export class CapturePage extends ViewPU {
         note.mediaUri = picked.uri;
         note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
         this.commitNote(note);
-        if (isAudio) {
-            // 音频：尝试走云端 /audio/transcriptions 转写内容
-            this.importBusyText = '正在云端转写音频…';
-            const config = await LLMConfigService.load();
-            const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
-            if (trans.ok && trans.content.trim().length > 0) {
-                const transNote = new NoteItem('media-asr-' + Date.now().toString(), trans.content.trim(), NoteSource.AUDIO, '音频转写 · 云端生成 · ' + picked.fileName, 0, 0.7);
-                transNote.mediaUri = picked.uri;
-                transNote.mediaType = MediaType.AUDIO;
-                transNote.verify = VerifyState.DOUBT;
-                this.commitNote(transNote);
-                promptAction.showToast({ message: '音频已转写并加入笔记', duration: 2200 });
-            }
-            else {
-                promptAction.showToast({
-                    message: '音频转写失败：' + trans.error + '（已保留媒体信息）',
-                    duration: 3000
-                });
-            }
+        // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
+        this.importBusyText = '正在检测云端转写能力…';
+        const config = await LLMConfigService.load();
+        const cap = await CloudLLMService.probeAudioSupport(config);
+        if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
+            this.importBusy = false;
+            this.importBusyText = '';
+            this.markTranscribeClosed(cap.status);
+            const kindLabel: string = isAudio ? '音频' : '视频';
+            const reason: string = cap.status === 'unconfigured'
+                ? '尚未开启或未完整配置云端大模型（' + cap.detail + '）。'
+                : '当前接入的大模型服务不支持音频转写接口（' + cap.detail + '）。';
+            this.showTranscribeDialog('内容转写暂不开放', reason + '暂不开放' + kindLabel + '内容转写，已仅保留媒体信息。');
+            return;
+        }
+        if (cap.status === 'auth_error') {
+            this.importBusy = false;
+            this.importBusyText = '';
+            promptAction.showToast({ message: cap.detail + '，无法转写（已保留媒体信息）', duration: 3000 });
+            return;
+        }
+        // supported：正常转写；unknown：按真实请求结果再判定
+        this.transcribeOpen = true;
+        this.transcribeHint = '';
+        this.importBusyText = isAudio ? '正在云端转写音频…' : '正在云端转写视频内容…';
+        const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
+        if (trans.ok && trans.content.trim().length > 0) {
+            const transNote = new NoteItem('media-asr-' + Date.now().toString(), trans.content.trim(), isAudio ? NoteSource.AUDIO : NoteSource.MEDIA, (isAudio ? '音频转写 · 云端生成 · ' : '视频内容转写 · 云端生成 · ') + picked.fileName, 0, 0.7);
+            transNote.mediaUri = picked.uri;
+            transNote.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
+            transNote.verify = VerifyState.DOUBT;
+            this.commitNote(transNote);
+            promptAction.showToast({ message: (isAudio ? '音频' : '视频') + '内容已转写并加入笔记', duration: 2200 });
+        }
+        else if (trans.statusCode === 400 || trans.statusCode === 404 ||
+            trans.statusCode === 405 || trans.statusCode === 415 || trans.statusCode === 501) {
+            // 真实请求证实接口不存在/不支持：记为不支持并弹窗，暂不开放该功能
+            CloudLLMService.markAudioUnsupported(config, trans.error);
+            this.markTranscribeClosed('unsupported');
+            this.showTranscribeDialog('内容转写暂不开放', '当前接入的大模型服务不支持音频转写接口（' + trans.error + '）。' +
+                '暂不开放内容转写，已仅保留媒体信息。');
         }
         else {
-            promptAction.showToast({ message: '视频已导入，内容转写需先抽音轨，当前不支持', duration: 2600 });
+            promptAction.showToast({
+                message: (isAudio ? '音频' : '视频') + '转写失败：' + trans.error + '（已保留媒体信息）',
+                duration: 3000
+            });
         }
         this.importBusy = false;
         this.importBusyText = '';
+    }
+    // 探测当前所接大模型是否支持内容转写；不支持/未配置时界面提示并暂不开放
+    private async checkTranscribeCapability(): Promise<void> {
+        try {
+            const config = await LLMConfigService.load();
+            const cap = await CloudLLMService.probeAudioSupport(config);
+            if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
+                this.markTranscribeClosed(cap.status);
+            }
+            else {
+                this.transcribeOpen = true;
+                this.transcribeHint = '';
+            }
+        }
+        catch (error) {
+            this.transcribeOpen = true;
+            this.transcribeHint = '';
+        }
+    }
+    private markTranscribeClosed(status: string): void {
+        this.transcribeOpen = false;
+        this.transcribeHint = status === 'unconfigured'
+            ? '内容转写：未配置云端大模型，暂不开放'
+            : '内容转写：当前模型不支持，暂不开放';
+    }
+    private showTranscribeDialog(title: string, message: string): void {
+        AlertDialog.show({
+            title: title,
+            message: message,
+            autoCancel: true,
+            alignment: DialogAlignment.Center,
+            confirm: {
+                value: '知道了',
+                action: () => { }
+            }
+        });
     }
     // ===== 采集 1：拍照 + OCR =====
     private async capturePhoto(): Promise<void> {
@@ -596,7 +699,7 @@ export class CapturePage extends ViewPU {
                     let componentCall = new SectionTitle(this, {
                         title: '学习采集',
                         subtitle: '拍照/语音/文档/音视频采集 · 可选云端翻译 · 区分课堂与课下'
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 449, col: 9 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 529, col: 9 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {
@@ -832,7 +935,9 @@ export class CapturePage extends ViewPU {
                     Button.pop();
                     Row.pop();
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
-                        Text.create('文档（PDF/Word/PPT）端侧解析文字；音频可走云端转写，视频仅提取媒体信息');
+                        Text.create(this.transcribeHint.length > 0
+                            ? this.transcribeHint + '（文档解析不受影响）'
+                            : '文档（PDF/Word/PPT）端侧解析文字；音频/视频内容由云端大模型转写（当前模型支持时）');
                         Text.fontSize(Theme.FS_TINY);
                         Text.fontColor(Theme.TEXT_HINT);
                         Text.margin({ top: Theme.SP_SM });
@@ -1213,7 +1318,7 @@ export class CapturePage extends ViewPU {
                     let componentCall = new HandwritingBoard(this, {
                         onSave: (uri: string) => { this.saveHandwriting(uri); },
                         onCancel: () => { this.showHandwriting = false; }
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 778, col: 5 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 860, col: 5 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {

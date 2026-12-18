@@ -209,7 +209,8 @@
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\RelayPage.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\ReviewPage.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\WebSearchService.ets",
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\GoalStore.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\GoalStore.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\ReviewScheduler.ets"
       ],
       "error": false
     },
@@ -292,7 +293,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\entryability\\EntryAbility.ets": {
-      "mtimeMs": 1796198774213.0137,
+      "mtimeMs": 1797602229233.671,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.app.ability.AbilityConstant.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.app.ability.UIAbility.d.ts",
@@ -655,7 +656,8 @@
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\notification\\notificationContent.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\notification\\notificationRequest.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\build-tools\\ets-loader\\declarations\\common.d.ts",
-        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.web.webview.d.ts"
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.web.webview.d.ts",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DocumentParseService.ets"
       ],
       "error": false
     },
@@ -1926,14 +1928,15 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\AppPanels.ets": {
-      "mtimeMs": 1796287151213.1194,
+      "mtimeMs": 1797604739137.0312,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DeviceTypeService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataResetService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
-        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.promptAction.d.ts"
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.promptAction.d.ts",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\LLMSettingsPanel.ets"
       ],
       "parent": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\Index.ets"
@@ -1944,7 +1947,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\LLMSettingsPanel.ets": {
-      "mtimeMs": 1796213081428.7642,
+      "mtimeMs": 1797604738661.067,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\LLMConfigService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\CloudLLMService.ets",
@@ -1952,7 +1955,8 @@
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.promptAction.d.ts"
       ],
       "parent": [
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\Index.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\Index.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\AppPanels.ets"
       ],
       "error": true,
       "errorCodes": [
@@ -1961,7 +1965,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets": {
-      "mtimeMs": 1796291285225.632,
+      "mtimeMs": 1797603147954.6194,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets",
@@ -1989,7 +1993,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\NotesPage.ets": {
-      "mtimeMs": 1796287204005.156,
+      "mtimeMs": 1797603172447.7583,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AIService.ets",
@@ -2037,12 +2041,13 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\ReviewPage.ets": {
-      "mtimeMs": 1796287202003.5186,
+      "mtimeMs": 1797603215550.6667,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AIService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\NotificationService.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\ReviewScheduler.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\CommonComponents.ets",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.promptAction.d.ts",
@@ -2083,7 +2088,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\LibraryPage.ets": {
-      "mtimeMs": 1796219199667.5503,
+      "mtimeMs": 1797601155465.516,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\CommonComponents.ets",
@@ -2096,7 +2101,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\Index.ets": {
-      "mtimeMs": 1796286646488.4182,
+      "mtimeMs": 1797603946079.8127,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\SeedData.ets",
@@ -2105,7 +2110,6 @@
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AppState.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\AppPanels.ets",
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\LLMSettingsPanel.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\NotesPage.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\RelayPage.ets",
@@ -2114,10 +2118,13 @@
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\LibraryPage.ets"
       ],
       "parent": [],
-      "error": false
+      "error": true,
+      "errorCodes": [
+        28007
+      ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataResetService.ets": {
-      "mtimeMs": 1796287101721.215,
+      "mtimeMs": 1797603219802.239,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\ConfirmedNoteStore.ets",
@@ -2184,7 +2191,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\MaterialStore.ets": {
-      "mtimeMs": 1796217929471.024,
+      "mtimeMs": 1797601182167.0952,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets"
@@ -2212,7 +2219,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\LLMConfigService.ets": {
-      "mtimeMs": 1796212381681.471,
+      "mtimeMs": 1797603946687.5369,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets"
       ],
@@ -2232,7 +2239,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\CloudLLMService.ets": {
-      "mtimeMs": 1796291128496.518,
+      "mtimeMs": 1797601113470.516,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.net.http.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.base.d.ts",
@@ -2279,7 +2286,8 @@
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AICapabilityService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DocumentParseService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\MediaImportService.ets",
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\HandwritingBoard.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\HandwritingBoard.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\MaterialPanel.ets"
       ],
       "error": false
     },
@@ -2366,7 +2374,8 @@
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.base.d.ts"
       ],
       "parent": [
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\MaterialPanel.ets"
       ],
       "error": true,
       "errorCodes": [
@@ -2375,7 +2384,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AICapabilityService.ets": {
-      "mtimeMs": 1796198471628.0947,
+      "mtimeMs": 1797603131336.1365,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\hms\\ets\\api\\@hms.ai.ocr.textRecognition.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\hms\\ets\\api\\@hms.ai.speechRecognizer.d.ts",
@@ -2387,7 +2396,8 @@
       "parent": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\NotesPage.ets",
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\EdgeSkill.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\EdgeSkill.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DocumentParseService.ets"
       ],
       "error": true,
       "errorCodes": [
@@ -2395,15 +2405,18 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DocumentParseService.ets": {
-      "mtimeMs": 1796291060578.5554,
+      "mtimeMs": 1797603143801.7014,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\hms\\ets\\api\\@hms.officeservice.pdfservice.d.ts",
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.multimedia.image.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.zlib.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.base.d.ts",
-        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.file.fs.d.ts"
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.file.fs.d.ts",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\AICapabilityService.ets"
       ],
       "parent": [
-        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets"
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\CapturePage.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\MaterialPanel.ets"
       ],
       "error": true,
       "errorCodes": [
@@ -2412,7 +2425,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\MediaImportService.ets": {
-      "mtimeMs": 1796291162638.12,
+      "mtimeMs": 1797601181177.0586,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.multimedia.media.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.file.fs.d.ts",
@@ -2427,7 +2440,7 @@
       ]
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\CommonComponents.ets": {
-      "mtimeMs": 1796219017594.626,
+      "mtimeMs": 1797603155706.9758,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets"
@@ -3012,7 +3025,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\MaterialPanel.ets": {
-      "mtimeMs": 1796287142461.7542,
+      "mtimeMs": 1797603149189.3572,
       "children": [
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DataModels.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\components\\Theme.ets",
@@ -3022,6 +3035,9 @@
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\ProfileSnapshotStore.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\LLMConfigService.ets",
         "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\WebSearchService.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DeviceService.ets",
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\DocumentParseService.ets",
+        "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.file.fs.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.promptAction.d.ts"
       ],
       "parent": [
@@ -3071,7 +3087,7 @@
       "error": false
     },
     "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\WebSearchService.ets": {
-      "mtimeMs": 1796218582792.9182,
+      "mtimeMs": 1797601125692.909,
       "children": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.net.http.d.ts",
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.base.d.ts",
@@ -3575,6 +3591,16 @@
       "children": [],
       "parent": [
         "C:\\Program Files\\Huawei\\DevEco Studio\\sdk\\default\\openharmony\\ets\\api\\@ohos.web.webview.d.ts"
+      ],
+      "error": false
+    },
+    "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\ReviewScheduler.ets": {
+      "mtimeMs": 1797603190557.2397,
+      "children": [
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\model\\StorageService.ets"
+      ],
+      "parent": [
+        "D:\\FlowNote-HarmonyOS\\entry\\src\\main\\ets\\pages\\ReviewPage.ets"
       ],
       "error": false
     }

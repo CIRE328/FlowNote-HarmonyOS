@@ -132,9 +132,9 @@ export class LibraryPage extends ViewPU {
         }, If);
         If.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create('说明：本版本接收纯文本资料（粘贴 / 端侧 OCR、ASR 文本）。' +
-                'PDF、DOCX、课程视频与学术讲座的音视频解析需要额外工具链，' +
-                '未在本版本实现，也不会假称已支持；视频/讲座可先用端侧语音转写成文本再录入。' +
+            Text.create('说明：资料库支持粘贴纯文本，也支持从文件导入 PDF / Word / PPT / TXT / MD 并由端侧解析成文本落入资料库' +
+                '（扫描件、图片内文字无法提取，不会假称已支持）。资料整理默认使用内置搜索（必应 RSS），也可自配检索端点。' +
+                '课程视频与讲座音频可在采集页导入，云端大模型支持转写接口时可自动转写，不支持时会弹窗提示并暂不开放该功能。' +
                 '外文资料的中文摘要与术语对照由云端大模型生成，仅供参考、未经事实核验。');
             Text.fontSize(Theme.FS_TINY);
             Text.fontColor(Theme.TEXT_HINT);

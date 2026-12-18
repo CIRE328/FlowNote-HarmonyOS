@@ -18,6 +18,9 @@ import { MaterialOrganizeService } from '../model/MaterialOrganizeService';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { WebSearchService } from '../model/WebSearchService';
+import { DeviceService } from '../model/DeviceService';
+import { DocumentParseService } from '../model/DocumentParseService';
+import { fileIo } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 
 @Component
@@ -41,6 +44,7 @@ export struct MaterialPanel {
   @State libEditCategory: string = '';
   @State libEndpoint: string = '';
   @State libSearchKey: string = '';
+  @State libImportBusy: boolean = false;
 
   aboutToAppear(): void {
     this.loadItems();
@@ -98,6 +102,115 @@ export struct MaterialPanel {
     this.libShowAdd = false;
     await this.loadItems();
     promptAction.showToast({ message: '资料已保存到本机，画像已更新', duration: 1800 });
+  }
+
+  // 从文件导入资料：PDF / Word / PPT 走端侧解析，TXT / MD 直接读取，解析出的文本落入资料库
+  private async importFileToLibrary(): Promise<void> {
+    if (this.libImportBusy) {
+      return;
+    }
+    const picked = await DeviceService.pickDocument(getContext(this), [
+      'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', '文本|.txt,.md'
+    ]);
+    if (!picked.success) {
+      promptAction.showToast({ message: picked.message, duration: 2200 });
+      return;
+    }
+    const suffix: string = DeviceService.fileSuffix(picked.fileName);
+    if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx' && suffix !== 'txt' && suffix !== 'md') {
+      promptAction.showToast({ message: '仅支持 PDF / Word / PPT / TXT / MD 文件', duration: 2200 });
+      return;
+    }
+    this.libImportBusy = true;
+    let sandboxPath: string = '';
+    try {
+      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+    } catch (error) {
+      this.libImportBusy = false;
+      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      return;
+    }
+    let text: string = '';
+    let kindMsg: string = '文本导入成功';
+    try {
+      if (suffix === 'txt' || suffix === 'md') {
+        text = fileIo.readTextSync(sandboxPath);
+        kindMsg = '文本导入成功';
+      } else {
+        const parsed = await DocumentParseService.parse(sandboxPath, suffix);
+        if (!parsed.success || parsed.text.trim().length === 0) {
+          this.libImportBusy = false;
+          if (suffix === 'pdf') {
+            AlertDialog.show({
+              title: 'PDF 识别失败',
+              message: parsed.message,
+              autoCancel: true,
+              alignment: DialogAlignment.Center,
+              confirm: {
+                value: '知道了',
+                action: () => {}
+              }
+            });
+          } else {
+            promptAction.showToast({ message: parsed.message, duration: 2600 });
+          }
+          return;
+        }
+        text = parsed.text.trim();
+        kindMsg = parsed.message;
+      }
+    } catch (error) {
+      this.libImportBusy = false;
+      promptAction.showToast({ message: '解析文件失败', duration: 2200 });
+      return;
+    }
+    this.libImportBusy = false;
+    if (text.trim().length === 0) {
+      promptAction.showToast({ message: '未从文件中解析到文字内容', duration: 2400 });
+      return;
+    }
+    if (text.length > 6000) {
+      text = text.substring(0, 6000) + '\n…（内容过长已截断，完整内容见原始文件）';
+    }
+    const dot: number = picked.fileName.lastIndexOf('.');
+    const title: string = dot > 0 ? picked.fileName.substring(0, dot) : picked.fileName;
+    const item: MaterialItem = {
+      id: 'mat-' + Date.now().toString(),
+      title: title.length > 0 ? title : '导入资料',
+      content: text.trim(),
+      course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
+      scene: this.libScene,
+      lang: this.detectLang(text),
+      origin: MaterialOrigin.IMPORT,
+      category: '',
+      summary: '',
+      createdAt: Date.now()
+    };
+    await MaterialStore.add(item);
+    await ProfileSnapshotStore.refresh(this.sessions);
+    await this.loadItems();
+    this.libCourse = '';
+    this.libShowAdd = false;
+    promptAction.showToast({ message: kindMsg + '，已解析并保存到资料库', duration: 2400 });
+  }
+
+  // 简单语种判定：拉丁字母占比明显高于汉字时视为外文资料
+  private detectLang(text: string): string {
+    let cjk: number = 0;
+    let latin: number = 0;
+    const n: number = Math.min(text.length, 600);
+    for (let i = 0; i < n; i++) {
+      const c: number = text.charCodeAt(i);
+      if (c >= 0x4E00 && c <= 0x9FFF) {
+        cjk++;
+      } else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+        latin++;
+      }
+    }
+    if (latin > 20 && cjk < latin * 0.3) {
+      return MaterialLang.EN;
+    }
+    return MaterialLang.ZH;
   }
 
   private async removeItem(id: string): Promise<void> {
@@ -313,13 +426,20 @@ export struct MaterialPanel {
             this.sceneChip('课下', StudyScene.AFTER_CLASS)
           }
           .width('100%').margin({ top: 6 })
-          Text('说明：本版本接收纯文本（粘贴 / 端侧 OCR、ASR 文本）。ArkTS 端暂不解析 PDF、DOCX、视频与音频文件。')
+          Text('说明：可粘贴纯文本，或从文件导入 PDF / Word / PPT / TXT / MD（端侧解析文字，扫描件/图片内文字无法提取）。导入后的解析内容会一并落入资料库。')
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT).width('100%')
             .margin({ top: 6 })
+          Button(this.libImportBusy ? '正在解析文件…' : '从文件导入（PDF / Word / PPT / TXT）')
+            .width('100%').height(38).fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.CARD).fontColor(Theme.PRIMARY)
+            .border({ width: 1, color: Theme.PRIMARY })
+            .enabled(!this.libImportBusy)
+            .margin({ top: Theme.SP_SM })
+            .onClick(() => { this.importFileToLibrary(); })
           Button('保存到资料库')
             .width('100%').height(38).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.PRIMARY)
-            .margin({ top: Theme.SP_SM })
+            .margin({ top: 6 })
             .onClick(() => { this.addItem(); })
         }
         .width('100%').padding(Theme.SP_MD)
@@ -397,8 +517,8 @@ export struct MaterialPanel {
 
       if (this.libShowSearch) {
         Column() {
-          Text('可选：填写你自己的检索端点（支持 GET ?q=关键词，返回 {results:[{title,url,snippet}]}）。' +
-            '未配置时整理功能照常可用，但会明确标注「未联网检索」，不会假称搜索过。')
+          Text('默认使用内置搜索（必应 RSS，无需配置）。下方可填写自定义检索端点（支持 GET ?q=关键词，返回 {results:[{title,url,snippet}]}），填写后优先使用自定义端点；' +
+            '两者都失败时会如实标注「未联网检索」，不会假称搜索过。')
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY).width('100%')
           TextInput({ placeholder: 'https://your-search-endpoint/search', text: this.libEndpoint })
             .width('100%').height(38).fontSize(Theme.FS_TINY)
@@ -504,7 +624,7 @@ export struct MaterialPanel {
                 .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
                 .width('100%').margin({ top: 6 })
             }, (line: string) => line)
-            Text('说明：摘要与释义由你接入的云端大模型生成，未经事实核验；本版本不解析视频/音频。')
+            Text('说明：摘要与释义由你接入的云端大模型生成，未经事实核验；音视频内容可在采集页导入并转写。')
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
               .width('100%').margin({ top: 6 })
           }

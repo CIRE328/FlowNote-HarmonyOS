@@ -1,12 +1,12 @@
 // WebSearchService.ets
-// 「可选联网检索」：需求 2 的联网能力，采用用户自配检索端点，不假称内置搜索。
+// 资料整理的联网检索能力（需求 2）：
+//   - 默认使用「内置搜索」：直接请求必应 RSS（cn.bing.com / www.bing.com，无需 Key），
+//     解析 <item> 的 title/link/description；
+//   - 若用户自行配置了检索端点，则优先使用用户端点（GET ?q= 返回 JSON）；
+//   - 内置搜索与自定义端点都失败时，明确返回「未联网检索」，整理结果如实标注。
 //
-// 【数据诚实 · 重要】用户自行接入的 OpenAI 兼容大模型 API 未必具备联网检索能力，
-//   HarmonyOS 端也没有开箱即用的搜索 Kit。因此本工程不虚构「已联网」：
-//   1) 由用户在设置里自行填写一个检索端点（自建代理 / 任意支持 GET 的搜索接口）；
-//   2) 未配置或调用失败时，明确返回「未联网检索」，整理结果如实标注；
-//   3) 只有真正取回检索结果，才把结果作为「公开资料摘录」注入整理 Prompt，
-//      并要求模型标注来源、禁止把检索结果当作用户自己的学习记录。
+// 【数据诚实】只有真正取回检索结果，才把结果作为「公开资料摘录」注入整理 Prompt，
+//   并要求模型标注来源、禁止把检索结果当作用户自己的学习记录；失败不假称搜索过。
 // 【隐私】检索关键词只来自用户主动输入的资料标题/主题，不上传原始笔记全文。
 
 import { http } from '@kit.NetworkKit';
@@ -87,14 +87,15 @@ export class WebSearchService {
 
   static async search(query: string): Promise<WebSearchOutcome> {
     const endpoint: string = await WebSearchService.endpoint();
-    if (endpoint.length === 0) {
-      return { ok: false, hits: [], reason: '未配置检索端点，本次不联网', endpoint: '' };
-    }
-    const key: string = await WebSearchService.apiKey();
     const q: string = query.trim();
     if (q.length === 0) {
       return { ok: false, hits: [], reason: '检索关键词为空', endpoint: endpoint };
     }
+    // 未配置自定义端点时，走内置搜索（必应 RSS），用户无需配置即可联网检索
+    if (endpoint.length === 0) {
+      return await WebSearchService.builtinSearch(q);
+    }
+    const key: string = await WebSearchService.apiKey();
 
     const separator: string = endpoint.indexOf('?') >= 0 ? '&' : '?';
     const url: string = endpoint + separator + 'q=' + encodeURIComponent(q);
@@ -136,6 +137,89 @@ export class WebSearchService {
     } finally {
       request.destroy();
     }
+  }
+
+  // 内置搜索：必应 RSS（无需 Key）。先试国内可直连的 cn.bing.com，失败再试 www.bing.com。
+  private static async builtinSearch(q: string): Promise<WebSearchOutcome> {
+    const urls: string[] = [
+      'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(q),
+      'https://www.bing.com/search?format=rss&q=' + encodeURIComponent(q)
+    ];
+    let lastReason: string = '内置搜索未返回可解析的结果';
+    for (const url of urls) {
+      const request: http.HttpRequest = http.createHttp();
+      try {
+        const options: http.HttpRequestOptions = {
+          method: http.RequestMethod.GET,
+          header: {
+            'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+            'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) FlowNote/1.1'
+          },
+          connectTimeout: 8000,
+          readTimeout: 12000
+        };
+        const response: http.HttpResponse = await request.request(url, options);
+        if (response.responseCode === 200) {
+          let raw: string = '';
+          if (typeof response.result === 'string') {
+            raw = response.result;
+          } else {
+            raw = JSON.stringify(response.result);
+          }
+          const hits: WebSearchHit[] = WebSearchService.parseRss(raw);
+          if (hits.length > 0) {
+            return {
+              ok: true, hits: hits,
+              reason: '内置搜索命中 ' + hits.length.toString() + ' 条',
+              endpoint: '内置搜索（必应 RSS）'
+            };
+          }
+          lastReason = '内置搜索未返回可解析的结果';
+        } else {
+          lastReason = '内置搜索返回 ' + response.responseCode.toString();
+        }
+      } catch (error) {
+        const err: BusinessError = error as BusinessError;
+        const msg: string = err.message !== undefined ? err.message : '未知错误';
+        lastReason = '内置搜索失败：' + msg;
+      } finally {
+        request.destroy();
+      }
+    }
+    return { ok: false, hits: [], reason: lastReason + '，本次不联网', endpoint: '内置搜索（必应 RSS）' };
+  }
+
+  // 解析必应 RSS：<item><title>..</title><link>..</link><description>..</description></item>
+  private static parseRss(raw: string): WebSearchHit[] {
+    const hits: WebSearchHit[] = [];
+    const itemPattern: RegExp = /<item>([\s\S]*?)<\/item>/g;
+    let m: RegExpExecArray | null = itemPattern.exec(raw);
+    while (m !== null && hits.length < MAX_HITS) {
+      const block: string = m[1];
+      const title: string = WebSearchService.stripTag(block, 'title');
+      const link: string = WebSearchService.stripTag(block, 'link');
+      const desc: string = WebSearchService.stripTag(block, 'description');
+      if (title.length > 0 || desc.length > 0) {
+        hits.push({ title: title, url: link, snippet: desc });
+      }
+      m = itemPattern.exec(raw);
+    }
+    return hits;
+  }
+
+  // 取 RSS 标签内容并去掉 CDATA / HTML 标签 / XML 实体
+  private static stripTag(block: string, tag: string): string {
+    const re: RegExp = new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>');
+    const m: RegExpExecArray | null = re.exec(block);
+    if (m === null) {
+      return '';
+    }
+    let text: string = m[1];
+    text = text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+    text = text.replace(/<[^>]+>/g, ' ');
+    text = text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&#39;/g, '\'').replace(/&amp;/g, '&');
+    return text.replace(/\s+/g, ' ').trim();
   }
 
   // 宽松解析：兼容 results/data/items/organic 四种常见返回结构
