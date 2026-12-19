@@ -99,7 +99,7 @@ FlowNote/
 
 | 功能 | 实现方式 | 权限 | 产出 |
 |------|----------|------|------|
-| 拍照识别 | 先进入取景预览面板（`XComponent` 实时预览 +「确定拍照 / 取消」）；Camera Kit 底层接口（真机 `PhotoOutput` 标准 JPEG 拍照，模拟器无 JPEG 规格时降级抓取预览帧）→ 端侧 OCR | `ohos.permission.CAMERA`，动态申请 | 照片 + 文字笔记 |
+| 拍照识别 | 先进入取景预览面板（`XComponent` 实时预览 +「确定拍照 / 取消」）；Camera Kit 底层接口（真机 `PhotoOutput` 标准 JPEG 拍照，模拟器无 JPEG 规格时降级抓取预览帧）；预览按 `display.rotation` 调用 `getPreviewRotation` / `setPreviewRotation` 并监听屏幕变化，拍照按设备重力与镜头安装角度调用 `getPhotoRotation()` 写入旋转角度，适配平板与折叠屏展开态；再经端侧 OCR 识别 | `ohos.permission.CAMERA`，动态申请 | 照片 + 文字笔记 |
 | 相册选图识别 | `PhotoViewPicker.select()` → 端侧 OCR | 无需相册权限 | 同上 |
 | 语音转写 | `speechRecognizer`（离线端侧） | `ohos.permission.MICROPHONE`，动态申请 | 实时转写文本 |
 | 导入文档（课下） | `DocumentViewPicker` → PDFKit / zlib 解压 OOXML 抽文字；扫描件 PDF 自动逐页 OCR（最多前 12 页） | 无需权限 | 「文档解析」笔记 |
@@ -108,7 +108,7 @@ FlowNote/
 
 **能力来源与诚实处理**：`Core Vision Kit`（`textRecognition`）与 `Core Speech Kit`（`speechRecognizer`）为系统级端侧 AI，离线运行、数据不出设备、无需密钥；笔记术语来自 `Natural Language Kit`（`textProcessing`）。OCR 成功记置信度 0.9，未识别到文字记 0.4 并标「待确认」；语音转写记 0.92；所有结果保留来源标注（如「拍照 · 端侧OCR」）并可在笔记页核对修正。端侧模型不可用时明确提示（如「当前设备不支持端侧语音识别」），不填充假数据。
 
-**端侧稳定性增强**：OCR 支持方向检测配置、首轮为空自动重试、大图按长边 2048 计算 `desiredSize`、`initPromise` 复用；ASR 区分 `finish()`/`cancel()`、`onError` 重置与 55s 自动续接；TTS 按句号/换行分段（≤180 字/段）顺序朗读，支持 `stop()` 与状态回调；NLP 单次分词失败仅本次降级，实体抽取支持传入采集时间戳解析相对时间。
+**端侧稳定性增强**：OCR 支持方向检测配置、首轮为空自动重试、大图按长边 2048 计算 `desiredSize`、`initPromise` 复用；相机预览旋转随当前屏幕方向设置（`display.on('change')` 复用预览输出，折叠屏形态或横竖屏切换时同步更新），拍照时通过 `photoOutput.getPhotoRotation()` 按系统重力方向与镜头安装角度写入 `PhotoCaptureSetting.rotation`，平板与折叠屏展开态拍照不再方向错误，模拟器抓帧降级路径也按预览旋转角度转正；ASR 区分 `finish()`/`cancel()`、`onError` 重置与 55s 自动续接；TTS 按句号/换行分段（≤180 字/段）顺序朗读，支持 `stop()` 与状态回调；NLP 单次分词失败仅本次降级，实体抽取支持传入采集时间戳解析相对时间。
 
 ### 2. 导航与界面（1.5.0 UI 重构，1.6.0 增补外观模式）
 
@@ -212,7 +212,7 @@ FlowNote/
 
 ## 六、已知限制（诚实说明）
 
-- **端侧模型依赖真机**：OCR/ASR/TTS、音频离线转写与 NLP 在模拟器可能不可用；`NlpService` 用 `canIUse` 探测并区分永久/单次降级；能力不可用时明确提示，不填假数据。模拟器虚拟相机仅上报 RGBA_8888 规格、无 JPEG 拍照规格，故仅在无 JPEG 时走预览流抓帧降级，真机仍走标准 JPEG 拍照。
+- **端侧模型依赖真机**：OCR/ASR/TTS、音频离线转写与 NLP 在模拟器可能不可用；`NlpService` 用 `canIUse` 探测并区分永久/单次降级；能力不可用时明确提示，不填假数据。模拟器虚拟相机仅上报 RGBA_8888 规格、无 JPEG 拍照规格，故仅在无 JPEG 时走预览流抓帧降级，真机仍走标准 JPEG 拍照。相机方向适配依赖 API 23+ 的 `getPhotoRotation()` 免参重载与 `display.rotation`，最低 API 26 已满足；平板、折叠屏横竖屏或展开态切换时由系统给出正确旋转角度，建议在真机各形态下复测。
 - **云端能力取决于用户配置**：应用不内置密钥或代理；服务地址必须为 `https://`；密钥加密存储于 Asset Store，界面可随时清除。
 - **function calling / jsonMode 兼容性差异**：部分服务商不支持 `tools` 或 `response_format`，按上述策略降级并如实标注。
 - **疑点建议仍是 AI 推断**：`reason` 可能不准确，采纳前须用户确认，采纳后仅标记「待确认」并留痕，不自动改写笔记正文。
