@@ -63,6 +63,9 @@ export struct LLMSettingsPanel {
   @State features: LLMFeatureFlags = LLMConfigService.defaultFeatures();
   @State searchEndpoint: string = '';
   @State searchKey: string = '';
+  @State searchTesting: boolean = false;
+  @State searchResultText: string = '';
+  @State searchResultOk: boolean = false;
   // 二级视图展开/收起时通知父面板，便于隐藏其他设置区块
   onDetailChange: (open: boolean) => void = () => {};
 
@@ -98,7 +101,18 @@ export struct LLMSettingsPanel {
     await WebSearchService.clear();
     this.searchEndpoint = '';
     this.searchKey = '';
+    this.searchResultOk = false;
+    this.searchResultText = '已清除检索端点配置';
     promptAction.showToast({ message: '已清除检索端点配置', duration: 1600 });
+  }
+
+  private async testSearchConnection(): Promise<void> {
+    this.searchTesting = true;
+    this.searchResultText = '正在连接…';
+    const result = await WebSearchService.testConnection(this.searchEndpoint, this.searchKey);
+    this.searchTesting = false;
+    this.searchResultOk = result.ok;
+    this.searchResultText = result.message;
   }
 
   private current(): LLMConfig {
@@ -444,13 +458,19 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: 'https://your-search-endpoint/search', text: this.searchEndpoint })
+          TextInput({ placeholder: '请输入检索端点', text: this.searchEndpoint })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
             .onChange((value: string) => { this.searchEndpoint = value; })
+          // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+          Text('示例：https://your-search-endpoint/search')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .margin({ top: 4 })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -462,7 +482,7 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: 'Bearer Key（可选）', text: this.searchKey })
+          TextInput({ placeholder: '请输入API Key', text: this.searchKey })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -470,10 +490,22 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .type(InputType.Password)
             .onChange((value: string) => { this.searchKey = value; })
+          // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+          Text('示例：Bearer Key')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .width('100%')
+            .margin({ top: 4 })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .margin({ bottom: Theme.SP_MD })
+        .margin({ bottom: Theme.SP_SM })
+
+        Text('密钥通过系统安全存储加密保存在本机，可随时清除。')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.WARNING)
+          .width('100%')
+          .margin({ bottom: Theme.SP_LG })
 
         Row() {
           Button('保存检索配置')
@@ -485,16 +517,35 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onClick(() => { this.saveSearchConfig(); })
           Blank().width(8)
-          Button('清除检索配置')
+          Button(this.searchTesting ? '连接中…' : '测试连接')
             .layoutWeight(1)
             .height(38)
             .fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.DANGER_LIGHT)
-            .fontColor(Theme.DANGER)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .fontColor(Theme.PRIMARY)
             .borderRadius(Theme.RADIUS_MD)
-            .onClick(() => { this.clearSearchConfig(); })
+            .enabled(!this.searchTesting)
+            .onClick(() => { this.testSearchConnection(); })
         }
         .width('100%')
+
+        if (this.searchResultText.length > 0) {
+          Text(this.searchResultText)
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(this.searchResultOk ? Theme.SUCCESS : Theme.DANGER)
+            .width('100%')
+            .margin({ top: Theme.SP_MD })
+        }
+
+        Button('清除检索配置')
+          .width('100%')
+          .height(38)
+          .fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.DANGER_LIGHT)
+          .fontColor(Theme.DANGER)
+          .borderRadius(Theme.RADIUS_MD)
+          .onClick(() => { this.clearSearchConfig(); })
+          .margin({ top: Theme.SP_LG })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

@@ -28,6 +28,12 @@ export interface WebSearchOutcome {
   endpoint: string;
 }
 
+export interface WebSearchTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
 interface RawItem {
   title?: string;
   name?: string;
@@ -97,6 +103,31 @@ export class WebSearchService {
         (snippet.length > 0 ? '：' + snippet : '') + '\n';
     }
     return text;
+  }
+
+  // 连通性自检：用当前输入的端点与密钥发起一次探测检索；未填端点时测试内置必应搜索
+  static async testConnection(endpoint: string, apiKey: string): Promise<WebSearchTestResult> {
+    const started: number = Date.now();
+    const ep: string = endpoint.trim();
+    const key: string = apiKey.trim();
+    const probe: string = 'HarmonyOS';
+    const outcome: WebSearchOutcome = ep.length > 0
+      ? await WebSearchService.customSearch(probe, ep, key)
+      : await WebSearchService.builtinSearch(probe);
+    const latencyMs: number = Date.now() - started;
+    if (outcome.ok) {
+      return {
+        ok: true,
+        latencyMs: latencyMs,
+        message: (ep.length > 0 ? '自定义端点连接成功' : '内置必应搜索可用') +
+          '（' + latencyMs.toString() + ' ms，命中 ' + outcome.hits.length.toString() + ' 条）'
+      };
+    }
+    return {
+      ok: false,
+      latencyMs: latencyMs,
+      message: (ep.length > 0 ? '连接失败：' : '内置搜索失败：') + outcome.reason
+    };
   }
 
   static async search(query: string): Promise<WebSearchOutcome> {

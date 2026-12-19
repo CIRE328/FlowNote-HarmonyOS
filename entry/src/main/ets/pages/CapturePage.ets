@@ -466,7 +466,6 @@ export struct CapturePage {
 
   private async onCameraCaptured(result: CaptureResult): Promise<void> {
     this.showCover = false;
-    this.coverType = '';
     if (!result.success) {
       promptAction.showToast({ message: result.message, duration: 2200 });
       return;
@@ -596,7 +595,6 @@ export struct CapturePage {
   // 保存手写批注为图片笔记
   private saveHandwriting(uri: string): void {
     this.showCover = false;
-    this.coverType = '';
     this.lastImageUri = uri;
     const note = new NoteItem(
       'hw-' + Date.now().toString(),
@@ -938,12 +936,12 @@ export struct CapturePage {
     if (this.coverType === 'handwriting') {
       HandwritingBoard({
         onSave: (uri: string) => { this.saveHandwriting(uri); },
-        onCancel: () => { this.showCover = false; this.coverType = ''; }
+        onCancel: () => { this.showCover = false; }
       })
-    } else {
+    } else if (this.coverType === 'camera') {
       CameraCapturePanel({
         onCapture: (result: CaptureResult) => { this.onCameraCaptured(result); },
-        onCancel: () => { this.showCover = false; this.coverType = ''; }
+        onCancel: () => { this.showCover = false; }
       })
     }
   }
