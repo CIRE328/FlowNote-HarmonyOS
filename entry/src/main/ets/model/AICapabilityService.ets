@@ -66,14 +66,17 @@ export class AICapabilityService {
     }
   }
 
-  // 识别图片（uri 来自 cameraPicker / PhotoViewPicker）中的文字
+  // 识别图片（uri 来自底层相机拍照 / PhotoViewPicker）中的文字
   static async recognizeImage(uri: string): Promise<OcrResult> {
     await AICapabilityService.ensureOcr();
     let file: fileIo.File | null = null;
     let source: image.ImageSource | null = null;
     let pixelMap: image.PixelMap | null = null;
     try {
-      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      // 应用沙箱图片以 file:// 形式传入时，打开文件前去掉协议前缀
+      const openPath: string = uri.startsWith('file:///data/')
+        ? uri.substring('file://'.length) : uri;
+      file = fileIo.openSync(openPath, fileIo.OpenMode.READ_ONLY);
       source = image.createImageSource(file.fd);
       pixelMap = await source.createPixelMap();
       const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };

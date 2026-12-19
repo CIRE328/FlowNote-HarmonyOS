@@ -988,7 +988,7 @@ export class CapturePage extends ViewPU {
             Column.margin({ bottom: Theme.SP_MD });
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Button.createWithLabel(this.busy ? this.busyText : '拍照识别板书');
+            Button.createWithLabel(this.busy ? this.busyText : '拍照识别');
             Button.width('100%');
             Button.height(46);
             Button.fontSize(Theme.FS_BODY);
@@ -1273,41 +1273,12 @@ export class CapturePage extends ViewPU {
                     Column.pop();
                 });
             }
-            // 采集进度与下一步
             else {
                 this.ifElseBranchUpdateFunction(1, () => {
                 });
             }
         }, If);
         If.pop();
-        this.observeComponentCreation2((elmtId, isInitialRender) => {
-            // 采集进度与下一步
-            Row.create();
-            // 采集进度与下一步
-            Row.width('100%');
-        }, Row);
-        this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create(`本节已采集 ${this.currentSession().noteCount()} 条`);
-            Text.fontSize(Theme.FS_BODY);
-            Text.fontWeight(FontWeight.Medium);
-            Text.fontColor(Theme.TEXT);
-        }, Text);
-        Text.pop();
-        this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Blank.create();
-        }, Blank);
-        Blank.pop();
-        this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create('下一步：逐条确认入库 →');
-            Text.fontSize(Theme.FS_SMALL);
-            Text.fontColor(Theme.PRIMARY);
-            Text.onClick(() => { if (this.onGoNotes) {
-                this.onGoNotes();
-            } });
-        }, Text);
-        Text.pop();
-        // 采集进度与下一步
-        Row.pop();
         Column.pop();
         Scroll.pop();
     }
@@ -1318,7 +1289,7 @@ export class CapturePage extends ViewPU {
                     let componentCall = new HandwritingBoard(this, {
                         onSave: (uri: string) => { this.saveHandwriting(uri); },
                         onCancel: () => { this.showHandwriting = false; }
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 860, col: 5 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/CapturePage.ets", line: 846, col: 5 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {

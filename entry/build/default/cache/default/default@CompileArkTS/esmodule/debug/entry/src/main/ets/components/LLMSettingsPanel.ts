@@ -185,18 +185,12 @@ export class LLMSettingsPanel extends ViewPU {
     }
     initialRender() {
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Scroll.create();
-            Scroll.width('100%');
-            Scroll.height('100%');
-            Scroll.backgroundColor(Theme.BG);
-        }, Scroll);
-        this.observeComponentCreation2((elmtId, isInitialRender) => {
             Column.create();
             Column.width('100%');
-            Column.padding(Theme.SP_LG);
+            Column.alignItems(HorizontalAlign.Start);
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create('云端大模型接入');
+            Text.create('在线大模型');
             Text.fontSize(Theme.FS_H2);
             Text.fontWeight(FontWeight.Bold);
             Text.fontColor(Theme.TEXT);
@@ -245,6 +239,7 @@ export class LLMSettingsPanel extends ViewPU {
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Column.create();
             Column.width('100%');
+            Column.alignItems(HorizontalAlign.Start);
             Column.margin({ bottom: Theme.SP_MD });
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -256,7 +251,7 @@ export class LLMSettingsPanel extends ViewPU {
         }, Text);
         Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            TextInput.create({ placeholder: 'https://api.deepseek.com/v1', text: this.baseUrl });
+            TextInput.create({ placeholder: '请输入服务地址', text: this.baseUrl });
             TextInput.width('100%');
             TextInput.height(40);
             TextInput.fontSize(Theme.FS_BODY);
@@ -264,10 +259,25 @@ export class LLMSettingsPanel extends ViewPU {
             TextInput.borderRadius(8);
             TextInput.onChange((value: string) => { this.baseUrl = value; });
         }, TextInput);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.create('示例：https://api.deepseek.com/v1');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontSize(Theme.FS_TINY);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontColor(Theme.TEXT_HINT);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.width('100%');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.margin({ top: 4 });
+        }, Text);
+        // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+        Text.pop();
         Column.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Column.create();
             Column.width('100%');
+            Column.alignItems(HorizontalAlign.Start);
             Column.margin({ bottom: Theme.SP_MD });
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -279,7 +289,7 @@ export class LLMSettingsPanel extends ViewPU {
         }, Text);
         Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            TextInput.create({ placeholder: 'sk-...', text: this.apiKey });
+            TextInput.create({ placeholder: '请输入API Key', text: this.apiKey });
             TextInput.width('100%');
             TextInput.height(40);
             TextInput.fontSize(Theme.FS_BODY);
@@ -288,10 +298,25 @@ export class LLMSettingsPanel extends ViewPU {
             TextInput.type(InputType.Password);
             TextInput.onChange((value: string) => { this.apiKey = value; });
         }, TextInput);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.create('示例：sk-...');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontSize(Theme.FS_TINY);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontColor(Theme.TEXT_HINT);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.width('100%');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.margin({ top: 4 });
+        }, Text);
+        // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+        Text.pop();
         Column.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Column.create();
             Column.width('100%');
+            Column.alignItems(HorizontalAlign.Start);
             Column.margin({ bottom: Theme.SP_SM });
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -303,7 +328,7 @@ export class LLMSettingsPanel extends ViewPU {
         }, Text);
         Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            TextInput.create({ placeholder: 'deepseek-chat', text: this.model });
+            TextInput.create({ placeholder: '请输入模型名', text: this.model });
             TextInput.width('100%');
             TextInput.height(40);
             TextInput.fontSize(Theme.FS_BODY);
@@ -311,6 +336,20 @@ export class LLMSettingsPanel extends ViewPU {
             TextInput.borderRadius(8);
             TextInput.onChange((value: string) => { this.model = value; });
         }, TextInput);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.create('示例：deepseek-flash');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontSize(Theme.FS_TINY);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.fontColor(Theme.TEXT_HINT);
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.width('100%');
+            // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+            Text.margin({ top: 4 });
+        }, Text);
+        // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
+        Text.pop();
         Column.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create('兼容 OpenAI /chat/completions 协议的服务商均可接入；地址可填到 /v1 或完整接口路径。');
@@ -392,7 +431,6 @@ export class LLMSettingsPanel extends ViewPU {
         }, Button);
         Button.pop();
         Column.pop();
-        Scroll.pop();
     }
     rerender() {
         this.updateDirtyElements();

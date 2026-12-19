@@ -359,16 +359,6 @@ export struct RelayPage {
             .padding({ top: 6, bottom: 6 })
           }, (item: RelayLogItem, index: number) => item.time + '_' + index.toString())
         }
-
-        Row() {
-          Text('下一步：生成复习卡')
-            .fontSize(Theme.FS_SMALL)
-            .fontColor(Theme.PRIMARY)
-            .onClick(() => { if (this.onGoReview) { this.onGoReview(); } })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .margin({ top: Theme.SP_LG })
       }
       .width('100%')
       .padding(Theme.SP_LG)

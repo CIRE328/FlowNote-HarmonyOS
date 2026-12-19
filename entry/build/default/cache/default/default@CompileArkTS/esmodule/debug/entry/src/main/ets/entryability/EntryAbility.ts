@@ -2,7 +2,7 @@ import AbilityConstant from "@ohos:app.ability.AbilityConstant";
 import UIAbility from "@ohos:app.ability.UIAbility";
 import type Want from "@ohos:app.ability.Want";
 import hilog from "@ohos:hilog";
-import type window from "@ohos:window";
+import window from "@ohos:window";
 import type { BusinessError } from "@ohos:base";
 import { StorageService } from "@bundle:com.flownote.learning/entry/ets/model/StorageService";
 import { AppStateKeys } from "@bundle:com.flownote.learning/entry/ets/model/AppState";
@@ -82,28 +82,68 @@ export default class EntryAbility extends UIAbility {
                 return;
             }
             hilog.info(DOMAIN, TAG, 'loadContent success');
-            // 不启用全屏布局：让系统自动为状态栏与底部手势条预留安全区域，避免 UI 顶入状态栏。
-            // 仅把状态栏配色设为与顶部品牌栏一致（深蓝底 + 白字），使两者视觉连贯。
+            // 使用沉浸式布局：由应用顶部品牌栏自行把蓝色背景绘制到状态栏区域，
+            // 避免系统在下拉通知中心、进入多任务时把“系统状态栏底色”恢复为白色。
             this.setColorBar(windowStage);
         });
     }
-    // 状态栏配色：与应用顶部品牌栏（#0D47A1）一致，使状态栏与品牌栏连成一体。
+    // 状态栏/导航栏配置：全屏沉浸式 + 白色状态栏图标，背景蓝色由 Index 顶部品牌栏绘制。
     private setColorBar(stage: window.WindowStage): void {
         try {
             const mainWindow: window.Window = stage.getMainWindowSync();
-            const props: window.SystemBarProperties = {
-                statusBarColor: '#0D47A1',
-                statusBarContentColor: '#FFFFFF'
-            };
-            mainWindow.setWindowSystemBarProperties(props)
-                .then(() => { hilog.info(DOMAIN, TAG, 'setColorBar success'); })
-                .catch((err: BusinessError) => {
+            mainWindow.setWindowLayoutFullScreen(true).then(() => {
+                const props: window.SystemBarProperties = {
+                    statusBarContentColor: '#FFFFFF',
+                    navigationBarColor: '#FFFFFF',
+                    navigationBarContentColor: '#000000'
+                };
+                return mainWindow.setWindowSystemBarProperties(props);
+            }).then(() => {
+                hilog.info(DOMAIN, TAG, 'setColorBar success');
+                this.syncAvoidArea(mainWindow);
+                // 旋转/折叠屏等避让区域变化时同步更新，保证顶部文字始终避开摄像头与状态栏
+                try {
+                    mainWindow.on('avoidAreaChange', (data: window.AvoidAreaOptions) => {
+                        if (data.type === window.AvoidAreaType.TYPE_SYSTEM ||
+                            data.type === window.AvoidAreaType.TYPE_CUTOUT) {
+                            if (data.area.topRect.height > 0) {
+                                AppStorage.setOrCreate('flownote_avoid_top_px', data.area.topRect.height);
+                            }
+                        }
+                        else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
+                            AppStorage.setOrCreate('flownote_avoid_bottom_px', data.area.bottomRect.height);
+                        }
+                    });
+                }
+                catch (e) {
+                    hilog.warn(DOMAIN, TAG, 'listen avoidAreaChange failed');
+                }
+            }).catch((err: BusinessError) => {
                 hilog.warn(DOMAIN, TAG, 'setColorBar failed: %{public}s', JSON.stringify(err));
             });
         }
         catch (err) {
             const e = err as BusinessError;
             hilog.warn(DOMAIN, TAG, 'setColorBar exception: %{public}s', JSON.stringify(e));
+        }
+    }
+    // 读取状态栏（含挖孔）与底部导航条高度（px），写入 AppStorage 供页面留出安全距离
+    private syncAvoidArea(mainWindow: window.Window): void {
+        try {
+            const sys: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+            let topPx: number = sys.topRect.height;
+            const cut: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+            if (cut.topRect.height > topPx) {
+                topPx = cut.topRect.height;
+            }
+            AppStorage.setOrCreate('flownote_avoid_top_px', topPx);
+            const nav: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+            AppStorage.setOrCreate('flownote_avoid_bottom_px', nav.bottomRect.height);
+            hilog.info(DOMAIN, TAG, 'avoid area top=%{public}d bottom=%{public}d', topPx, nav.bottomRect.height);
+        }
+        catch (e) {
+            const err = e as BusinessError;
+            hilog.warn(DOMAIN, TAG, 'syncAvoidArea failed: %{public}s', JSON.stringify(err));
         }
     }
     // 【应用接续核心】源端：把完整任务状态写入 wantParam，同意迁移

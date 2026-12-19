@@ -13,13 +13,14 @@ interface NotesPage_Params {
     doubtResult?: DoubtResult;
     doubtBusy?: boolean;
     confirmBusy?: boolean;
+    bilingualOnly?: boolean;
     pendingScroll?: number;
     dataRev?: number;
     onGoLibrary?: () => void;
     tts?: TtsReader;
     scroller?: Scroller;
 }
-import { StudySession, VerifyState, SceneUtil } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
+import { StudySession, NoteSource, VerifyState, SceneUtil } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
 import type { NoteItem } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
 import { AIService } from "@bundle:com.flownote.learning/entry/ets/model/AIService";
 import { StorageService } from "@bundle:com.flownote.learning/entry/ets/model/StorageService";
@@ -54,6 +55,7 @@ export class NotesPage extends ViewPU {
         }, this, "doubtResult");
         this.__doubtBusy = new ObservedPropertySimplePU(false, this, "doubtBusy");
         this.__confirmBusy = new ObservedPropertySimplePU(false, this, "confirmBusy");
+        this.__bilingualOnly = new ObservedPropertySimplePU(false, this, "bilingualOnly");
         this.__pendingScroll = this.createStorageLink('flownote_pending_scroll', 0, "pendingScroll");
         this.__dataRev = this.createStorageLink('flownote_data_rev', 0, "dataRev");
         this.onGoLibrary = undefined;
@@ -92,6 +94,9 @@ export class NotesPage extends ViewPU {
         if (params.confirmBusy !== undefined) {
             this.confirmBusy = params.confirmBusy;
         }
+        if (params.bilingualOnly !== undefined) {
+            this.bilingualOnly = params.bilingualOnly;
+        }
         if (params.onGoLibrary !== undefined) {
             this.onGoLibrary = params.onGoLibrary;
         }
@@ -116,6 +121,7 @@ export class NotesPage extends ViewPU {
         this.__doubtResult.purgeDependencyOnElmtId(rmElmtId);
         this.__doubtBusy.purgeDependencyOnElmtId(rmElmtId);
         this.__confirmBusy.purgeDependencyOnElmtId(rmElmtId);
+        this.__bilingualOnly.purgeDependencyOnElmtId(rmElmtId);
         this.__pendingScroll.purgeDependencyOnElmtId(rmElmtId);
         this.__dataRev.purgeDependencyOnElmtId(rmElmtId);
     }
@@ -131,6 +137,7 @@ export class NotesPage extends ViewPU {
         this.__doubtResult.aboutToBeDeleted();
         this.__doubtBusy.aboutToBeDeleted();
         this.__confirmBusy.aboutToBeDeleted();
+        this.__bilingualOnly.aboutToBeDeleted();
         this.__pendingScroll.aboutToBeDeleted();
         this.__dataRev.aboutToBeDeleted();
         SubscriberManager.Get().delete(this.id__());
@@ -212,6 +219,13 @@ export class NotesPage extends ViewPU {
     }
     set confirmBusy(newValue: boolean) {
         this.__confirmBusy.set(newValue);
+    }
+    private __bilingualOnly: ObservedPropertySimplePU<boolean>; // 原文-译文对照阅读模式
+    get bilingualOnly() {
+        return this.__bilingualOnly.get();
+    }
+    set bilingualOnly(newValue: boolean) {
+        this.__bilingualOnly.set(newValue);
     }
     // 接力恢复时下发的目标滚动位置，变化后自动滚动
     private __pendingScroll: ObservedPropertyAbstractPU<number>;
@@ -388,6 +402,17 @@ export class NotesPage extends ViewPU {
         }
         return n;
     }
+    // 当前会话中带原文的译文笔记（用于原文-译文对照阅读）
+    private bilingualNotes(): NoteItem[] {
+        const result: NoteItem[] = [];
+        for (const note of this.currentSession().notes) {
+            if (note.source === NoteSource.TRANSLATION && note.originalText.length > 0 &&
+                note.originalText !== note.text) {
+                result.push(note);
+            }
+        }
+        return result;
+    }
     private previewImage(uri: string): void {
         if (uri.length > 0) {
             this.previewUri = uri;
@@ -426,7 +451,7 @@ export class NotesPage extends ViewPU {
                     let componentCall = new SectionTitle(this, {
                         title: '结构化笔记',
                         subtitle: '逐条确认或修正 · 确认后入库并参与用户画像'
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 235, col: 11 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 248, col: 11 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {
@@ -545,64 +570,284 @@ export class NotesPage extends ViewPU {
             Text.fontSize(Theme.FS_TINY);
             Text.fontColor(Theme.TEXT_SECONDARY);
             Text.width('100%');
-            Text.margin({ bottom: Theme.SP_LG });
+            Text.margin({ bottom: Theme.SP_MD });
         }, Text);
         Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            // 笔记列表
-            ForEach.create();
-            const forEachItemGenFunction = (_item, index: number) => {
-                const note = _item;
-                {
-                    this.observeComponentCreation2((elmtId, isInitialRender) => {
-                        if (isInitialRender) {
-                            let componentCall = new NoteCard(this, {
-                                note: note,
-                                index: index,
-                                inDb: this.isConfirmed(note.id),
-                                sceneLabel: SceneUtil.label(this.currentSession().scene),
-                                onConfirm: () => { this.confirmNote(note); },
-                                onCorrect: () => this.openCorrection(note),
-                                onRevoke: () => { this.revokeNote(note); },
-                                onOpenImage: () => this.previewImage(note.mediaUri),
-                                onSpeak: () => { this.speakNote(note); },
-                                onDoubt: () => { this.discoverDoubts(note); }
-                            }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 300, col: 13 });
-                            ViewPU.create(componentCall);
-                            let paramsLambda = () => {
-                                return {
-                                    note: note,
-                                    index: index,
-                                    inDb: this.isConfirmed(note.id),
-                                    sceneLabel: SceneUtil.label(this.currentSession().scene),
-                                    onConfirm: () => { this.confirmNote(note); },
-                                    onCorrect: () => this.openCorrection(note),
-                                    onRevoke: () => { this.revokeNote(note); },
-                                    onOpenImage: () => this.previewImage(note.mediaUri),
-                                    onSpeak: () => { this.speakNote(note); },
-                                    onDoubt: () => { this.discoverDoubts(note); }
-                                };
-                            };
-                            componentCall.paramsGenerator_ = paramsLambda;
-                        }
-                        else {
-                            this.updateStateVarsOfChildByElmtId(elmtId, {
-                                note: note,
-                                index: index,
-                                inDb: this.isConfirmed(note.id),
-                                sceneLabel: SceneUtil.label(this.currentSession().scene)
-                            });
-                        }
-                    }, { name: "NoteCard" });
-                }
-            };
-            this.forEachUpdateFunction(elmtId, this.currentSession().notes, forEachItemGenFunction, (note: NoteItem) => note.id, true, false);
-        }, ForEach);
-        // 笔记列表
-        ForEach.pop();
+            // 跨语言：原文-译文对照阅读模式
+            Row.create();
+            // 跨语言：原文-译文对照阅读模式
+            Row.width('100%');
+            // 跨语言：原文-译文对照阅读模式
+            Row.padding(Theme.SP_MD);
+            // 跨语言：原文-译文对照阅读模式
+            Row.backgroundColor(Theme.CARD);
+            // 跨语言：原文-译文对照阅读模式
+            Row.borderRadius(10);
+            // 跨语言：原文-译文对照阅读模式
+            Row.border({ width: 1, color: Theme.DIVIDER });
+            // 跨语言：原文-译文对照阅读模式
+            Row.margin({ bottom: Theme.SP_MD });
+        }, Row);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Column.create();
+            Column.alignItems(HorizontalAlign.Start);
+            Column.layoutWeight(1);
+        }, Column);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create('原文-译文对照阅读');
+            Text.fontSize(Theme.FS_SMALL);
+            Text.fontColor(Theme.TEXT);
+        }, Text);
+        Text.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create('将译文与对应原文并排对照（共 ' + this.bilingualNotes().length.toString() + ' 组）');
+            Text.fontSize(Theme.FS_TINY);
+            Text.fontColor(Theme.TEXT_HINT);
+            Text.margin({ top: 2 });
+        }, Text);
+        Text.pop();
+        Column.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Toggle.create({ type: ToggleType.Switch, isOn: this.bilingualOnly });
+            Toggle.onChange((isOn: boolean) => { this.bilingualOnly = isOn; });
+        }, Toggle);
+        Toggle.pop();
+        // 跨语言：原文-译文对照阅读模式
+        Row.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             If.create();
-            if (this.currentSession().noteCount() === 0) {
+            if (this.bilingualOnly) {
+                this.ifElseBranchUpdateFunction(0, () => {
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        If.create();
+                        if (this.bilingualNotes().length === 0) {
+                            this.ifElseBranchUpdateFunction(0, () => {
+                                this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                    Text.create('当前会话暂无译文笔记。可在「采集」页开启「采集后翻译」，或导入外文文档后开启翻译生成对照笔记。');
+                                    Text.fontSize(Theme.FS_SMALL);
+                                    Text.fontColor(Theme.TEXT_HINT);
+                                    Text.width('100%');
+                                    Text.margin({ top: Theme.SP_MD, bottom: Theme.SP_MD });
+                                }, Text);
+                                Text.pop();
+                            });
+                        }
+                        else {
+                            this.ifElseBranchUpdateFunction(1, () => {
+                            });
+                        }
+                    }, If);
+                    If.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        ForEach.create();
+                        const forEachItemGenFunction = (_item, index: number) => {
+                            const note = _item;
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Column.create();
+                                Column.width('100%');
+                                Column.padding(Theme.SP_MD);
+                                Column.backgroundColor(Theme.CARD);
+                                Column.borderRadius(12);
+                                Column.border({ width: 1, color: Theme.DIVIDER });
+                                Column.margin({ bottom: Theme.SP_MD });
+                            }, Column);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Row.create();
+                                Row.width('100%');
+                                Row.margin({ bottom: Theme.SP_SM });
+                            }, Row);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create('对照 #' + (index + 1).toString() + ' · ' + SceneUtil.label(this.currentSession().scene));
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.PRIMARY);
+                                Text.fontWeight(FontWeight.Medium);
+                            }, Text);
+                            Text.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Blank.create();
+                            }, Blank);
+                            Blank.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create(note.verifyLabel());
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.WARNING);
+                            }, Text);
+                            Text.pop();
+                            Row.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Row.create();
+                                Row.width('100%');
+                                Row.alignItems(VerticalAlign.Top);
+                            }, Row);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Column.create();
+                                Column.layoutWeight(1);
+                                Column.alignItems(HorizontalAlign.Start);
+                                Column.padding(Theme.SP_SM);
+                                Column.backgroundColor(Theme.BG);
+                                Column.borderRadius(8);
+                            }, Column);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create('原文');
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.TEXT_HINT);
+                            }, Text);
+                            Text.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create(note.originalText);
+                                Text.fontSize(Theme.FS_SMALL);
+                                Text.fontColor(Theme.TEXT);
+                                Text.width('100%');
+                                Text.margin({ top: 4 });
+                            }, Text);
+                            Text.pop();
+                            Column.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Blank.create();
+                                Blank.width(8);
+                            }, Blank);
+                            Blank.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Column.create();
+                                Column.layoutWeight(1);
+                                Column.alignItems(HorizontalAlign.Start);
+                                Column.padding(Theme.SP_SM);
+                                Column.backgroundColor(Theme.PRIMARY_LIGHT);
+                                Column.borderRadius(8);
+                            }, Column);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create('译文（云端生成 · 待核对）');
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.TEXT_HINT);
+                            }, Text);
+                            Text.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create(note.text);
+                                Text.fontSize(Theme.FS_SMALL);
+                                Text.fontColor(Theme.TEXT);
+                                Text.width('100%');
+                                Text.margin({ top: 4 });
+                            }, Text);
+                            Text.pop();
+                            Column.pop();
+                            Row.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Row.create();
+                                Row.width('100%');
+                                Row.margin({ top: Theme.SP_SM });
+                            }, Row);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create('来源：' + note.sourceRef);
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.TEXT_SECONDARY);
+                                Text.layoutWeight(1);
+                            }, Text);
+                            Text.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Text.create('置信度 ' + note.confidencePercent().toString() + '%');
+                                Text.fontSize(Theme.FS_TINY);
+                                Text.fontColor(Theme.WARNING);
+                            }, Text);
+                            Text.pop();
+                            Row.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Row.create();
+                                Row.width('100%');
+                                Row.margin({ top: Theme.SP_SM });
+                            }, Row);
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Button.createWithLabel(this.isConfirmed(note.id) ? '确认无误（已入库）' : '确认无误并入库');
+                                Button.fontSize(Theme.FS_TINY);
+                                Button.height(28);
+                                Button.layoutWeight(1);
+                                Button.backgroundColor(this.isConfirmed(note.id) ? Theme.TEXT_HINT : Theme.SUCCESS);
+                                Button.onClick(() => { this.confirmNote(note); });
+                            }, Button);
+                            Button.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Blank.create();
+                                Blank.width(8);
+                            }, Blank);
+                            Blank.pop();
+                            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                Button.createWithLabel('修订译文');
+                                Button.fontSize(Theme.FS_TINY);
+                                Button.height(28);
+                                Button.layoutWeight(1);
+                                Button.backgroundColor(Theme.WARNING);
+                                Button.onClick(() => { this.openCorrection(note); });
+                            }, Button);
+                            Button.pop();
+                            Row.pop();
+                            Column.pop();
+                        };
+                        this.forEachUpdateFunction(elmtId, this.bilingualNotes(), forEachItemGenFunction, (note: NoteItem) => note.id + '_bilingual', true, false);
+                    }, ForEach);
+                    ForEach.pop();
+                });
+            }
+            else {
+                this.ifElseBranchUpdateFunction(1, () => {
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        // 笔记列表
+                        ForEach.create();
+                        const forEachItemGenFunction = (_item, index: number) => {
+                            const note = _item;
+                            {
+                                this.observeComponentCreation2((elmtId, isInitialRender) => {
+                                    if (isInitialRender) {
+                                        let componentCall = new NoteCard(this, {
+                                            note: note,
+                                            index: index,
+                                            inDb: this.isConfirmed(note.id),
+                                            sceneLabel: SceneUtil.label(this.currentSession().scene),
+                                            onConfirm: () => { this.confirmNote(note); },
+                                            onCorrect: () => this.openCorrection(note),
+                                            onRevoke: () => { this.revokeNote(note); },
+                                            onOpenImage: () => this.previewImage(note.mediaUri),
+                                            onSpeak: () => { this.speakNote(note); },
+                                            onDoubt: () => { this.discoverDoubts(note); }
+                                        }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 435, col: 15 });
+                                        ViewPU.create(componentCall);
+                                        let paramsLambda = () => {
+                                            return {
+                                                note: note,
+                                                index: index,
+                                                inDb: this.isConfirmed(note.id),
+                                                sceneLabel: SceneUtil.label(this.currentSession().scene),
+                                                onConfirm: () => { this.confirmNote(note); },
+                                                onCorrect: () => this.openCorrection(note),
+                                                onRevoke: () => { this.revokeNote(note); },
+                                                onOpenImage: () => this.previewImage(note.mediaUri),
+                                                onSpeak: () => { this.speakNote(note); },
+                                                onDoubt: () => { this.discoverDoubts(note); }
+                                            };
+                                        };
+                                        componentCall.paramsGenerator_ = paramsLambda;
+                                    }
+                                    else {
+                                        this.updateStateVarsOfChildByElmtId(elmtId, {
+                                            note: note,
+                                            index: index,
+                                            inDb: this.isConfirmed(note.id),
+                                            sceneLabel: SceneUtil.label(this.currentSession().scene)
+                                        });
+                                    }
+                                }, { name: "NoteCard" });
+                            }
+                        };
+                        this.forEachUpdateFunction(elmtId, this.currentSession().notes, forEachItemGenFunction, (note: NoteItem) => note.id, true, false);
+                    }, ForEach);
+                    // 笔记列表
+                    ForEach.pop();
+                });
+            }
+        }, If);
+        If.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            If.create();
+            if (!this.bilingualOnly && this.currentSession().noteCount() === 0) {
                 this.ifElseBranchUpdateFunction(0, () => {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         Text.create('暂无笔记，请先到「采集」页添加内容。');
@@ -750,7 +995,7 @@ export class NotesPage extends ViewPU {
                                     result: this.doubtResult,
                                     onDecide: (item: DoubtItem, adopt: boolean) => { this.decideDoubt(item, adopt); },
                                     onClose: () => { this.showDoubt = false; }
-                                }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 398, col: 11 });
+                                }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/NotesPage.ets", line: 534, col: 11 });
                                 ViewPU.create(componentCall);
                                 let paramsLambda = () => {
                                     return {

@@ -71,8 +71,8 @@
     "SELECT_PRODUCT_NAME": "default",
     "MODULE_BUILD_DIR": "D:\\FlowNote-HarmonyOS\\build",
     "BUNDLE_NAME": "com.flownote.learning",
-    "VERSION_CODE": 1000000,
-    "VERSION_NAME": "1.0.0",
+    "VERSION_CODE": 1004000,
+    "VERSION_NAME": "1.4.0",
     "BUILD_PATH": {
       "OUTPUT_PATH": "D:\\FlowNote-HarmonyOS\\build\\outputs\\default"
     },

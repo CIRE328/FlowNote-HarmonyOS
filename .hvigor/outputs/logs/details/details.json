@@ -39,26 +39,26 @@
     "OPTIMIZATION_STRATEGY": "memory",
     "TASK_TIME": {
       "923fe53966c6cd9343e11af776cd4b05be315ea4b200b02e4d5dfb0f929b73bf": {
-        "init": 113200,
-        "PreBuild": 11580500,
-        "CreateModuleInfo": 420700,
-        "ConfigureCmake": 110700,
-        "PreCheckSyscap": 114900,
-        "GeneratePkgContextInfo": 1374000,
-        "ProcessIntegratedHsp": 358300,
-        "BuildNativeWithCmake": 267600,
-        "SyscapTransform": 1704600,
-        "ProcessStartupConfig": 417100,
-        "BuildNativeWithNinja": 206900,
-        "BuildJS": 1016500,
-        "ProcessCompiledResources": 431400,
-        "PackingCheck": 1889400,
-        "SignHap": 675600,
-        "CollectDebugSymbol": 506700,
-        "assembleHap": 81800
+        "init": 135500,
+        "PreBuild": 14418500,
+        "CreateModuleInfo": 364000,
+        "ConfigureCmake": 291200,
+        "PreCheckSyscap": 204300,
+        "GeneratePkgContextInfo": 1766700,
+        "ProcessIntegratedHsp": 250800,
+        "BuildNativeWithCmake": 122300,
+        "SyscapTransform": 1061500,
+        "ProcessStartupConfig": 645700,
+        "BuildNativeWithNinja": 334000,
+        "BuildJS": 1518900,
+        "ProcessCompiledResources": 775600,
+        "PackingCheck": 2159900,
+        "SignHap": 634200,
+        "CollectDebugSymbol": 347100,
+        "assembleHap": 95700
       },
       "APP": {
-        "init": 70200
+        "init": 76700
       }
     },
     "CUSTOM_TASK_TIME": {},
@@ -71,8 +71,8 @@
       "ENABLE_CPP_FUNCTION_LEVEL_INCREMENTAL": false
     },
     "CONFIG_PROPERTIES": {},
-    "PID": 55396,
-    "TOTAL_TIME": 141112900,
-    "BUILD_ID": "202612182253119820"
+    "PID": 4008,
+    "TOTAL_TIME": 156534100,
+    "BUILD_ID": "202612191102350190"
   }
 }

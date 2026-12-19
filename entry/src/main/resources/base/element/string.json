@@ -13,6 +13,10 @@
       "value": "接力学习"
     },
     {
+      "name": "camera_permission_reason",
+      "value": "用于拍照识别板书与课本内容，帮助你整理笔记"
+    },
+    {
       "name": "mic_permission_reason",
       "value": "用于录制课堂讲解音频，帮助你整理笔记与复习"
     },

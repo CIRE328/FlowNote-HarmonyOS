@@ -2,15 +2,19 @@
 // 真实设备能力服务层：相机拍照、相册选图、麦克风录音。
 //
 // 【权限策略】遵循最小权限原则（官方推荐）：
-//  - 拍照/选图：使用 cameraPicker / PhotoViewPicker 系统选择器，无需申请相机/相册权限；
+//  - 拍照：直接调用 Camera Kit 底层接口（CameraInput/PhotoOutput/PhotoSession），需按需动态申请 ohos.permission.CAMERA；
+//  - 选图：使用 PhotoViewPicker 系统选择器，无需申请相册权限；
 //  - 录音：必须申请 ohos.permission.MICROPHONE，且在使用时按需动态申请，不在启动时申请。
 //
 // 【API 依据】HarmonyOS API 26 本机 SDK 确认：
+//  - camera.getCameraManager(context) → CameraInput/PhotoOutput/PhotoSession（@kit.CameraKit）
+//  - image.createImageReceiver(size, ImageFormat.JPEG, capacity) → surfaceId → photoOutput.capture()
 //  - cameraPicker.pick(context, mediaTypes, profile): Promise<PickerResult>（@kit.CameraKit）
 //  - media.createAVRecorder(): Promise<AVRecorder>，config.url 为 'fd://' + fd（@kit.MediaLibraryKit）
 //  - abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.MICROPHONE'])
 
-import { cameraPicker, camera } from '@kit.CameraKit';
+import { camera } from '@kit.CameraKit';
+import { image } from '@kit.ImageKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
@@ -35,25 +39,309 @@ export interface DocumentPickResult {
 export class DeviceService {
 
   // ------------------------------------------------------------------
-  // 能力 1：拉起系统相机拍照（无需相机权限）
+  // 能力 1：调用 Camera Kit 底层接口拍照（真机与模拟器虚拟相机均可用）
+  // 策略：
+  //  - 真机：相机提供 JPEG 拍照规格，走 PhotoOutput + ImageReceiver(JPEG) 标准拍照流程；
+  //  - 模拟器虚拟相机：不提供 JPEG 拍照规格，降级为 PreviewOutput + ImageReceiver 抓取预览帧，
+  //    再将原始帧转为 JPEG，保证真机与模拟器都能拿到图片。
   // ------------------------------------------------------------------
   static async takePhoto(context: common.Context): Promise<CaptureResult> {
+    const granted: boolean = await DeviceService.ensureCameraPermission(context);
+    if (!granted) {
+      return { success: false, uri: '', mediaType: 'image', message: '未获得相机权限' };
+    }
+    let cameraInput: camera.CameraInput | null = null;
+    let photoOutput: camera.PhotoOutput | null = null;
+    let previewOutput: camera.PreviewOutput | null = null;
+    let session: camera.PhotoSession | null = null;
+    let receiver: image.ImageReceiver | null = null;
     try {
-      const profile: cameraPicker.PickerProfile = {
-        cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK
-      };
-      const result: cameraPicker.PickerResult = await cameraPicker.pick(
-        context,
-        [cameraPicker.PickerMediaType.PHOTO],
-        profile
-      );
-      if (result.resultCode === 0 && result.resultUri.length > 0) {
-        return { success: true, uri: result.resultUri, mediaType: 'image', message: '拍照成功' };
+      const cameraManager: camera.CameraManager = camera.getCameraManager(context);
+      const devices: camera.CameraDevice[] = cameraManager.getSupportedCameras();
+      if (devices.length === 0) {
+        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未检测到可用相机' };
       }
-      return { success: false, uri: '', mediaType: 'image', message: '已取消拍照或拍照失败' };
+      const device: camera.CameraDevice = DeviceService.pickCameraDevice(devices);
+      const capability: camera.CameraOutputCapability =
+        cameraManager.getSupportedOutputCapability(device, camera.SceneMode.NORMAL_PHOTO);
+      const photoProfile: camera.Profile | null =
+        DeviceService.pickJpegPhotoProfile(capability.photoProfiles);
+      let jpeg: ArrayBuffer | null = null;
+
+      if (photoProfile !== null) {
+        // 标准拍照路径（真机）：ImageReceiver 直接接收 JPEG 数据
+        const size: image.Size = { width: photoProfile.size.width, height: photoProfile.size.height };
+        receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
+        const surfaceId: string = await receiver.getReceivingSurfaceId();
+        cameraInput = cameraManager.createCameraInput(device);
+        await cameraInput.open();
+        photoOutput = cameraManager.createPhotoOutput(photoProfile, surfaceId);
+        session = cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
+        session.beginConfig();
+        session.addInput(cameraInput);
+        session.addOutput(photoOutput);
+        await session.commitConfig();
+        await session.start();
+        jpeg = await DeviceService.waitPhotoJpeg(receiver, photoOutput);
+      } else {
+        // 降级路径（模拟器虚拟相机）：无 JPEG 拍照规格时，从预览流抓取一帧并转成 JPEG
+        const previewProfile: camera.Profile | null =
+          DeviceService.pickPreviewProfile(capability.previewProfiles);
+        if (previewProfile === null) {
+          return { success: false, uri: '', mediaType: 'image', message: '拍照失败：当前相机不支持拍照' };
+        }
+        const size: image.Size = { width: previewProfile.size.width, height: previewProfile.size.height };
+        receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
+        const surfaceId: string = await receiver.getReceivingSurfaceId();
+        cameraInput = cameraManager.createCameraInput(device);
+        await cameraInput.open();
+        previewOutput = cameraManager.createPreviewOutput(previewProfile, surfaceId);
+        session = cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
+        session.beginConfig();
+        session.addInput(cameraInput);
+        session.addOutput(previewOutput);
+        await session.commitConfig();
+        await session.start();
+        // 预览帧为传感器原始方向，按相机安装角度旋转为正向（真机不经过该分支）
+        const rotation: number = device.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK
+          ? device.cameraOrientation % 360
+          : (360 - device.cameraOrientation % 360) % 360;
+        jpeg = await DeviceService.waitPreviewJpeg(receiver, previewProfile, rotation);
+      }
+
+      if (jpeg === null || jpeg.byteLength === 0) {
+        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未获取到照片数据' };
+      }
+
+      const path: string = context.filesDir + '/photo_' + Date.now().toString() + '.jpg';
+      const file: fileIo.File = fileIo.openSync(
+        path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+      try {
+        fileIo.writeSync(file.fd, jpeg);
+      } finally {
+        fileIo.closeSync(file);
+      }
+      return { success: true, uri: 'file://' + path, mediaType: 'image', message: '拍照成功' };
     } catch (error) {
       const err = error as BusinessError;
+      console.error(`[FlowNote] takePhoto failed: ${err.code} ${err.message}`);
       return { success: false, uri: '', mediaType: 'image', message: '拍照失败：' + err.message };
+    } finally {
+      if (receiver !== null) {
+        try { receiver.off('imageArrival'); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (session !== null) {
+        try { await session.stop(); } catch (e) { /* 忽略释放异常 */ }
+        try { await session.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (photoOutput !== null) {
+        try { await photoOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (previewOutput !== null) {
+        try { await previewOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (cameraInput !== null) {
+        try { await cameraInput.close(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (receiver !== null) {
+        try { await receiver.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+    }
+  }
+
+  // 相机权限申请（按需动态申请）
+  static async ensureCameraPermission(context: common.Context): Promise<boolean> {
+    try {
+      const atManager = abilityAccessCtrl.createAtManager();
+      const permissions: Array<Permissions> = ['ohos.permission.CAMERA'];
+      const result = await atManager.requestPermissionsFromUser(context, permissions);
+      return result.authResults[0] === 0;
+    } catch (error) {
+      const err = error as BusinessError;
+      console.error(`[FlowNote] camera permission failed: ${err.code}, ${err.message}`);
+      return false;
+    }
+  }
+
+  // 优先选择后置摄像头，否则回退到第一个可用相机
+  private static pickCameraDevice(devices: camera.CameraDevice[]): camera.CameraDevice {
+    for (let i = 0; i < devices.length; i++) {
+      if (devices[i].cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK) {
+        return devices[i];
+      }
+    }
+    return devices[0];
+  }
+
+  // 从拍照规格中挑选 JPEG 配置（优先分辨率最高者）；没有则返回 null
+  private static pickJpegPhotoProfile(profiles: camera.Profile[]): camera.Profile | null {
+    let best: camera.Profile | null = null;
+    for (let i = 0; i < profiles.length; i++) {
+      const p: camera.Profile = profiles[i];
+      if (p.format !== camera.CameraFormat.CAMERA_FORMAT_JPEG) {
+        continue;
+      }
+      if (best === null ||
+        p.size.width * p.size.height > best.size.width * best.size.height) {
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  // 从预览规格中挑选分辨率最高者
+  private static pickPreviewProfile(profiles: camera.Profile[]): camera.Profile | null {
+    let best: camera.Profile | null = null;
+    for (let i = 0; i < profiles.length; i++) {
+      const p: camera.Profile = profiles[i];
+      if (best === null ||
+        p.size.width * p.size.height > best.size.width * best.size.height) {
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  // 触发拍照并等待 ImageReceiver 返回 JPEG 字节（超时返回 null）
+  private static waitPhotoJpeg(receiver: image.ImageReceiver,
+    photoOutput: camera.PhotoOutput): Promise<ArrayBuffer | null> {
+    return new Promise<ArrayBuffer | null>((resolve: (value: ArrayBuffer | null) => void) => {
+      let settled: boolean = false;
+      let timer: number = -1;
+      const finish = (bytes: ArrayBuffer | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer >= 0) {
+          clearTimeout(timer);
+        }
+        resolve(bytes);
+      };
+      timer = setTimeout(() => {
+        finish(null);
+      }, 10000);
+      receiver.on('imageArrival', () => {
+        receiver.readNextImage().then(async (img: image.Image) => {
+          try {
+            const component: image.Component =
+              await img.getComponent(image.ComponentType.JPEG);
+            // 复制一份字节，避免 Image 释放后缓冲区失效
+            finish(component.byteBuffer.slice(0));
+          } catch (e) {
+            finish(null);
+          } finally {
+            try { await img.release(); } catch (e) { /* 忽略释放异常 */ }
+          }
+        }).catch(() => {
+          finish(null);
+        });
+      });
+      photoOutput.capture().catch(() => {
+        finish(null);
+      });
+    });
+  }
+
+  // 等待预览流送出一帧，并转换为 JPEG 字节（超时返回 null）
+  private static waitPreviewJpeg(receiver: image.ImageReceiver,
+    previewProfile: camera.Profile, rotation: number): Promise<ArrayBuffer | null> {
+    return new Promise<ArrayBuffer | null>((resolve: (value: ArrayBuffer | null) => void) => {
+      let settled: boolean = false;
+      let timer: number = -1;
+      const finish = (bytes: ArrayBuffer | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer >= 0) {
+          clearTimeout(timer);
+        }
+        resolve(bytes);
+      };
+      timer = setTimeout(() => {
+        finish(null);
+      }, 10000);
+      receiver.on('imageArrival', () => {
+        receiver.readNextImage().then(async (img: image.Image) => {
+          try {
+            const bytes: ArrayBuffer | null =
+              await DeviceService.frameToJpeg(img, previewProfile, rotation);
+            finish(bytes);
+          } catch (e) {
+            const ee = e as BusinessError;
+            console.warn(`[FlowNote] preview frame convert failed: ${ee.code} ${ee.message}`);
+            finish(null);
+          } finally {
+            try { await img.release(); } catch (e) { /* 忽略释放异常 */ }
+          }
+        }).catch(() => {
+          finish(null);
+        });
+      });
+    });
+  }
+
+  // 将预览帧（RGBA_8888 / NV21 原始数据或直接 JPEG 数据）转为 JPEG 字节
+  private static async frameToJpeg(img: image.Image,
+    previewProfile: camera.Profile, rotation: number): Promise<ArrayBuffer | null> {
+    let pixelMap: image.PixelMap | null = null;
+    let packer: image.ImagePacker | null = null;
+    try {
+      const width: number = previewProfile.size.width;
+      const height: number = previewProfile.size.height;
+      const bufferData: image.ImageBufferData | null = img.getBufferData();
+      if (bufferData === null || bufferData.byteBuffer.byteLength === 0) {
+        const component: image.Component = await img.getComponent(image.ComponentType.JPEG);
+        return component.byteBuffer.slice(0);
+      }
+
+      const isNv21: boolean = previewProfile.format === camera.CameraFormat.CAMERA_FORMAT_YUV_420_SP;
+      const srcPixelFormat: image.PixelMapFormat =
+        isNv21 ? image.PixelMapFormat.NV21 : image.PixelMapFormat.RGBA_8888;
+      const rowBytes: number = isNv21 ? width : width * 4;
+      const expected: number = isNv21 ? width * height * 3 / 2 : width * height * 4;
+      const rowStride: number = bufferData.rowStride.length > 0 ? bufferData.rowStride[0] : rowBytes;
+      const src: Uint8Array = new Uint8Array(bufferData.byteBuffer);
+      let raw: ArrayBuffer;
+      if (rowStride === rowBytes && src.byteLength >= expected) {
+        raw = bufferData.byteBuffer.slice(0, expected);
+      } else {
+        // 去掉行对齐填充，紧凑排列像素
+        const packed: Uint8Array = new Uint8Array(expected);
+        const copyBytes: number = Math.min(rowStride, rowBytes);
+        for (let y = 0; y < height; y++) {
+          const srcOffset: number = y * rowStride;
+          if (srcOffset + copyBytes > src.byteLength) {
+            break;
+          }
+          packed.set(src.subarray(srcOffset, srcOffset + copyBytes), y * rowBytes);
+        }
+        raw = packed.buffer.slice(0, expected);
+      }
+
+      const imgSize: image.Size = { width: width, height: height };
+      const options: image.InitializationOptions = {
+        size: imgSize,
+        srcPixelFormat: srcPixelFormat,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        alphaType: image.AlphaType.OPAQUE,
+        editable: false
+      };
+      pixelMap = await image.createPixelMap(raw, options);
+      if (rotation !== 0) {
+        await pixelMap.applyRotate(rotation);
+      }
+      packer = image.createImagePacker();
+      const packOption: image.PackingOption = { format: 'image/jpeg', quality: 90 };
+      return await packer.packing(pixelMap, packOption);
+    } finally {
+      if (packer !== null) {
+        try { await packer.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (pixelMap !== null) {
+        try { await pixelMap.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
     }
   }
 

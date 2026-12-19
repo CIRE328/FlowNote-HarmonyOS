@@ -12,9 +12,9 @@ export class LLMConfigService {
     static defaultConfig(): LLMConfig {
         return {
             enabled: false,
-            baseUrl: 'https://api.deepseek.com/v1',
+            baseUrl: '',
             apiKey: '',
-            model: 'deepseek-chat',
+            model: '',
             temperature: 0.3,
             maxTokens: 1024
         };

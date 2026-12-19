@@ -21,7 +21,8 @@ import { DataResetService } from "@bundle:com.flownote.learning/entry/ets/model/
 import type { StudySession } from '../model/DataModels';
 import { Theme } from "@bundle:com.flownote.learning/entry/ets/components/Theme";
 import promptAction from "@ohos:promptAction";
-const APP_VERSION: string = '1.3.0';
+import { LLMSettingsPanel } from "@bundle:com.flownote.learning/entry/ets/components/LLMSettingsPanel";
+const APP_VERSION: string = '1.4.0';
 export class TipsPanel extends ViewPU {
     constructor(parent, params, __localStorage, elmtId = -1, paramsLambda = undefined, extraInfo) {
         super(parent, __localStorage, elmtId, extraInfo);
@@ -66,7 +67,7 @@ export class TipsPanel extends ViewPU {
         this.step.bind(this)('3', '复习', '在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。');
         this.step.bind(this)('4', '画像', '在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。');
         this.step.bind(this)('5', '资料与目标', '在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。');
-        this.step.bind(this)('6', '接入', '左上角菜单「大模型」自填服务地址、Key 与模型名；「资料」页可另配检索端点。随时可关闭。');
+        this.step.bind(this)('6', '接入', '左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名；「资料」页可另配检索端点。随时可关闭。');
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create('提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；' +
                 '云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。' +
@@ -347,6 +348,28 @@ export class SettingsPanel extends ViewPU {
             Column.width('100%');
             Column.padding(Theme.SP_LG);
         }, Column);
+        {
+            this.observeComponentCreation2((elmtId, isInitialRender) => {
+                if (isInitialRender) {
+                    let componentCall = new 
+                    // 在线大模型（原「大模型」独立菜单，现合入设置）
+                    LLMSettingsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/components/AppPanels.ets", line: 233, col: 9 });
+                    ViewPU.create(componentCall);
+                    let paramsLambda = () => {
+                        return {};
+                    };
+                    componentCall.paramsGenerator_ = paramsLambda;
+                }
+                else {
+                    this.updateStateVarsOfChildByElmtId(elmtId, {});
+                }
+            }, { name: "LLMSettingsPanel" });
+        }
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Divider.create();
+            Divider.color(Theme.DIVIDER);
+            Divider.margin({ top: Theme.SP_LG, bottom: Theme.SP_LG });
+        }, Divider);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create('设备识别');
             Text.fontSize(Theme.FS_H2);
@@ -688,7 +711,7 @@ export class HelpPanel extends ViewPU {
             '界面标注「云端生成、未经事实核验」；课程视频与学术讲座可先用端侧 ASR/OCR 转成文本再录入。' +
             '本版本不解析 PDF/DOCX 二进制文档、不解码音视频、不做端侧实时翻译，也不自动抓取外文原文，' +
             '不假称支持整篇外文论文或整场讲座。');
-        this.section.bind(this)('云端大模型接入', '主推理采用云端 API 大模型，由用户在「大模型」菜单自行填写兼容 OpenAI ' +
+        this.section.bind(this)('在线大模型', '主推理采用云端 API 大模型，由用户在「设置」菜单的「在线大模型」中自行填写兼容 OpenAI ' +
             '/chat/completions 协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、' +
             '分词等辅助感知。开关关闭或配置不全时不会发出任何网络请求；' +
             '无网、鉴权失败、限流等都会返回可读错误，不填充假数据。' +

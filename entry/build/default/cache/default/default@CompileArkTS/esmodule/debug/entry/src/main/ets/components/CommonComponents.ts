@@ -22,7 +22,7 @@ interface VerifyTag_Params {
     state?: VerifyState;
 }
 import { Theme } from "@bundle:com.flownote.learning/entry/ets/components/Theme";
-import { VerifyState, MediaType } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
+import { VerifyState, MediaType, NoteSource } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
 import type { NoteItem } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
 export class VerifyTag extends ViewPU {
     constructor(parent, params, __localStorage, elmtId = -1, paramsLambda = undefined, extraInfo) {
@@ -432,6 +432,7 @@ export class NoteCard extends ViewPU {
                     Row.pop();
                 });
             }
+            // 跨语言：译文笔记做「原文 · 译文」双栏对照阅读，而不是两条孤立记录
             else {
                 this.ifElseBranchUpdateFunction(1, () => {
                 });
@@ -439,13 +440,112 @@ export class NoteCard extends ViewPU {
         }, If);
         If.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create(this.note.text);
-            Text.fontSize(Theme.FS_BODY);
-            Text.fontColor(Theme.TEXT);
-            Text.width('100%');
-            Text.textAlign(TextAlign.Start);
-        }, Text);
-        Text.pop();
+            If.create();
+            // 跨语言：译文笔记做「原文 · 译文」双栏对照阅读，而不是两条孤立记录
+            if (this.note.source === NoteSource.TRANSLATION && this.note.originalText.length > 0 &&
+                this.note.originalText !== this.note.text) {
+                this.ifElseBranchUpdateFunction(0, () => {
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Column.create();
+                        Column.width('100%');
+                    }, Column);
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Row.create();
+                        Row.width('100%');
+                        Row.margin({ bottom: 6 });
+                    }, Row);
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create('原文 · 译文对照阅读');
+                        Text.fontSize(Theme.FS_TINY);
+                        Text.fontColor(Theme.PRIMARY);
+                        Text.fontWeight(FontWeight.Bold);
+                    }, Text);
+                    Text.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Blank.create();
+                    }, Blank);
+                    Blank.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create('云端翻译 · 待核对');
+                        Text.fontSize(Theme.FS_TINY);
+                        Text.fontColor(Theme.WARNING);
+                    }, Text);
+                    Text.pop();
+                    Row.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Row.create();
+                        Row.width('100%');
+                        Row.alignItems(VerticalAlign.Top);
+                    }, Row);
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Column.create();
+                        Column.layoutWeight(1);
+                        Column.alignItems(HorizontalAlign.Start);
+                        Column.padding(Theme.SP_SM);
+                        Column.backgroundColor(Theme.BG);
+                        Column.borderRadius(8);
+                    }, Column);
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create('原文');
+                        Text.fontSize(Theme.FS_TINY);
+                        Text.fontColor(Theme.TEXT_HINT);
+                    }, Text);
+                    Text.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create(this.note.originalText);
+                        Text.fontSize(Theme.FS_SMALL);
+                        Text.fontColor(Theme.TEXT);
+                        Text.width('100%');
+                        Text.margin({ top: 4 });
+                    }, Text);
+                    Text.pop();
+                    Column.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Blank.create();
+                        Blank.width(8);
+                    }, Blank);
+                    Blank.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Column.create();
+                        Column.layoutWeight(1);
+                        Column.alignItems(HorizontalAlign.Start);
+                        Column.padding(Theme.SP_SM);
+                        Column.backgroundColor(Theme.PRIMARY_LIGHT);
+                        Column.borderRadius(8);
+                    }, Column);
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create('译文');
+                        Text.fontSize(Theme.FS_TINY);
+                        Text.fontColor(Theme.TEXT_HINT);
+                    }, Text);
+                    Text.pop();
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create(this.note.text);
+                        Text.fontSize(Theme.FS_SMALL);
+                        Text.fontColor(Theme.TEXT);
+                        Text.width('100%');
+                        Text.margin({ top: 4 });
+                    }, Text);
+                    Text.pop();
+                    Column.pop();
+                    Row.pop();
+                    Column.pop();
+                });
+            }
+            else {
+                this.ifElseBranchUpdateFunction(1, () => {
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create(this.note.text);
+                        Text.fontSize(Theme.FS_BODY);
+                        Text.fontColor(Theme.TEXT);
+                        Text.width('100%');
+                        Text.textAlign(TextAlign.Start);
+                    }, Text);
+                    Text.pop();
+                });
+            }
+        }, If);
+        If.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             If.create();
             // 术语 / 实体标签：由端侧 NLP 分词与实体抽取产出

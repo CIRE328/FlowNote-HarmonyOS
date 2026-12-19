@@ -7,6 +7,8 @@ interface Index_Params {
     panelType?: string;
     sessions?: StudySession[];
     activeId?: string;
+    avoidTopPx?: number;
+    avoidBottomPx?: number;
 }
 import type { StudySession } from '../model/DataModels';
 import { SeedData } from "@bundle:com.flownote.learning/entry/ets/model/SeedData";
@@ -15,7 +17,6 @@ import { DeviceTypeService, DeviceOverride } from "@bundle:com.flownote.learning
 import { AppStateKeys } from "@bundle:com.flownote.learning/entry/ets/model/AppState";
 import { Theme } from "@bundle:com.flownote.learning/entry/ets/components/Theme";
 import { TipsPanel, SettingsPanel, HelpPanel, AboutPanel } from "@bundle:com.flownote.learning/entry/ets/components/AppPanels";
-import { LLMSettingsPanel } from "@bundle:com.flownote.learning/entry/ets/components/LLMSettingsPanel";
 import { CapturePage } from "@bundle:com.flownote.learning/entry/ets/pages/CapturePage";
 import { NotesPage } from "@bundle:com.flownote.learning/entry/ets/pages/NotesPage";
 import { RelayPage } from "@bundle:com.flownote.learning/entry/ets/pages/RelayPage";
@@ -33,6 +34,8 @@ class Index extends ViewPU {
         this.__panelType = new ObservedPropertySimplePU('tips', this, "panelType");
         this.__sessions = this.createStorageLink('flownote_sessions', [], "sessions");
         this.__activeId = this.createStorageLink('flownote_active_id', '', "activeId");
+        this.__avoidTopPx = this.createStorageLink('flownote_avoid_top_px', 0, "avoidTopPx");
+        this.__avoidBottomPx = this.createStorageLink('flownote_avoid_bottom_px', 0, "avoidBottomPx");
         this.setInitiallyProvidedValue(params);
         this.finalizeConstruction();
     }
@@ -55,6 +58,8 @@ class Index extends ViewPU {
         this.__panelType.purgeDependencyOnElmtId(rmElmtId);
         this.__sessions.purgeDependencyOnElmtId(rmElmtId);
         this.__activeId.purgeDependencyOnElmtId(rmElmtId);
+        this.__avoidTopPx.purgeDependencyOnElmtId(rmElmtId);
+        this.__avoidBottomPx.purgeDependencyOnElmtId(rmElmtId);
     }
     aboutToBeDeleted() {
         this.__currentTab.aboutToBeDeleted();
@@ -62,6 +67,8 @@ class Index extends ViewPU {
         this.__panelType.aboutToBeDeleted();
         this.__sessions.aboutToBeDeleted();
         this.__activeId.aboutToBeDeleted();
+        this.__avoidTopPx.aboutToBeDeleted();
+        this.__avoidBottomPx.aboutToBeDeleted();
         SubscriberManager.Get().delete(this.id__());
         this.aboutToBeDeletedInternal();
     }
@@ -100,6 +107,21 @@ class Index extends ViewPU {
     set activeId(newValue: string) {
         this.__activeId.set(newValue);
     }
+    // 沉浸式布局下的安全避让高度（px，由 EntryAbility 从窗口避让区域读取）
+    private __avoidTopPx: ObservedPropertyAbstractPU<number>;
+    get avoidTopPx() {
+        return this.__avoidTopPx.get();
+    }
+    set avoidTopPx(newValue: number) {
+        this.__avoidTopPx.set(newValue);
+    }
+    private __avoidBottomPx: ObservedPropertyAbstractPU<number>;
+    get avoidBottomPx() {
+        return this.__avoidBottomPx.get();
+    }
+    set avoidBottomPx(newValue: number) {
+        this.__avoidBottomPx.set(newValue);
+    }
     aboutToAppear(): void {
         // 设备识别与接力相关的 AppStorage 键预初始化，保证 @StorageLink 有值。
         // 关键：仅在键不存在时才初始化，避免覆盖 EntryAbility.onCreate 中
@@ -123,6 +145,12 @@ class Index extends ViewPU {
         if (!AppStorage.has(AppStateKeys.RELAY_STATUS)) {
             AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '');
         }
+        if (!AppStorage.has('flownote_avoid_top_px')) {
+            AppStorage.setOrCreate('flownote_avoid_top_px', 0);
+        }
+        if (!AppStorage.has('flownote_avoid_bottom_px')) {
+            AppStorage.setOrCreate('flownote_avoid_bottom_px', 0);
+        }
         // 首次启动：初始化测试数据集（会话标题带「【测试数据集】」前缀，明确标注为演示数据）
         if (this.sessions.length === 0) {
             const demos: StudySession[] = SeedData.createDemoSessions();
@@ -144,14 +172,13 @@ class Index extends ViewPU {
         this.panelType = type;
         this.showPanel = true;
     }
-    // 菜单项（左上角按钮点击弹出）
+    // 菜单项（左上角按钮点击弹出）：设置 - 快速上手 - 功能说明 - 关于
     private menuItems(): MenuElement[] {
         return [
-            { value: '提示', action: () => { this.openPanel('tips'); } },
             { value: '设置', action: () => { this.openPanel('settings'); } },
-            { value: '大模型', action: () => { this.openPanel('llm'); } },
-            { value: '关于', action: () => { this.openPanel('about'); } },
-            { value: '帮助', action: () => { this.openPanel('help'); } }
+            { value: '快速上手', action: () => { this.openPanel('tips'); } },
+            { value: '功能说明', action: () => { this.openPanel('help'); } },
+            { value: '关于', action: () => { this.openPanel('about'); } }
         ];
     }
     initialRender() {
@@ -178,18 +205,71 @@ class Index extends ViewPU {
             // 顶部品牌栏（左侧菜单按钮）
             Row.alignItems(VerticalAlign.Center);
             // 顶部品牌栏（左侧菜单按钮）
-            Row.padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: Theme.SP_LG, bottom: Theme.SP_LG });
+            Row.padding({
+                left: Theme.SP_LG, right: Theme.SP_LG,
+                top: Theme.SP_LG + px2vp(this.avoidTopPx), bottom: Theme.SP_LG
+            });
             // 顶部品牌栏（左侧菜单按钮）
             Row.backgroundColor(Theme.PRIMARY_DARK);
         }, Row);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            Text.create('☰');
-            Text.fontSize(22);
-            Text.fontColor(Color.White);
-            Text.padding({ left: 2, right: Theme.SP_MD, top: 4, bottom: 4 });
-            Text.bindMenu(this.menuItems());
-        }, Text);
-        Text.pop();
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.create();
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.width(36);
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.height(32);
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.justifyContent(FlexAlign.Center);
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.alignItems(VerticalAlign.Center);
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.margin({ right: Theme.SP_SM });
+            // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+            // 36×32 按钮盒与标题行同一垂直居中基准。
+            Row.bindMenu(this.menuItems());
+        }, Row);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Column.create();
+            Column.alignItems(HorizontalAlign.Center);
+            Column.justifyContent(FlexAlign.Center);
+        }, Column);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Row.create();
+            Row.width(18);
+            Row.height(2);
+            Row.backgroundColor(Color.White);
+            Row.borderRadius(1);
+        }, Row);
+        Row.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Row.create();
+            Row.width(18);
+            Row.height(2);
+            Row.backgroundColor(Color.White);
+            Row.borderRadius(1);
+            Row.margin({ top: 4 });
+        }, Row);
+        Row.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Row.create();
+            Row.width(18);
+            Row.height(2);
+            Row.backgroundColor(Color.White);
+            Row.borderRadius(1);
+            Row.margin({ top: 4 });
+        }, Row);
+        Row.pop();
+        Column.pop();
+        // 菜单按钮：用三条自绘横线（而非 ☰ 字符），避免字体基线差异导致与标题错位；
+        // 36×32 按钮盒与标题行同一垂直居中基准。
+        Row.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create('接力式 AI 学习流');
             Text.fontSize(Theme.FS_TITLE);
@@ -206,7 +286,7 @@ class Index extends ViewPU {
             Tabs.layoutWeight(1);
             Tabs.barHeight(64);
             Tabs.backgroundColor(Theme.CARD);
-            Tabs.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM]);
+            Tabs.padding({ bottom: Math.max(0, px2vp(this.avoidBottomPx) - 16) });
             Tabs.onChange((index: number) => { this.currentTab = index; });
         }, Tabs);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -214,7 +294,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new CapturePage(this, { onGoNotes: () => { this.currentTab = 1; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 109, col: 11 });
+                            let componentCall = new CapturePage(this, { onGoNotes: () => { this.currentTab = 1; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 148, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {
@@ -239,7 +319,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new NotesPage(this, { onGoLibrary: () => { this.currentTab = 5; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 114, col: 11 });
+                            let componentCall = new NotesPage(this, { onGoLibrary: () => { this.currentTab = 5; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 153, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {
@@ -264,7 +344,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new RelayPage(this, { onGoReview: () => { this.currentTab = 3; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 119, col: 11 });
+                            let componentCall = new RelayPage(this, { onGoReview: () => { this.currentTab = 3; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 158, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {
@@ -289,7 +369,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new ReviewPage(this, { onGoNotes: () => { this.currentTab = 1; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 124, col: 11 });
+                            let componentCall = new ReviewPage(this, { onGoNotes: () => { this.currentTab = 1; } }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 163, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {
@@ -314,7 +394,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new ProfilePage(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 129, col: 11 });
+                            let componentCall = new ProfilePage(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 168, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {};
@@ -337,7 +417,7 @@ class Index extends ViewPU {
                 {
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
                         if (isInitialRender) {
-                            let componentCall = new LibraryPage(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 134, col: 11 });
+                            let componentCall = new LibraryPage(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 173, col: 11 });
                             ViewPU.create(componentCall);
                             let paramsLambda = () => {
                                 return {};
@@ -371,7 +451,7 @@ class Index extends ViewPU {
                     {
                         this.observeComponentCreation2((elmtId, isInitialRender) => {
                             if (isInitialRender) {
-                                let componentCall = new SettingsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 162, col: 9 });
+                                let componentCall = new SettingsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 202, col: 9 });
                                 ViewPU.create(componentCall);
                                 let paramsLambda = () => {
                                     return {};
@@ -385,31 +465,12 @@ class Index extends ViewPU {
                     }
                 });
             }
-            else if (this.panelType === 'llm') {
+            else if (this.panelType === 'help') {
                 this.ifElseBranchUpdateFunction(1, () => {
                     {
                         this.observeComponentCreation2((elmtId, isInitialRender) => {
                             if (isInitialRender) {
-                                let componentCall = new LLMSettingsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 164, col: 9 });
-                                ViewPU.create(componentCall);
-                                let paramsLambda = () => {
-                                    return {};
-                                };
-                                componentCall.paramsGenerator_ = paramsLambda;
-                            }
-                            else {
-                                this.updateStateVarsOfChildByElmtId(elmtId, {});
-                            }
-                        }, { name: "LLMSettingsPanel" });
-                    }
-                });
-            }
-            else if (this.panelType === 'help') {
-                this.ifElseBranchUpdateFunction(2, () => {
-                    {
-                        this.observeComponentCreation2((elmtId, isInitialRender) => {
-                            if (isInitialRender) {
-                                let componentCall = new HelpPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 166, col: 9 });
+                                let componentCall = new HelpPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 204, col: 9 });
                                 ViewPU.create(componentCall);
                                 let paramsLambda = () => {
                                     return {};
@@ -424,11 +485,11 @@ class Index extends ViewPU {
                 });
             }
             else if (this.panelType === 'about') {
-                this.ifElseBranchUpdateFunction(3, () => {
+                this.ifElseBranchUpdateFunction(2, () => {
                     {
                         this.observeComponentCreation2((elmtId, isInitialRender) => {
                             if (isInitialRender) {
-                                let componentCall = new AboutPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 168, col: 9 });
+                                let componentCall = new AboutPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 206, col: 9 });
                                 ViewPU.create(componentCall);
                                 let paramsLambda = () => {
                                     return {};
@@ -443,11 +504,11 @@ class Index extends ViewPU {
                 });
             }
             else {
-                this.ifElseBranchUpdateFunction(4, () => {
+                this.ifElseBranchUpdateFunction(3, () => {
                     {
                         this.observeComponentCreation2((elmtId, isInitialRender) => {
                             if (isInitialRender) {
-                                let componentCall = new TipsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 170, col: 9 });
+                                let componentCall = new TipsPanel(this, {}, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/Index.ets", line: 208, col: 9 });
                                 ViewPU.create(componentCall);
                                 let paramsLambda = () => {
                                     return {};
@@ -470,21 +531,42 @@ class Index extends ViewPU {
             Column.create();
             Column.width('100%');
             Column.height(56);
+            Column.alignItems(HorizontalAlign.Center);
             Column.justifyContent(FlexAlign.Center);
         }, Column);
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            // 用文字符号代替图标资源，保证零资源依赖也能运行
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
             Text.create(this.tabSymbol(index));
-            // 用文字符号代替图标资源，保证零资源依赖也能运行
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
             Text.fontSize(20);
-            // 用文字符号代替图标资源，保证零资源依赖也能运行
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
+            Text.lineHeight(24);
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
+            Text.height(24);
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
+            Text.width('100%');
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
+            Text.textAlign(TextAlign.Center);
+            // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+            // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
             Text.fontColor(this.currentTab === index ? Theme.PRIMARY : Theme.TEXT_HINT);
         }, Text);
-        // 用文字符号代替图标资源，保证零资源依赖也能运行
+        // 图标统一放在 24×24 的固定盒内居中，保证 6 个 Tab 图标高度与基线一致。
+        // 「画像」使用系统字体原生支持的 ◉（U+25C9），与 ◎≡⇄★▤ 同属常见符号区、字形度量一致。
         Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create(name);
             Text.fontSize(Theme.FS_TINY);
+            Text.lineHeight(16);
+            Text.height(16);
+            Text.width('100%');
+            Text.textAlign(TextAlign.Center);
             Text.fontColor(this.currentTab === index ? Theme.PRIMARY : Theme.TEXT_HINT);
             Text.margin({ top: 2 });
         }, Text);
@@ -505,7 +587,7 @@ class Index extends ViewPU {
             return '★';
         }
         if (index === 4) {
-            return '◔';
+            return '◉';
         }
         return '▤';
     }

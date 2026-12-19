@@ -6,9 +6,11 @@ interface ReviewPage_Params {
     activeId?: string;
     dataRev?: number;
     cards?: ReviewCard[];
+    schedules?: Record<string, ReviewSchedule>;
     pushEnabled?: boolean;
     showAnswer?: Record<string, boolean>;
     refreshKey?: number;
+    dueOnly?: boolean;
     onGoNotes?: () => void;
 }
 import { StudySession, CardKind } from "@bundle:com.flownote.learning/entry/ets/model/DataModels";
@@ -16,6 +18,8 @@ import type { ReviewCard } from "@bundle:com.flownote.learning/entry/ets/model/D
 import { AIService } from "@bundle:com.flownote.learning/entry/ets/model/AIService";
 import { StorageService } from "@bundle:com.flownote.learning/entry/ets/model/StorageService";
 import { NotificationService } from "@bundle:com.flownote.learning/entry/ets/model/NotificationService";
+import { ReviewScheduler } from "@bundle:com.flownote.learning/entry/ets/model/ReviewScheduler";
+import type { ReviewSchedule } from "@bundle:com.flownote.learning/entry/ets/model/ReviewScheduler";
 import { Theme } from "@bundle:com.flownote.learning/entry/ets/components/Theme";
 import { SectionTitle } from "@bundle:com.flownote.learning/entry/ets/components/CommonComponents";
 import promptAction from "@ohos:promptAction";
@@ -30,9 +34,11 @@ export class ReviewPage extends ViewPU {
         this.__activeId = this.createStorageLink('flownote_active_id', '', "activeId");
         this.__dataRev = this.createStorageLink('flownote_data_rev', 0, "dataRev");
         this.__cards = new ObservedPropertyObjectPU([], this, "cards");
+        this.__schedules = new ObservedPropertyObjectPU({}, this, "schedules");
         this.__pushEnabled = new ObservedPropertySimplePU(true, this, "pushEnabled");
         this.__showAnswer = new ObservedPropertyObjectPU({}, this, "showAnswer");
         this.__refreshKey = new ObservedPropertySimplePU(0, this, "refreshKey");
+        this.__dueOnly = new ObservedPropertySimplePU(false, this, "dueOnly");
         this.onGoNotes = undefined;
         this.setInitiallyProvidedValue(params);
         this.declareWatch("dataRev", this.onDataReset);
@@ -42,6 +48,9 @@ export class ReviewPage extends ViewPU {
         if (params.cards !== undefined) {
             this.cards = params.cards;
         }
+        if (params.schedules !== undefined) {
+            this.schedules = params.schedules;
+        }
         if (params.pushEnabled !== undefined) {
             this.pushEnabled = params.pushEnabled;
         }
@@ -50,6 +59,9 @@ export class ReviewPage extends ViewPU {
         }
         if (params.refreshKey !== undefined) {
             this.refreshKey = params.refreshKey;
+        }
+        if (params.dueOnly !== undefined) {
+            this.dueOnly = params.dueOnly;
         }
         if (params.onGoNotes !== undefined) {
             this.onGoNotes = params.onGoNotes;
@@ -62,18 +74,22 @@ export class ReviewPage extends ViewPU {
         this.__activeId.purgeDependencyOnElmtId(rmElmtId);
         this.__dataRev.purgeDependencyOnElmtId(rmElmtId);
         this.__cards.purgeDependencyOnElmtId(rmElmtId);
+        this.__schedules.purgeDependencyOnElmtId(rmElmtId);
         this.__pushEnabled.purgeDependencyOnElmtId(rmElmtId);
         this.__showAnswer.purgeDependencyOnElmtId(rmElmtId);
         this.__refreshKey.purgeDependencyOnElmtId(rmElmtId);
+        this.__dueOnly.purgeDependencyOnElmtId(rmElmtId);
     }
     aboutToBeDeleted() {
         this.__sessions.aboutToBeDeleted();
         this.__activeId.aboutToBeDeleted();
         this.__dataRev.aboutToBeDeleted();
         this.__cards.aboutToBeDeleted();
+        this.__schedules.aboutToBeDeleted();
         this.__pushEnabled.aboutToBeDeleted();
         this.__showAnswer.aboutToBeDeleted();
         this.__refreshKey.aboutToBeDeleted();
+        this.__dueOnly.aboutToBeDeleted();
         SubscriberManager.Get().delete(this.id__());
         this.aboutToBeDeletedInternal();
     }
@@ -106,6 +122,13 @@ export class ReviewPage extends ViewPU {
     set cards(newValue: ReviewCard[]) {
         this.__cards.set(newValue);
     }
+    private __schedules: ObservedPropertyObjectPU<Record<string, ReviewSchedule>>; // 间隔重复排程（按 cardId）
+    get schedules() {
+        return this.__schedules.get();
+    }
+    set schedules(newValue: Record<string, ReviewSchedule>) {
+        this.__schedules.set(newValue);
+    }
     private __pushEnabled: ObservedPropertySimplePU<boolean>;
     get pushEnabled() {
         return this.__pushEnabled.get();
@@ -126,6 +149,13 @@ export class ReviewPage extends ViewPU {
     }
     set refreshKey(newValue: number) {
         this.__refreshKey.set(newValue);
+    }
+    private __dueOnly: ObservedPropertySimplePU<boolean>; // 只看今日到期/已到期卡片
+    get dueOnly() {
+        return this.__dueOnly.get();
+    }
+    set dueOnly(newValue: boolean) {
+        this.__dueOnly.set(newValue);
     }
     private onGoNotes?: () => void;
     private currentSession(): StudySession {
@@ -153,7 +183,7 @@ export class ReviewPage extends ViewPU {
         const session = this.currentSession();
         this.cards = AIService.generateReviewCards(session.notes);
     }
-    // 加载持久化的掌握度与推送开关（重启后保留，体现反馈闭环）
+    // 加载持久化的掌握度、排程与推送开关（重启后保留，体现反馈闭环）
     private async loadState(): Promise<void> {
         const pushStr = await StorageService.getString('review_push_enabled', 'true');
         this.pushEnabled = pushStr !== 'false';
@@ -171,13 +201,13 @@ export class ReviewPage extends ViewPU {
                 card.mastery = level;
             }
         }
+        this.schedules = await ReviewScheduler.loadAll();
         this.cards = [...this.cards];
         this.syncWidgetCount();
     }
-    // 把待复习数写入 Preferences，供桌面卡片展示
+    // 把今日到期待复习数写入 Preferences，供桌面卡片展示
     private async syncWidgetCount(): Promise<void> {
-        const pending: number = this.cards.length - this.masteredCount();
-        await StorageService.putString('widget_pending_count', pending.toString());
+        await StorageService.putString('widget_pending_count', this.dueCount().toString());
     }
     // 保存掌握度（掌握度回流：下次生成卡片时恢复）
     private async saveMastery(): Promise<void> {
@@ -189,14 +219,64 @@ export class ReviewPage extends ViewPU {
         }
         await StorageService.putString('review_mastery', JSON.stringify(map));
     }
-    // 用户反馈掌握度：回流到卡片，形成闭环
-    private markMastery(card: ReviewCard, level: number): void {
+    private scheduleOf(card: ReviewCard): ReviewSchedule | null {
+        const s: ReviewSchedule | undefined = this.schedules[card.id];
+        return s !== undefined && s !== null ? s : null;
+    }
+    private dueAt(card: ReviewCard): number {
+        const s: ReviewSchedule | null = this.scheduleOf(card);
+        return s !== null ? s.dueAt : 0;
+    }
+    private isDue(card: ReviewCard): boolean {
+        return ReviewScheduler.isDue(this.dueAt(card), Date.now());
+    }
+    private dueCount(): number {
+        let count: number = 0;
+        for (const card of this.cards) {
+            if (this.isDue(card)) {
+                count++;
+            }
+        }
+        return count;
+    }
+    private dueLabel(card: ReviewCard): string {
+        return ReviewScheduler.dueText(this.dueAt(card), Date.now());
+    }
+    private filterDue(list: ReviewCard[]): ReviewCard[] {
+        if (!this.dueOnly) {
+            return list;
+        }
+        const result: ReviewCard[] = [];
+        for (const card of list) {
+            if (this.isDue(card)) {
+                result.push(card);
+            }
+        }
+        return result;
+    }
+    // 用户反馈掌握度：按间隔重复算法自动排程，并回流到卡片与画像
+    private async markMastery(card: ReviewCard, level: number): Promise<void> {
+        const now: number = Date.now();
+        const quality: number = level >= 3 ? 4 : 2;
+        const next: ReviewSchedule = ReviewScheduler.grade(card.id, this.scheduleOf(card), quality, now);
+        const nextMap: Record<string, ReviewSchedule> = {};
+        for (const key of Object.keys(this.schedules)) {
+            nextMap[key] = this.schedules[key];
+        }
+        nextMap[card.id] = next;
+        this.schedules = nextMap;
         card.mastery = level;
         card.reviewCount = card.reviewCount + 1;
         this.cards = [...this.cards];
-        this.saveMastery();
-        this.syncWidgetCount();
-        promptAction.showToast({ message: level >= 3 ? '已标记为掌握，将降低复习频率' : '已记录，将安排再次复习', duration: 2000 });
+        await this.saveMastery();
+        await ReviewScheduler.saveAll(this.schedules);
+        await this.syncWidgetCount();
+        promptAction.showToast({
+            message: level >= 3
+                ? '已掌握 · 排程：下次复习 ' + ReviewScheduler.dueText(next.dueAt, now)
+                : '需巩固 · 排程：' + ReviewScheduler.dueText(next.dueAt, now) + '再复习',
+            duration: 2200
+        });
     }
     private async togglePush(): Promise<void> {
         this.pushEnabled = !this.pushEnabled;
@@ -218,9 +298,9 @@ export class ReviewPage extends ViewPU {
             promptAction.showToast({ message: '未获得通知权限', duration: 2000 });
             return;
         }
-        const pending: number = this.cards.length - this.masteredCount();
+        const pending: number = this.dueCount();
         if (pending <= 0) {
-            promptAction.showToast({ message: '当前没有待复习内容', duration: 1800 });
+            promptAction.showToast({ message: '当前没有到期需复习的内容', duration: 1800 });
             return;
         }
         const sent = await NotificationService.publishReviewReminder(pending);
@@ -247,7 +327,7 @@ export class ReviewPage extends ViewPU {
                     let componentCall = new SectionTitle(this, {
                         title: '复习闭环',
                         subtitle: '基于你的核对与修正生成，掌握度反馈持续校准'
-                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/ReviewPage.ets", line: 143, col: 9 });
+                    }, undefined, elmtId, () => { }, { page: "entry/src/main/ets/pages/ReviewPage.ets", line: 203, col: 9 });
                     ViewPU.create(componentCall);
                     let paramsLambda = () => {
                         return {
@@ -266,24 +346,80 @@ export class ReviewPage extends ViewPU {
             }, { name: "SectionTitle" });
         }
         this.observeComponentCreation2((elmtId, isInitialRender) => {
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.create();
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.width('100%');
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.padding(Theme.SP_LG);
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.backgroundColor(Theme.CARD);
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.borderRadius(12);
-            // 复习概览：复习 / 错题 / 已掌握
+            // 复习概览：今日到期 / 复习 / 错题 / 已掌握
             Row.margin({ bottom: Theme.SP_MD });
         }, Row);
+        this.stat.bind(this)('今日到期', this.dueCount(), Theme.WARNING);
         this.stat.bind(this)('复习', this.reviewCards().length, Theme.PRIMARY);
         this.stat.bind(this)('错题', this.wrongCards().length, Theme.DANGER);
         this.stat.bind(this)('已掌握', this.masteredCount(), Theme.SUCCESS);
-        // 复习概览：复习 / 错题 / 已掌握
+        // 复习概览：今日到期 / 复习 / 错题 / 已掌握
         Row.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.create();
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.width('100%');
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.padding(Theme.SP_MD);
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.backgroundColor(Theme.CARD);
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.borderRadius(12);
+            // 间隔重复自动排程说明 + 只看今日到期
+            Column.margin({ bottom: Theme.SP_MD });
+        }, Column);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Row.create();
+            Row.width('100%');
+        }, Row);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Column.create();
+            Column.alignItems(HorizontalAlign.Start);
+            Column.layoutWeight(1);
+        }, Column);
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create('间隔重复 · 自动排程');
+            Text.fontSize(Theme.FS_BODY);
+            Text.fontColor(Theme.TEXT);
+        }, Text);
+        Text.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create('已掌握：1 天 → 3 天 → 间隔 × 难度因子递增；需巩固：1 小时后重排');
+            Text.fontSize(Theme.FS_TINY);
+            Text.fontColor(Theme.TEXT_HINT);
+            Text.margin({ top: 2 });
+        }, Text);
+        Text.pop();
+        Column.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Toggle.create({ type: ToggleType.Switch, isOn: this.dueOnly });
+            Toggle.onChange((isOn: boolean) => { this.dueOnly = isOn; });
+        }, Toggle);
+        Toggle.pop();
+        Row.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create(this.dueOnly
+                ? '当前只显示今日到期 / 已到期的卡片（共 ' + this.filterDue(ObservedObject.GetRawObject(this.cards)).length.toString() + ' 张）'
+                : '当前显示全部卡片；打开右侧开关可只看今日到期（' + this.dueCount().toString() + ' 张）');
+            Text.fontSize(Theme.FS_TINY);
+            Text.fontColor(Theme.TEXT_SECONDARY);
+            Text.width('100%');
+            Text.margin({ top: 6 });
+        }, Text);
+        Text.pop();
+        // 间隔重复自动排程说明 + 只看今日到期
+        Column.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             // 复习提醒：用户可控（可关闭），并支持立即发送系统通知
             Column.create();
@@ -361,8 +497,8 @@ export class ReviewPage extends ViewPU {
         Button.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             If.create();
-            // 错题卡（易错点优先）
-            if (this.wrongCards().length > 0) {
+            // 错题卡（易错点优先，按到期时间排序）
+            if (this.filterDue(this.wrongCards()).length > 0) {
                 this.ifElseBranchUpdateFunction(0, () => {
                     this.groupTitle.bind(this)('错题卡', '来自存疑、低置信度或被修正的内容');
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -371,7 +507,7 @@ export class ReviewPage extends ViewPU {
                             const card = _item;
                             this.cardItem.bind(this)(card, true);
                         };
-                        this.forEachUpdateFunction(elmtId, this.wrongCards(), forEachItemGenFunction, (card: ReviewCard) => card.id, false, false);
+                        this.forEachUpdateFunction(elmtId, this.filterDue(this.wrongCards()), forEachItemGenFunction, (card: ReviewCard) => card.id, false, false);
                     }, ForEach);
                     ForEach.pop();
                 });
@@ -386,7 +522,7 @@ export class ReviewPage extends ViewPU {
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             If.create();
             // 复习卡
-            if (this.reviewCards().length > 0) {
+            if (this.filterDue(this.reviewCards()).length > 0) {
                 this.ifElseBranchUpdateFunction(0, () => {
                     this.groupTitle.bind(this)('复习卡', '来自已核对 / 已修正的笔记');
                     this.observeComponentCreation2((elmtId, isInitialRender) => {
@@ -395,9 +531,30 @@ export class ReviewPage extends ViewPU {
                             const card = _item;
                             this.cardItem.bind(this)(card, false);
                         };
-                        this.forEachUpdateFunction(elmtId, this.reviewCards(), forEachItemGenFunction, (card: ReviewCard) => card.id, false, false);
+                        this.forEachUpdateFunction(elmtId, this.filterDue(this.reviewCards()), forEachItemGenFunction, (card: ReviewCard) => card.id, false, false);
                     }, ForEach);
                     ForEach.pop();
+                });
+            }
+            else {
+                this.ifElseBranchUpdateFunction(1, () => {
+                });
+            }
+        }, If);
+        If.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            If.create();
+            if (this.cards.length > 0 && this.filterDue(ObservedObject.GetRawObject(this.cards)).length === 0) {
+                this.ifElseBranchUpdateFunction(0, () => {
+                    this.observeComponentCreation2((elmtId, isInitialRender) => {
+                        Text.create('今日暂无到期卡片，可关闭「只看今日到期」查看全部卡片。');
+                        Text.fontSize(Theme.FS_SMALL);
+                        Text.fontColor(Theme.TEXT_HINT);
+                        Text.width('100%');
+                        Text.textAlign(TextAlign.Center);
+                        Text.margin({ top: Theme.SP_LG, bottom: Theme.SP_LG });
+                    }, Text);
+                    Text.pop();
                 });
             }
             else {
@@ -476,7 +633,7 @@ export class ReviewPage extends ViewPU {
         }
         return count;
     }
-    // 普通复习卡
+    // 普通复习卡（按到期时间先后排序：到期/新卡在前）
     private reviewCards(): ReviewCard[] {
         const result: ReviewCard[] = [];
         for (const card of this.cards) {
@@ -484,6 +641,7 @@ export class ReviewPage extends ViewPU {
                 result.push(card);
             }
         }
+        result.sort((a: ReviewCard, b: ReviewCard) => this.dueAt(a) - this.dueAt(b));
         return result;
     }
     // 错题卡（来自存疑/低置信度/曾修正的笔记）
@@ -494,6 +652,7 @@ export class ReviewPage extends ViewPU {
                 result.push(card);
             }
         }
+        result.sort((a: ReviewCard, b: ReviewCard) => this.dueAt(a) - this.dueAt(b));
         return result;
     }
     stat(label: string, value: number, color: string, parent = null) {
@@ -570,6 +729,13 @@ export class ReviewPage extends ViewPU {
             Blank.create();
         }, Blank);
         Blank.pop();
+        this.observeComponentCreation2((elmtId, isInitialRender) => {
+            Text.create(this.dueLabel(card));
+            Text.fontSize(Theme.FS_TINY);
+            Text.fontColor(this.isDue(card) ? Theme.PRIMARY : Theme.TEXT_HINT);
+            Text.margin({ right: 8 });
+        }, Text);
+        Text.pop();
         this.observeComponentCreation2((elmtId, isInitialRender) => {
             Text.create(card.masteryLabel());
             Text.fontSize(Theme.FS_TINY);

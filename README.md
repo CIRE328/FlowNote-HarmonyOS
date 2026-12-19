@@ -106,7 +106,7 @@ FlowNote/
 
 | 功能 | 实现方式 | 权限 | 产出 |
 |------|----------|------|------|
-| 拍照识别板书 | `cameraPicker.pick()` → 端侧 OCR | 无需相机权限（系统 Picker） | 照片 + 识别出的文字，作为一条笔记 |
+| 拍照识别板书 | Camera Kit 底层接口（`CameraInput` + `ImageReceiver` + `PhotoOutput`）→ 端侧 OCR | `ohos.permission.CAMERA`，使用时动态申请 | 照片 + 识别出的文字，作为一条笔记 |
 | 相册选图识别 | `PhotoViewPicker.select()` → 端侧 OCR | 无需相册权限 | 同上 |
 | 语音转写 | `speechRecognizer`（离线端侧） | `ohos.permission.MICROPHONE`，使用时动态申请 | 实时转写文本，结束即生成笔记 |
 | 导入文档（课下） | `DocumentViewPicker` → 端侧解析（PDFKit / zlib 解压 OOXML） | 无需权限（系统 Picker） | 文档纯文本，作为一条「文档解析」笔记 |
@@ -326,4 +326,4 @@ FlowNote/
 - **系统触达**：Notification Kit（复习通知）、Form Kit（元服务卡片 `EntryFormAbility` + `WidgetCard`）
 - **手写**：ArkUI Canvas（绘制 + `toDataURL` 导出 PNG）
 - 100KB 精确字节校验：ArkTS（`util.TextEncoder`）
-- 真实设备能力：Camera Kit（cameraPicker）、Core File Kit（PhotoViewPicker / fileIo）、Image Kit（PixelMap）、Ability Kit（动态权限申请）
+- 真实设备能力：Camera Kit（CameraInput / PhotoOutput / PhotoSession）、Core File Kit（PhotoViewPicker / fileIo）、Image Kit（ImageReceiver / PixelMap）、Ability Kit（动态权限申请）

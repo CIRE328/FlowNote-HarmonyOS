@@ -25,14 +25,35 @@ export class AICapabilityService {
             console.warn(`[FlowNote] OCR init failed: ${e.code}`);
         }
     }
-    // 识别图片（uri 来自 cameraPicker / PhotoViewPicker）中的文字
+    // 直接识别一个 PixelMap 中的文字（供扫描件/图片型 PDF 逐页渲染 OCR 使用）。
+    // 注意：不释放传入的 pixelMap，由调用方负责释放。
+    static async recognizePixelMap(pixelMap: image.PixelMap): Promise<OcrResult> {
+        await AICapabilityService.ensureOcr();
+        try {
+            const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
+            const config: textRecognition.TextRecognitionConfiguration = {
+                isDirectionDetectionSupported: false
+            };
+            const result: textRecognition.TextRecognitionResult = await textRecognition.recognizeText(visionInfo, config);
+            const text: string = result.value !== undefined ? result.value : '';
+            return { success: true, text: text, message: '识别成功' };
+        }
+        catch (error) {
+            const e: BusinessError = error as BusinessError;
+            return { success: false, text: '', message: '端侧 OCR 不可用：' + e.message };
+        }
+    }
+    // 识别图片（uri 来自底层相机拍照 / PhotoViewPicker）中的文字
     static async recognizeImage(uri: string): Promise<OcrResult> {
         await AICapabilityService.ensureOcr();
         let file: fileIo.File | null = null;
         let source: image.ImageSource | null = null;
         let pixelMap: image.PixelMap | null = null;
         try {
-            file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+            // 应用沙箱图片以 file:// 形式传入时，打开文件前去掉协议前缀
+            const openPath: string = uri.startsWith('file:///data/')
+                ? uri.substring('file://'.length) : uri;
+            file = fileIo.openSync(openPath, fileIo.OpenMode.READ_ONLY);
             source = image.createImageSource(file.fd);
             pixelMap = await source.createPixelMap();
             const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };

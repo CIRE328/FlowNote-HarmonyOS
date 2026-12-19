@@ -664,7 +664,7 @@ export struct CapturePage {
 
         // 采集操作
         Column() {
-          Button(this.busy ? this.busyText : '拍照识别板书')
+          Button(this.busy ? this.busyText : '拍照识别')
             .width('100%')
             .height(46)
             .fontSize(Theme.FS_BODY)
@@ -831,20 +831,6 @@ export struct CapturePage {
           .borderRadius(12)
           .margin({ bottom: Theme.SP_MD })
         }
-
-        // 采集进度与下一步
-        Row() {
-          Text(`本节已采集 ${this.currentSession().noteCount()} 条`)
-            .fontSize(Theme.FS_BODY)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Theme.TEXT)
-          Blank()
-          Text('下一步：逐条确认入库 →')
-            .fontSize(Theme.FS_SMALL)
-            .fontColor(Theme.PRIMARY)
-            .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
-        }
-        .width('100%')
       }
       .width('100%')
       .padding(Theme.SP_LG)
