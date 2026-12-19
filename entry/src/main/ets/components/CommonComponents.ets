@@ -1,5 +1,5 @@
 // CommonComponents.ets
-// 复用型 UI 组件：状态标签、章节标题、空状态。
+// 复用型 UI 组件：状态标签、笔记卡片。
 
 import { Theme } from './Theme';
 import { NoteItem, VerifyState, MediaType, NoteSource } from '../model/DataModels';
@@ -15,7 +15,7 @@ export struct VerifyTag {
       .fontColor(this.color())
       .backgroundColor(this.bg())
       .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-      .borderRadius(10)
+      .borderRadius(Theme.RADIUS_SM)
   }
 
   private label(): string {
@@ -31,7 +31,7 @@ export struct VerifyTag {
     return '未核对';
   }
 
-  private color(): string {
+  private color(): ResourceColor {
     if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
       return Theme.SUCCESS;
     }
@@ -41,42 +41,14 @@ export struct VerifyTag {
     return Theme.TEXT_HINT;
   }
 
-  private bg(): string {
+  private bg(): ResourceColor {
     if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
-      return '#E8F5E9';
+      return Theme.SUCCESS_LIGHT;
     }
     if (this.state === VerifyState.DOUBT) {
-      return '#FFF3E0';
+      return Theme.WARNING_LIGHT;
     }
-    return '#F5F5F5';
-  }
-}
-
-// 卡片式小标题
-@Component
-export struct SectionTitle {
-  @Prop title: string;
-  @Prop subtitle: string;
-
-  build() {
-    Column() {
-      Text(this.title)
-        .fontSize(Theme.FS_H2)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Theme.TEXT)
-        .width('100%')
-        .textAlign(TextAlign.Start)
-      if (this.subtitle.length > 0) {
-        Text(this.subtitle)
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .textAlign(TextAlign.Start)
-          .margin({ top: 4 })
-      }
-    }
-    .width('100%')
-    .margin({ bottom: Theme.SP_MD })
+    return Theme.BG;
   }
 }
 
@@ -102,21 +74,24 @@ export struct NoteCard {
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.PRIMARY)
           .fontWeight(FontWeight.Medium)
-        Blank()
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
         Text(this.sceneLabel)
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.ACCENT)
           .backgroundColor(Theme.ACCENT_LIGHT)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(8)
-          .margin({ right: 6 })
+          .borderRadius(Theme.RADIUS_SM)
+          .margin({ left: 6 })
         Text(this.note.timeText())
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
-          .margin({ right: 8 })
+          .margin({ left: 6, right: 6 })
         VerifyTag({ state: this.note.verify })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
       .margin({ bottom: Theme.SP_SM })
 
       // 真实素材展示：图片缩略图（可点击查看）/ 语音朗读入口
@@ -126,17 +101,17 @@ export struct NoteCard {
             .width('100%')
             .height(150)
             .objectFit(ImageFit.Cover)
-            .borderRadius(8)
+            .borderRadius(Theme.RADIUS_MD)
           Text('点击查看')
             .fontSize(Theme.FS_TINY)
             .fontColor(Color.White)
-            .backgroundColor('#66000000')
+            .backgroundColor(Theme.MASK)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(4)
+            .borderRadius(Theme.RADIUS_SM)
             .margin({ right: 6, bottom: 6 })
         }
         .width('100%')
-        .borderRadius(8)
+        .borderRadius(Theme.RADIUS_MD)
         .onClick(() => { if (this.onOpenImage) { this.onOpenImage(); } })
         .margin({ bottom: Theme.SP_SM })
       }
@@ -144,10 +119,10 @@ export struct NoteCard {
         Row() {
           Text('音频')
             .fontSize(Theme.FS_TINY)
-            .fontColor(Color.White)
+            .fontColor(Theme.ON_PRIMARY)
             .backgroundColor(Theme.ACCENT)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-            .borderRadius(10)
+            .borderRadius(Theme.RADIUS_SM)
           Text('▶ 朗读这条')
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.PRIMARY)
@@ -190,7 +165,7 @@ export struct NoteCard {
             .alignItems(HorizontalAlign.Start)
             .padding(Theme.SP_SM)
             .backgroundColor(Theme.BG)
-            .borderRadius(8)
+            .borderRadius(Theme.RADIUS_MD)
 
             Blank().width(8)
 
@@ -208,7 +183,7 @@ export struct NoteCard {
             .alignItems(HorizontalAlign.Start)
             .padding(Theme.SP_SM)
             .backgroundColor(Theme.PRIMARY_LIGHT)
-            .borderRadius(8)
+            .borderRadius(Theme.RADIUS_MD)
           }
           .width('100%')
           .alignItems(VerticalAlign.Top)
@@ -218,6 +193,7 @@ export struct NoteCard {
         Text(this.note.text)
           .fontSize(Theme.FS_BODY)
           .fontColor(Theme.TEXT)
+          .lineHeight(21)
           .width('100%')
           .textAlign(TextAlign.Start)
       }
@@ -231,22 +207,25 @@ export struct NoteCard {
               .fontColor(Theme.ACCENT)
               .backgroundColor(Theme.ACCENT_LIGHT)
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-              .borderRadius(4)
+              .borderRadius(Theme.RADIUS_SM)
               .margin({ right: 6, bottom: 4 })
           }, (tag: string, i: number) => tag + '_' + i.toString())
         }
         .width('100%')
-        .margin({ top: 6 })
+        .margin({ top: 8 })
       }
 
       Row() {
         Text(`来源：${this.note.sourceRef}`)
           .fontSize(Theme.FS_TINY)
-          .fontColor(Theme.TEXT_SECONDARY)
-        Blank()
+          .fontColor(Theme.TEXT_HINT)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(`置信度 ${this.note.confidencePercent()}%`)
           .fontSize(Theme.FS_TINY)
           .fontColor(this.note.confidence >= 0.75 ? Theme.SUCCESS : Theme.WARNING)
+          .margin({ left: 8 })
       }
       .width('100%')
       .margin({ top: Theme.SP_SM })
@@ -279,33 +258,37 @@ export struct NoteCard {
           .width('100%')
           .padding(Theme.SP_SM)
           .backgroundColor(Theme.BG)
-          .borderRadius(6)
+          .borderRadius(Theme.RADIUS_MD)
           .margin({ top: 4 })
         }
       }
 
-      // 需求 5：每条记录都保留「确认无误 / 我要修正」，去掉「核对提示」
+      // 需求 5：每条记录都保留「确认无误 / 我要修正」
       Row() {
-        Button(this.inDb ? '确认无误（已入库）' : '确认无误并入库')
-          .fontSize(Theme.FS_TINY)
-          .height(28)
+        Button(this.inDb ? '已入库' : '确认无误并入库')
+          .fontSize(Theme.FS_SMALL)
+          .height(34)
           .layoutWeight(1)
-          .backgroundColor(this.inDb ? Theme.TEXT_HINT : Theme.SUCCESS)
+          .fontColor(this.inDb ? Theme.TEXT_HINT : Theme.ON_PRIMARY)
+          .backgroundColor(this.inDb ? Theme.BG : Theme.SUCCESS)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { if (this.onConfirm) { this.onConfirm(); } })
         Blank().width(8)
         Button('我要修正')
-          .fontSize(Theme.FS_TINY)
-          .height(28)
+          .fontSize(Theme.FS_SMALL)
+          .height(34)
           .layoutWeight(1)
-          .backgroundColor(Theme.WARNING)
+          .fontColor(Theme.WARNING)
+          .backgroundColor(Theme.WARNING_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { if (this.onCorrect) { this.onCorrect(); } })
       }
       .width('100%')
-      .margin({ top: Theme.SP_SM })
+      .margin({ top: Theme.SP_MD })
 
       if (this.inDb) {
         Row() {
-          Text('✓ 已进入数据库，参与用户画像')
+          Text('✓ 已入库 · 参与画像')
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.SUCCESS)
             .layoutWeight(1)
@@ -315,24 +298,24 @@ export struct NoteCard {
             .onClick(() => { if (this.onRevoke) { this.onRevoke(); } })
         }
         .width('100%')
-        .margin({ top: 6 })
+        .margin({ top: Theme.SP_SM })
       }
 
       // AI 主动发现疑难点：结合用户画像，由云端生成、用户确认
       Button('结合画像找疑点')
-        .fontSize(Theme.FS_TINY)
-        .height(30)
+        .fontSize(Theme.FS_SMALL)
+        .height(34)
         .width('100%')
         .backgroundColor(Theme.ACCENT_LIGHT)
         .fontColor(Theme.ACCENT)
+        .borderRadius(Theme.RADIUS_MD)
         .onClick(() => { if (this.onDoubt) { this.onDoubt(); } })
         .margin({ top: Theme.SP_SM })
     }
     .width('100%')
-    .padding(Theme.SP_MD)
+    .padding(Theme.SP_LG)
     .backgroundColor(Theme.CARD)
-    .borderRadius(12)
-    .border({ width: 1, color: Theme.DIVIDER })
+    .borderRadius(Theme.RADIUS_LG)
     .margin({ bottom: Theme.SP_MD })
   }
 }

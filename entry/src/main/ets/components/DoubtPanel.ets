@@ -64,13 +64,9 @@ export struct DoubtPanel {
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .layoutWeight(1)
-        Text('关闭')
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.PRIMARY)
-          .onClick(() => { if (this.onClose) { this.onClose(); } })
       }
       .width('100%')
-      .margin({ bottom: Theme.SP_SM })
+      .margin({ top: Theme.SP_MD, bottom: Theme.SP_SM })
 
       // 来源标注（数据诚实）
       Column() {
@@ -100,8 +96,8 @@ export struct DoubtPanel {
       }
       .width('100%')
       .padding(Theme.SP_MD)
-      .backgroundColor(this.result.degraded ? '#FFF8E1' : Theme.PRIMARY_LIGHT)
-      .borderRadius(10)
+      .backgroundColor(this.result.degraded ? Theme.WARNING_LIGHT : Theme.PRIMARY_LIGHT)
+      .borderRadius(Theme.RADIUS_MD)
       .margin({ bottom: Theme.SP_MD })
 
       if (this.result.items.length === 0) {
@@ -125,7 +121,7 @@ export struct DoubtPanel {
                   .width('100%')
                   .backgroundColor(Theme.ACCENT_LIGHT)
                   .padding(Theme.SP_SM)
-                  .borderRadius(6)
+                  .borderRadius(Theme.RADIUS_MD)
 
                 Row() {
                   Text('依据维度：' + ProfileDim.label(item.dimension))
@@ -155,6 +151,7 @@ export struct DoubtPanel {
                     .backgroundColor(Theme.CARD)
                     .fontColor(Theme.TEXT_SECONDARY)
                     .border({ width: 1, color: Theme.DIVIDER })
+                    .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => {
                       this.markHandled(item.id);
                       if (this.onDecide) {
@@ -167,6 +164,7 @@ export struct DoubtPanel {
                     .height(30)
                     .layoutWeight(1)
                     .backgroundColor(Theme.WARNING)
+                    .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => {
                       this.markHandled(item.id);
                       if (this.onDecide) {
@@ -180,7 +178,7 @@ export struct DoubtPanel {
               .width('100%')
               .padding(Theme.SP_MD)
               .backgroundColor(Theme.CARD)
-              .borderRadius(10)
+              .borderRadius(Theme.RADIUS_LG)
               .border({ width: 1, color: Theme.DIVIDER })
               .margin({ bottom: Theme.SP_MD })
             }
@@ -190,16 +188,10 @@ export struct DoubtPanel {
       }
       .layoutWeight(1)
       .width('100%')
-
-      Text('采纳后该笔记会标为「待确认」，复习页将自动生成错题卡；忽略会调整画像权重。')
-        .fontSize(Theme.FS_TINY)
-        .fontColor(Theme.TEXT_HINT)
-        .width('100%')
-        .margin({ top: Theme.SP_SM })
     }
     .width('100%')
     .height('100%')
-    .padding(Theme.SP_LG)
-    .backgroundColor(Theme.BG)
+    .padding({ left: Theme.SP_LG, right: Theme.SP_LG, bottom: Theme.SP_LG })
+    .backgroundColor(Theme.CARD)
   }
 }

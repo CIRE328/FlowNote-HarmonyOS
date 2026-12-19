@@ -8,7 +8,6 @@
 
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
 import { Theme } from './Theme';
-import { SectionTitle } from './CommonComponents';
 import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore,
          emptyPlanResult } from '../model/GoalStore';
 import { GoalPlanService } from '../model/GoalPlanService';
@@ -151,30 +150,28 @@ export struct GoalPanel {
 
   build() {
     Column() {
-      SectionTitle({
-        title: '定期目标与学习计划',
-        subtitle: '设定周期目标 · 大模型按画像生成 · 区分课堂内与课下'
-      })
-
       Row() {
         Text('我的目标（' + this.goalItems.length.toString() + '）')
           .fontSize(Theme.FS_BODY).fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT).layoutWeight(1)
-        Text('+ 新目标')
+        Text(this.goalShowAdd ? '收起' : '+ 新目标')
           .fontSize(Theme.FS_SMALL).fontColor(Theme.PRIMARY)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.goalShowAdd = !this.goalShowAdd; })
       }
-      .width('100%').margin({ bottom: Theme.SP_SM })
+      .width('100%').alignItems(VerticalAlign.Center).margin({ bottom: Theme.SP_MD })
 
       if (this.goalShowAdd) {
         Column() {
           TextInput({ placeholder: '目标，例如：掌握定积分的应用', text: this.goalTitle })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .onChange((v: string) => { this.goalTitle = v; })
           TextInput({ placeholder: '科目（留空用当前会话课程）', text: this.goalCourse })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.goalCourse = v; })
           Text('周期')
@@ -186,7 +183,7 @@ export struct GoalPanel {
             this.periodChip('每月', GoalPeriod.MONTHLY)
           }
           .width('100%').margin({ top: 4 })
-          Text('场景（需求 4）')
+          Text('场景')
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
             .width('100%').margin({ top: 8 })
           Row() {
@@ -197,30 +194,32 @@ export struct GoalPanel {
           .width('100%').margin({ top: 4 })
           TextInput({ placeholder: '每周期可投入分钟数', text: this.goalMinutes })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 8 })
             .onChange((v: string) => { this.goalMinutes = v; })
           TextInput({ placeholder: '补充要求（可选）', text: this.goalNote })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.goalNote = v; })
           Button('保存目标')
-            .width('100%').height(38).fontSize(Theme.FS_SMALL)
+            .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.PRIMARY)
-            .margin({ top: Theme.SP_SM })
+            .fontColor(Theme.ON_PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .margin({ top: Theme.SP_MD })
             .onClick(() => { this.addGoal(); })
         }
-        .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD).borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
+        .width('100%').padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
       }
 
       if (this.goalItems.length === 0) {
-        Text('还没有目标。新增一个周期目标后，可让云端结合画像生成个性化学习计划。')
+        Text('还没有目标，点「+ 新目标」添加')
           .fontSize(Theme.FS_SMALL).fontColor(Theme.TEXT_HINT)
-          .width('100%').margin({ bottom: Theme.SP_MD })
+          .width('100%').textAlign(TextAlign.Center)
+          .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
       }
 
       ForEach(this.goalItems, (goal: StudyGoal) => {
@@ -247,20 +246,22 @@ export struct GoalPanel {
           Row() {
             Button(this.goalBusyId === goal.id ? '生成中…' : '按画像生成计划')
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
+              .fontColor(Theme.ON_PRIMARY)
               .backgroundColor(this.goalBusyId === goal.id ? Theme.TEXT_HINT : Theme.PRIMARY)
+              .borderRadius(Theme.RADIUS_MD)
               .enabled(this.goalBusyId.length === 0)
               .onClick(() => { this.generate(goal); })
             Blank().width(6)
             Button(goal.done ? '标记未完成' : '标记完成')
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
-              .backgroundColor(Theme.CARD).fontColor(Theme.SUCCESS)
-              .border({ width: 1, color: Theme.SUCCESS })
+              .backgroundColor(Theme.SUCCESS_LIGHT).fontColor(Theme.SUCCESS)
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.toggleDone(goal); })
             Blank().width(6)
             Button('删除')
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
-              .backgroundColor(Theme.CARD).fontColor(Theme.DANGER)
-              .border({ width: 1, color: Theme.DANGER })
+              .backgroundColor(Theme.DANGER_LIGHT).fontColor(Theme.DANGER)
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.removeGoal(goal.id); })
           }
           .width('100%').margin({ top: Theme.SP_SM })
@@ -292,7 +293,7 @@ export struct GoalPanel {
                     .width('100%').margin({ top: 6 })
                 }
                 .width('100%').padding(Theme.SP_MD)
-                .backgroundColor(Theme.BG).borderRadius(8)
+                .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
                 .margin({ top: 6 })
               }, (p: StudyPlan) => p.id)
               if (this.plansOf(goal.id).length === 0) {
@@ -309,16 +310,10 @@ export struct GoalPanel {
               .onClick(() => { this.goalExpandedId = goal.id; })
           }
         }
-        .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD).borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
+        .width('100%').padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_SM })
       }, (goal: StudyGoal) => goal.id)
-
-      Text('提示：计划由你自行配置的云端 API 生成，读取的是保存在本机的用户画像；' +
-        '未配置或失败时降级为端侧模板，界面会如实标注。')
-        .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
-        .width('100%').margin({ top: Theme.SP_SM, bottom: Theme.SP_LG })
     }
     .width('100%')
   }
@@ -327,10 +322,10 @@ export struct GoalPanel {
   periodChip(label: string, value: string) {
     Text(label)
       .fontSize(Theme.FS_TINY)
-      .fontColor(this.goalPeriod === value ? Color.White : Theme.TEXT_SECONDARY)
+      .fontColor(this.goalPeriod === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.goalPeriod === value ? Theme.PRIMARY : Theme.BG)
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .borderRadius(12).margin({ right: 8 })
+      .borderRadius(Theme.RADIUS_SM).margin({ right: 8 })
       .onClick(() => { this.goalPeriod = value; })
   }
 
@@ -338,10 +333,10 @@ export struct GoalPanel {
   sceneChip(label: string, value: string) {
     Text(label)
       .fontSize(Theme.FS_TINY)
-      .fontColor(this.goalScene === value ? Color.White : Theme.TEXT_SECONDARY)
+      .fontColor(this.goalScene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.goalScene === value ? Theme.PRIMARY : Theme.BG)
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .borderRadius(12).margin({ right: 8 })
+      .borderRadius(Theme.RADIUS_SM).margin({ right: 8 })
       .onClick(() => { this.goalScene = value; })
   }
 }

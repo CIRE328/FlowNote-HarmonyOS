@@ -1,12 +1,6 @@
 // NotesPage.ets
-// 环节 2：逐条核对与修正（需求 5 重构）。
-//
-// 【需求 5】去掉「端侧整理」按钮与「核对提示」面板，保留每条记录的「确认无误 / 我要修正」。
-//   用户确认或修正后，这条记录才进入本机「已确认记录数据库」(ConfirmedNoteStore)，
-//   只有入库数据参与画像统计；画像快照随即重算落盘，形成需求 1 的闭环起点。
-// 【需求 4】每条笔记显示所属场景（课堂 / 课下），可在采集页切换。
-// 【需求 2 入口】页面提供「资料整理」按钮，跳转到「资料」页。
-// 【数据诚实】疑点建议仍标注「云端生成 / 端侧规则降级」；入库状态可见、可撤销。
+// 环节 2：逐条核对与修正。
+// 主界面只保留确认 / 修正 / 找疑点等核心操作；说明性文字统一收进「功能说明」。
 
 import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil } from '../model/DataModels';
 import { AIService } from '../model/AIService';
@@ -17,7 +11,7 @@ import { TtsReader } from '../model/AICapabilityService';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { DoubtDiscoveryService, DoubtItem, DoubtResult } from '../model/DoubtDiscoveryService';
 import { Theme } from '../components/Theme';
-import { SectionTitle, NoteCard } from '../components/CommonComponents';
+import { NoteCard } from '../components/CommonComponents';
 import { DoubtPanel } from '../components/DoubtPanel';
 import { promptAction } from '@kit.ArkUI';
 
@@ -25,11 +19,15 @@ import { promptAction } from '@kit.ArkUI';
 export struct NotesPage {
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
+  // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   @State confirmedIds: string[] = [];
   @State correctionTarget: string = '';
   @State correctionText: string = '';
   @State showCorrection: boolean = false;
   @State previewUri: string = '';
+  @State showPreview: boolean = false;
   @State showDoubt: boolean = false;
   @State doubtResult: DoubtResult = {
     ok: false, items: [], source: '', citation: '', usedDimensions: [],
@@ -107,7 +105,7 @@ export struct NotesPage {
     this.confirmBusy = true;
     try {
       const session: StudySession = this.currentSession();
-      // 静默补齐术语标签（仅在入库时做，服务画像的知识点维度；不再是页面级「端侧整理」）
+      // 静默补齐术语标签（仅在入库时做，服务画像的知识点维度）
       if (!note.hasTags()) {
         await AIService.enrichTags([note]);
       }
@@ -230,6 +228,7 @@ export struct NotesPage {
   private previewImage(uri: string): void {
     if (uri.length > 0) {
       this.previewUri = uri;
+      this.showPreview = true;
     }
   }
 
@@ -245,76 +244,73 @@ export struct NotesPage {
     Stack() {
       Scroll(this.scroller) {
         Column() {
-          SectionTitle({
-            title: '结构化笔记',
-            subtitle: '逐条确认或修正 · 确认后入库并参与用户画像'
-          })
-
-          // 会话切换条：多会话测试集必须能切到指定会话逐条确认。
-          // 此前 activeId 只在首次启动 / 接力恢复时设置，sessions[0] 之外的记录无法入库。
+          // 会话切换条：多会话测试集必须能切到指定会话逐条确认
           if (this.sessions.length > 1) {
             Scroll() {
               Row() {
                 ForEach(this.sessions, (s: StudySession) => {
-                  Button(s.title.substring(s.title.indexOf('】') + 1))
-                    .fontSize(Theme.FS_TINY)
-                    .height(30)
+                  Text(s.title.substring(s.title.indexOf('】') + 1))
+                    .fontSize(Theme.FS_SMALL)
+                    .fontColor(s.id === this.activeId ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
                     .backgroundColor(s.id === this.activeId ? Theme.PRIMARY : Theme.CARD)
-                    .fontColor(s.id === this.activeId ? Color.White : Theme.TEXT_SECONDARY)
-                    .border({ width: 1, color: s.id === this.activeId ? Theme.PRIMARY : Theme.DIVIDER })
-                    .margin({ right: 6 })
+                    .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                    .borderRadius(Theme.RADIUS_SM)
+                    .margin({ right: 8 })
+                    .animation({ duration: 200, curve: Curve.EaseOut })
                     .onClick(() => { this.activeId = s.id; })
                 }, (s: StudySession) => s.id)
               }
             }
             .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            // 横向会话条同样使用官方原生弹簧边缘效果
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             .width('100%')
             .margin({ bottom: Theme.SP_MD })
           }
 
-          // 需求 2 入口 + 入库概览
+          // 入库进度 + 场景 + 资料整理入口
           Row() {
             Column() {
-              Text('本节已入库 ' + this.confirmedInSession().toString() + ' / ' +
-                this.currentSession().noteCount().toString() + ' 条')
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.TEXT)
-              Text('场景：' + SceneUtil.label(this.currentSession().scene) +
-                '（可在采集页切换）')
-                .fontSize(Theme.FS_TINY)
-                .fontColor(Theme.TEXT_HINT)
-                .margin({ top: 2 })
+              Row() {
+                Text('已入库 ' + this.confirmedInSession().toString() + ' / ' +
+                  this.currentSession().noteCount().toString())
+                  .fontSize(Theme.FS_BODY)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Theme.TEXT)
+                Text(SceneUtil.label(this.currentSession().scene))
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.ACCENT)
+                  .backgroundColor(Theme.ACCENT_LIGHT)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .margin({ left: 8 })
+              }
+              .alignItems(VerticalAlign.Center)
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button('资料整理 →')
-              .fontSize(Theme.FS_TINY)
+            Button('资料整理')
+              .fontSize(Theme.FS_SMALL)
               .height(32)
-              .backgroundColor(Theme.PRIMARY_LIGHT)
               .fontColor(Theme.PRIMARY)
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { if (this.onGoLibrary) { this.onGoLibrary(); } })
           }
           .width('100%')
-          .padding(Theme.SP_MD)
+          .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(10)
-          .border({ width: 1, color: Theme.DIVIDER })
-          .margin({ bottom: Theme.SP_LG })
-
-          Text('只有「已入库」的记录会参与画像统计；未确认、待确认的记录不会影响画像。' +
-            '点「结合画像找疑点」可由云端提出疑点，采纳后回流校准画像。')
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Theme.TEXT_SECONDARY)
-            .width('100%')
-            .margin({ bottom: Theme.SP_MD })
+          .borderRadius(Theme.RADIUS_LG)
+          .margin({ bottom: Theme.SP_MD })
 
           // 跨语言：原文-译文对照阅读模式
           Row() {
             Column() {
               Text('原文-译文对照阅读')
-                .fontSize(Theme.FS_SMALL)
+                .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
-              Text('将译文与对应原文并排对照（共 ' + this.bilingualNotes().length.toString() + ' 组）')
+              Text('共 ' + this.bilingualNotes().length.toString() + ' 组')
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 2 })
@@ -325,19 +321,19 @@ export struct NotesPage {
               .onChange((isOn: boolean) => { this.bilingualOnly = isOn; })
           }
           .width('100%')
-          .padding(Theme.SP_MD)
+          .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(10)
-          .border({ width: 1, color: Theme.DIVIDER })
+          .borderRadius(Theme.RADIUS_LG)
           .margin({ bottom: Theme.SP_MD })
 
           if (this.bilingualOnly) {
             if (this.bilingualNotes().length === 0) {
-              Text('当前会话暂无译文笔记。可在「采集」页开启「采集后翻译」，或导入外文文档后开启翻译生成对照笔记。')
+              Text('当前会话暂无译文笔记')
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.TEXT_HINT)
                 .width('100%')
-                .margin({ top: Theme.SP_MD, bottom: Theme.SP_MD })
+                .textAlign(TextAlign.Center)
+                .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
             }
             ForEach(this.bilingualNotes(), (note: NoteItem, index: number) => {
               Column() {
@@ -369,7 +365,7 @@ export struct NotesPage {
                   .alignItems(HorizontalAlign.Start)
                   .padding(Theme.SP_SM)
                   .backgroundColor(Theme.BG)
-                  .borderRadius(8)
+                  .borderRadius(Theme.RADIUS_MD)
 
                   Blank().width(8)
 
@@ -387,7 +383,7 @@ export struct NotesPage {
                   .alignItems(HorizontalAlign.Start)
                   .padding(Theme.SP_SM)
                   .backgroundColor(Theme.PRIMARY_LIGHT)
-                  .borderRadius(8)
+                  .borderRadius(Theme.RADIUS_MD)
                 }
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
@@ -395,8 +391,10 @@ export struct NotesPage {
                 Row() {
                   Text('来源：' + note.sourceRef)
                     .fontSize(Theme.FS_TINY)
-                    .fontColor(Theme.TEXT_SECONDARY)
+                    .fontColor(Theme.TEXT_HINT)
                     .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text('置信度 ' + note.confidencePercent().toString() + '%')
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.WARNING)
@@ -405,28 +403,31 @@ export struct NotesPage {
                 .margin({ top: Theme.SP_SM })
 
                 Row() {
-                  Button(this.isConfirmed(note.id) ? '确认无误（已入库）' : '确认无误并入库')
-                    .fontSize(Theme.FS_TINY)
-                    .height(28)
+                  Button(this.isConfirmed(note.id) ? '已入库' : '确认无误并入库')
+                    .fontSize(Theme.FS_SMALL)
+                    .height(34)
                     .layoutWeight(1)
-                    .backgroundColor(this.isConfirmed(note.id) ? Theme.TEXT_HINT : Theme.SUCCESS)
+                    .fontColor(this.isConfirmed(note.id) ? Theme.TEXT_HINT : Theme.ON_PRIMARY)
+                    .backgroundColor(this.isConfirmed(note.id) ? Theme.BG : Theme.SUCCESS)
+                    .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => { this.confirmNote(note); })
                   Blank().width(8)
                   Button('修订译文')
-                    .fontSize(Theme.FS_TINY)
-                    .height(28)
+                    .fontSize(Theme.FS_SMALL)
+                    .height(34)
                     .layoutWeight(1)
-                    .backgroundColor(Theme.WARNING)
+                    .fontColor(Theme.WARNING)
+                    .backgroundColor(Theme.WARNING_LIGHT)
+                    .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => { this.openCorrection(note); })
                 }
                 .width('100%')
-                .margin({ top: Theme.SP_SM })
+                .margin({ top: Theme.SP_MD })
               }
               .width('100%')
-              .padding(Theme.SP_MD)
+              .padding(Theme.SP_LG)
               .backgroundColor(Theme.CARD)
-              .borderRadius(12)
-              .border({ width: 1, color: Theme.DIVIDER })
+              .borderRadius(Theme.RADIUS_LG)
               .margin({ bottom: Theme.SP_MD })
             }, (note: NoteItem) => note.id + '_bilingual')
           } else {
@@ -448,100 +449,134 @@ export struct NotesPage {
           }
 
           if (!this.bilingualOnly && this.currentSession().noteCount() === 0) {
-            Text('暂无笔记，请先到「采集」页添加内容。')
-              .fontSize(Theme.FS_BODY)
-              .fontColor(Theme.TEXT_HINT)
-              .width('100%')
-              .textAlign(TextAlign.Center)
-              .margin({ top: 60 })
+            Column() {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(40)
+                .fontColor([Theme.DIVIDER])
+              Text('暂无笔记')
+                .fontSize(Theme.FS_BODY)
+                .fontColor(Theme.TEXT_SECONDARY)
+                .margin({ top: Theme.SP_MD })
+              Text('请先到「采集」页添加内容')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.TEXT_HINT)
+                .margin({ top: 4 })
+            }
+            .width('100%')
+            .margin({ top: 56 })
           }
         }
         .width('100%')
-        .padding(Theme.SP_LG)
+        .padding({
+          left: Theme.SP_LG, right: Theme.SP_LG,
+          top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+          bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        })
       }
       .width('100%')
       .height('100%')
       .backgroundColor(Theme.BG)
+      // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onScroll((xOffset: number, yOffset: number) => {
         AppStorage.setOrCreate('flownote_notes_offset', yOffset);
       })
-
-      // 修正弹层
-      if (this.showCorrection) {
-        Column() {
-          Column() {
-            Text('修正笔记')
-              .fontSize(Theme.FS_H2)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(Theme.TEXT)
-              .margin({ bottom: Theme.SP_MD })
-            TextArea({ placeholder: '输入正确内容', text: this.correctionText })
-              .width('100%')
-              .height(120)
-              .fontSize(Theme.FS_BODY)
-              .backgroundColor(Theme.BG)
-              .onChange((value: string) => { this.correctionText = value; })
-              .margin({ bottom: Theme.SP_MD })
-            Row() {
-              Button('取消')
-                .layoutWeight(1)
-                .height(40)
-                .backgroundColor(Theme.CARD)
-                .fontColor(Theme.TEXT_SECONDARY)
-                .onClick(() => { this.showCorrection = false; })
-              Blank().width(12)
-              Button('保存修正并入库')
-                .layoutWeight(1)
-                .height(40)
-                .backgroundColor(Theme.PRIMARY)
-                .onClick(() => { this.submitCorrection(); })
-            }
-            .width('100%')
-          }
-          .width('86%')
-          .padding(Theme.SP_XL)
-          .backgroundColor(Theme.CARD)
-          .borderRadius(16)
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor('#99000000')
-      }
-
-      // 图片大图预览
-      if (this.previewUri.length > 0) {
-        Column() {
-          Image(this.previewUri)
-            .width('100%')
-            .objectFit(ImageFit.Contain)
-            .layoutWeight(1)
-          Text('点击任意处关闭')
-            .fontSize(Theme.FS_SMALL)
-            .fontColor('#CCFFFFFF')
-            .margin({ top: Theme.SP_MD, bottom: Theme.SP_XL })
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000')
-        .justifyContent(FlexAlign.Center)
-        .onClick(() => { this.previewUri = ''; })
-      }
-
-      // 疑难点确认面板
-      if (this.showDoubt) {
-        Column() {
-          DoubtPanel({
-            result: this.doubtResult,
-            onDecide: (item: DoubtItem, adopt: boolean) => { this.decideDoubt(item, adopt); },
-            onClose: () => { this.showDoubt = false; }
-          })
-        }
-        .width('100%')
-        .height('100%')
-      }
+      .bindSheet($$this.showCorrection, this.correctionSheet(), {
+        height: SheetSize.MEDIUM,
+        showClose: true,
+        dragBar: true,
+        preferType: SheetType.BOTTOM,
+        backgroundColor: Theme.CARD
+      })
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.showDoubt, this.doubtSheet(), {
+      height: SheetSize.LARGE,
+      showClose: true,
+      dragBar: true,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: Theme.CARD
+    })
+    .bindContentCover($$this.showPreview, this.previewCover())
+  }
+
+  // 修正弹层（原生半模态）
+  @Builder
+  correctionSheet() {
+    Column() {
+      Text('修正笔记')
+        .fontSize(Theme.FS_H2)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+        .margin({ bottom: Theme.SP_MD })
+      TextArea({ placeholder: '输入正确内容', text: this.correctionText })
+        .width('100%')
+        .height(140)
+        .fontSize(Theme.FS_BODY)
+        .backgroundColor(Theme.INPUT_BG)
+        .borderRadius(Theme.RADIUS_MD)
+        .onChange((value: string) => { this.correctionText = value; })
+        .margin({ bottom: Theme.SP_MD })
+      Row() {
+        Button('取消')
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(Theme.FS_BODY)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .backgroundColor(Theme.BG)
+          .borderRadius(Theme.RADIUS_MD)
+          .onClick(() => { this.showCorrection = false; })
+        Blank().width(12)
+        Button('保存修正并入库')
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(Theme.FS_BODY)
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor(Theme.PRIMARY)
+          .borderRadius(Theme.RADIUS_MD)
+          .onClick(() => { this.submitCorrection(); })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: Theme.SP_MD, bottom: Theme.SP_LG })
+  }
+
+  // 疑点确认面板（原生半模态）
+  @Builder
+  doubtSheet() {
+    DoubtPanel({
+      result: this.doubtResult,
+      onDecide: (item: DoubtItem, adopt: boolean) => { this.decideDoubt(item, adopt); },
+      onClose: () => { this.showDoubt = false; }
+    })
+  }
+
+  // 图片全屏预览（原生内容覆盖过渡）
+  @Builder
+  previewCover() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Image(this.previewUri)
+        .width('100%')
+        .height('100%')
+        .objectFit(ImageFit.Contain)
+      SymbolGlyph($r('sys.symbol.xmark'))
+        .fontSize(22)
+        .fontColor([Color.White])
+        .width(40)
+        .height(40)
+        .padding(8)
+        .margin({ top: 24, right: 16 })
+        .backgroundColor(Theme.OVERLAY)
+        .borderRadius(20)
+        .onClick(() => { this.showPreview = false; })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Color.Black)
+    .onClick(() => { this.showPreview = false; })
   }
 }

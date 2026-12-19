@@ -14,7 +14,7 @@
 //         本机 SDK 中旧 continuationManager 已 deprecated since 22，
 //         新版 continueManager 仅提供快速拉起结果监听，均不用于主动发起。
 
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -30,6 +30,8 @@ const DOMAIN: number = 0x5200;
 const TAG: string = 'FlowNoteEntry';
 
 export default class EntryAbility extends UIAbility {
+
+  private mainWindow: window.Window | null = null;
 
   // 应用启动：初始化数据 + 恢复可能的接续数据
   // 注意：生命周期方法签名必须保持 void，异步初始化放入独立方法
@@ -113,17 +115,37 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
+  // 跟随浅色 / 深色模式刷新状态栏与导航栏配色
+  private applySystemBarColors(mainWindow: window.Window): void {
+    const dark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    try {
+      mainWindow.setWindowSystemBarProperties({
+        // 顶栏与底部 Tab 同色（浅色为白底、深色为深底），状态栏图标随模式反色
+        statusBarContentColor: dark ? '#FFFFFF' : '#000000',
+        // 全屏沉浸式下导航栏透明，底部区域由页面自绘
+        navigationBarColor: '#00000000',
+        navigationBarContentColor: dark ? '#FFFFFF' : '#000000'
+      }).catch((err: BusinessError) => {
+        hilog.warn(DOMAIN, TAG, 'setWindowSystemBarProperties failed: %{public}s', JSON.stringify(err));
+      });
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'applySystemBarColors exception');
+    }
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    if (this.mainWindow !== null) {
+      this.applySystemBarColors(this.mainWindow);
+    }
+  }
+
   // 状态栏/导航栏配置：全屏沉浸式 + 白色状态栏图标，背景蓝色由 Index 顶部品牌栏绘制。
   private setColorBar(stage: window.WindowStage): void {
     try {
       const mainWindow: window.Window = stage.getMainWindowSync();
+      this.mainWindow = mainWindow;
       mainWindow.setWindowLayoutFullScreen(true).then(() => {
-        const props: window.SystemBarProperties = {
-          statusBarContentColor: '#FFFFFF',
-          navigationBarColor: '#FFFFFF',
-          navigationBarContentColor: '#000000'
-        };
-        return mainWindow.setWindowSystemBarProperties(props);
+        this.applySystemBarColors(mainWindow);
       }).then(() => {
         hilog.info(DOMAIN, TAG, 'setColorBar success');
         this.syncAvoidArea(mainWindow);

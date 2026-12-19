@@ -1,18 +1,13 @@
 // ProfilePage.ets
 // 第 5 个 Tab：学习者画像 + 可视化饼图 + 学习规划问答。
-//
-// 【端云分工】画像由端侧统计（ProfileEngine），规划回答由云端大模型生成（经 PromptBuilder 注入画像）。
-// 【数据诚实】界面明确标注：画像为端侧统计、VARK 为推断值、回答为云端生成并列出引用维度与调用技能。
-// 【用户可控】VARK 可校准、画像可重置、回答可点「有用/无用」回流调整权重。
-// 【降级】云端未配置/失败时给出可读错误，不显示假回答。
+// 主界面只保留核心操作；口径与能力边界说明统一收进「功能说明」。
 
 import { StudySession } from '../model/DataModels';
 import { Theme } from '../components/Theme';
-import { SectionTitle } from '../components/CommonComponents';
 import { PieChart } from '../components/PieChart';
 import { ProfileSnapshotStore, SnapshotInfo } from '../model/ProfileSnapshotStore';
 import {
-  LearnerProfile, ProfileDim, ProfileDimension, ProfileSlice, LearnerProfileStore
+  LearnerProfile, ProfileDimension, ProfileSlice, LearnerProfileStore
 } from '../model/LearnerProfile';
 import { PromptBuilder, PromptBundle } from '../model/PromptBuilder';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
@@ -25,12 +20,16 @@ import { promptAction } from '@kit.ArkUI';
 export struct ProfilePage {
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
+  // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   // 设置页执行清除后自增，触发画像按最新数据重算
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
 
   @State profile: LearnerProfile = ProfilePage.emptyProfile();
   @State dimIndex: number = 0;
   @State selectedSlice: number = -1;
+  @State showEvidence: boolean = false;
   @State refreshKey: number = 0;
   @State question: string = '';
   @State answer: string = '';
@@ -77,6 +76,7 @@ export struct ProfilePage {
     this.profile = p;
     this.snapshotInfo = await ProfileSnapshotStore.info();
     this.selectedSlice = -1;
+    this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
   }
 
@@ -86,6 +86,7 @@ export struct ProfilePage {
     this.profile = p;
     this.snapshotInfo = await ProfileSnapshotStore.info();
     this.selectedSlice = -1;
+    this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
     promptAction.showToast({ message: '画像已重新统计并保存到本机', duration: 1800 });
   }
@@ -113,6 +114,7 @@ export struct ProfilePage {
   private async setDim(index: number): Promise<void> {
     this.dimIndex = index;
     this.selectedSlice = -1;
+    this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
   }
 
@@ -198,11 +200,6 @@ export struct ProfilePage {
   build() {
     Scroll() {
       Column() {
-        SectionTitle({
-          title: '学习者画像',
-          subtitle: '端侧统计生成 · 可解释 · 可校准 · 驱动个性化规划'
-        })
-
         // ===== 概览卡 =====
         Column() {
           Row() {
@@ -211,91 +208,89 @@ export struct ProfilePage {
               .fontColor(Theme.PRIMARY)
               .fontWeight(FontWeight.Bold)
             Blank()
-            Text(this.profile.noteCount.toString() + ' 条笔记')
+            Text('已确认 ' + this.profile.confirmedNoteCount.toString() + ' · 资料 ' +
+              this.profile.materialCount.toString())
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
           }
           .width('100%')
+
           Text(this.profile.summary)
-            .fontSize(Theme.FS_SMALL)
+            .fontSize(Theme.FS_BODY)
             .fontColor(Theme.TEXT)
+            .lineHeight(21)
             .width('100%')
-            .margin({ top: 6 })
-          Text('数据来源：仅统计「已确认入库」的记录与上传资料，VARK 为推断值。非云端生成。')
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Theme.TEXT_HINT)
-            .width('100%')
-            .margin({ top: 6 })
-          if (this.snapshotInfo.exists) {
-            Text('画像快照已保存在本机 · 紧凑上下文 ' +
-              this.snapshotInfo.compactLength.toString() + ' 字 · 每次调用直接读取，无需重传原始笔记')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.SUCCESS)
-              .width('100%')
-              .margin({ top: 4 })
-          }
+            .margin({ top: 8 })
+
           if (!this.profile.sampleEnough) {
-            Text('样本不足 3 条（已确认记录 + 资料），画像与建议可能不稳定；请先在笔记页确认记录或上传资料。')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.WARNING)
-              .width('100%')
-              .margin({ top: 4 })
+            Row() {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(14)
+                .fontColor([Theme.WARNING])
+              Text('样本不足 3 条，画像仅供参考')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.WARNING)
+                .margin({ left: 6 })
+            }
+            .alignItems(VerticalAlign.Center)
+            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .backgroundColor(Theme.WARNING_LIGHT)
+            .borderRadius(Theme.RADIUS_MD)
+            .margin({ top: Theme.SP_SM })
           }
+
           Row() {
             Button('刷新画像')
-              .fontSize(Theme.FS_TINY)
-              .height(30)
+              .fontSize(Theme.FS_SMALL)
+              .height(34)
               .layoutWeight(1)
-              .backgroundColor(Theme.PRIMARY_LIGHT)
               .fontColor(Theme.PRIMARY)
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.forceRefresh(); })
             Blank().width(8)
             Button('重置校准')
-              .fontSize(Theme.FS_TINY)
-              .height(30)
+              .fontSize(Theme.FS_SMALL)
+              .height(34)
               .layoutWeight(1)
-              .backgroundColor(Theme.CARD)
               .fontColor(Theme.DANGER)
-              .border({ width: 1, color: Theme.DANGER })
+              .backgroundColor(Theme.CARD)
+              .border({ width: 1, color: Theme.DIVIDER })
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.resetProfile(); })
           }
           .width('100%')
           .margin({ top: Theme.SP_MD })
         }
         .width('100%')
-        .padding(Theme.SP_MD)
-        .backgroundColor(Theme.PRIMARY_LIGHT)
-        .borderRadius(12)
-        .margin({ bottom: Theme.SP_LG })
+        .padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_LG)
+        .margin({ bottom: Theme.SP_MD })
 
         // ===== 维度切换 =====
-        Text('画像维度（点击查看来源）')
-          .fontSize(Theme.FS_BODY)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Theme.TEXT)
-          .width('100%')
-          .margin({ bottom: Theme.SP_SM })
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.profile.dimensions, (dim: ProfileDimension, index: number) => {
             Text(dim.label)
-              .fontSize(Theme.FS_TINY)
-              .fontColor(this.dimIndex === index ? Color.White : Theme.PRIMARY)
-              .backgroundColor(this.dimIndex === index ? Theme.PRIMARY : Theme.PRIMARY_LIGHT)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .borderRadius(14)
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(this.dimIndex === index ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+              .backgroundColor(this.dimIndex === index ? Theme.PRIMARY : Theme.CARD)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .borderRadius(Theme.RADIUS_SM)
               .margin({ right: 8, bottom: 8 })
+              .animation({ duration: 200, curve: Curve.EaseOut })
               .onClick(() => { this.setDim(index); })
           }, (dim: ProfileDimension) => dim.key)
         }
         .width('100%')
-        .margin({ bottom: Theme.SP_MD })
+        .margin({ bottom: Theme.SP_SM })
 
         // ===== 饼图 =====
         if (this.currentDim() !== null) {
           Column() {
             Row() {
               Text(this.currentDim()!.label)
-                .fontSize(Theme.FS_BODY)
+                .fontSize(Theme.FS_H2)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Theme.TEXT)
               Blank()
@@ -303,10 +298,16 @@ export struct ProfilePage {
                 Text('推断值 · 可校准')
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.WARNING)
+                  .backgroundColor(Theme.WARNING_LIGHT)
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(Theme.RADIUS_SM)
               } else {
                 Text('直接统计')
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.SUCCESS)
+                  .backgroundColor(Theme.SUCCESS_LIGHT)
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(Theme.RADIUS_SM)
               }
             }
             .width('100%')
@@ -354,111 +355,121 @@ export struct ProfilePage {
               .width('100%')
               .padding(Theme.SP_MD)
               .backgroundColor(Theme.ACCENT_LIGHT)
-              .borderRadius(10)
+              .borderRadius(Theme.RADIUS_MD)
               .margin({ top: Theme.SP_MD })
+            } else {
+              // 数据口径：默认折叠，点击展开
+              Row() {
+                Text(this.showEvidence ? '收起数据口径' : '查看数据口径')
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.PRIMARY)
+                Blank()
+                Text('点击扇区可查看来源')
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.TEXT_HINT)
+              }
+              .width('100%')
+              .margin({ top: Theme.SP_SM })
+              .onClick(() => { this.showEvidence = !this.showEvidence; })
+
+              if (this.showEvidence) {
+                Text(this.currentDim()!.evidence)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.TEXT_SECONDARY)
+                  .lineHeight(17)
+                  .width('100%')
+                  .padding(Theme.SP_SM)
+                  .backgroundColor(Theme.BG)
+                  .borderRadius(Theme.RADIUS_MD)
+                  .margin({ top: Theme.SP_SM })
+              }
             }
           }
           .width('100%')
-          .padding(Theme.SP_MD)
+          .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(12)
-          .border({ width: 1, color: Theme.DIVIDER })
+          .borderRadius(Theme.RADIUS_LG)
           .margin({ bottom: Theme.SP_MD })
 
-          // 口径说明（数据诚实）
+          // ===== VARK 校准（用户可控）=====
           Column() {
-            Text('数据口径 · ' + this.currentDim()!.label)
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_SECONDARY)
-              .fontWeight(FontWeight.Bold)
-              .width('100%')
-            Text(this.currentDim()!.evidence)
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_HINT)
-              .width('100%')
-              .margin({ top: 4 })
+            Row() {
+              Text('校准学习偏向')
+                .fontSize(Theme.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Theme.TEXT)
+              Blank()
+              Text(this.profile.varkOverride.length > 0
+                ? '已校准为 ' + this.profile.varkOverride : '跟随推断值')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.PRIMARY)
+            }
+            .width('100%')
+            .margin({ bottom: Theme.SP_SM })
+
+            Row() {
+              this.calibrateButton('听觉型 A', 'A')
+              Blank().width(6)
+              this.calibrateButton('视觉型 V', 'V')
+              Blank().width(6)
+              this.calibrateButton('读写型 R', 'R')
+            }
+            .width('100%')
           }
           .width('100%')
-          .padding(Theme.SP_MD)
-          .backgroundColor(Theme.BG)
-          .borderRadius(8)
-          .margin({ bottom: Theme.SP_LG })
+          .padding(Theme.SP_LG)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(Theme.RADIUS_LG)
+          .margin({ bottom: Theme.SP_MD })
         }
-
-        // ===== VARK 校准（用户可控）=====
-        Column() {
-          Text('校准学习偏向')
-            .fontSize(Theme.FS_BODY)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Theme.TEXT)
-            .width('100%')
-          Text('VARK 由记录方式推断，可能与真实偏好不符，可手动修正；校准只影响排序与注入，不改动原始证据。')
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Theme.TEXT_HINT)
-            .width('100%')
-            .margin({ top: 4, bottom: Theme.SP_SM })
-          Row() {
-            this.calibrateButton('听觉型 A', 'A')
-            Blank().width(6)
-            this.calibrateButton('视觉型 V', 'V')
-            Blank().width(6)
-            this.calibrateButton('读写型 R', 'R')
-          }
-          .width('100%')
-          Text('当前：' + (this.profile.varkOverride.length > 0
-            ? '已校准为 ' + this.profile.varkOverride : '跟随推断值'))
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Theme.PRIMARY)
-            .width('100%')
-            .margin({ top: Theme.SP_SM })
-        }
-        .width('100%')
-        .padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD)
-        .borderRadius(12)
-        .border({ width: 1, color: Theme.DIVIDER })
-        .margin({ bottom: Theme.SP_LG })
-
-        Divider().color(Theme.DIVIDER).margin({ bottom: Theme.SP_LG })
 
         // ===== 学习规划问答 =====
-        SectionTitle({
-          title: '学习规划问答',
-          subtitle: '云端生成 · 依据上方画像 · 回答标注引用维度'
-        })
+        Row() {
+          Text('学习规划问答')
+            .fontSize(Theme.FS_H2)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Theme.TEXT)
+            .layoutWeight(1)
+          Text('云端生成')
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.PRIMARY)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(Theme.RADIUS_SM)
+        }
+        .width('100%')
+        .margin({ top: Theme.SP_SM, bottom: Theme.SP_MD })
 
         Row() {
-          Column() {
-            Text('启用端侧技能辅助')
-              .fontSize(Theme.FS_SMALL)
-              .fontColor(Theme.TEXT)
-            Text('允许云端决定调用端侧 OCR / 分词 / 统计等技能')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_HINT)
-              .margin({ top: 2 })
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
+          Text('启用端侧技能辅助')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.TEXT)
+            .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.useSkills })
             .onChange((isOn: boolean) => { this.useSkills = isOn; })
         }
         .width('100%')
-        .margin({ bottom: Theme.SP_MD })
+        .padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: Theme.SP_SM, bottom: Theme.SP_SM })
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_MD)
+        .margin({ bottom: Theme.SP_SM })
 
-        TextInput({ placeholder: '例如：我该怎么安排本周复习？/ 我适合用什么方式学这门课？', text: this.question })
+        TextInput({ placeholder: '例如：我该怎么安排本周复习？', text: this.question })
           .width('100%')
           .height(44)
           .fontSize(Theme.FS_BODY)
           .backgroundColor(Theme.CARD)
-          .borderRadius(8)
+          .borderRadius(Theme.RADIUS_MD)
           .onChange((value: string) => { this.question = value; })
           .margin({ bottom: Theme.SP_SM })
 
         Button(this.answering ? '生成中…' : '生成规划建议')
           .width('100%')
-          .height(42)
+          .height(44)
           .fontSize(Theme.FS_BODY)
+          .fontWeight(FontWeight.Medium)
           .backgroundColor(this.answering ? Theme.TEXT_HINT : Theme.PRIMARY)
+          .borderRadius(Theme.RADIUS_MD)
           .enabled(!this.answering)
           .onClick(() => { this.ask(); })
           .margin({ bottom: Theme.SP_MD })
@@ -473,17 +484,24 @@ export struct ProfilePage {
 
         if (this.answerError.length > 0) {
           Column() {
-            Text('云端生成失败')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.DANGER)
-              .fontWeight(FontWeight.Bold)
-              .width('100%')
+            Row() {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                .fontSize(14)
+                .fontColor([Theme.DANGER])
+              Text('云端生成失败')
+                .fontSize(Theme.FS_TINY)
+                .fontColor(Theme.DANGER)
+                .fontWeight(FontWeight.Bold)
+                .margin({ left: 6 })
+            }
+            .alignItems(VerticalAlign.Center)
+            .width('100%')
             Text(this.answerError)
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.DANGER)
               .width('100%')
               .margin({ top: 4 })
-            Text('请到左上角菜单「大模型」检查配置，或关闭技能辅助后重试。')
+            Text('请到左上角菜单「设置 → 在线大模型」检查配置后重试')
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
               .width('100%')
@@ -491,8 +509,8 @@ export struct ProfilePage {
           }
           .width('100%')
           .padding(Theme.SP_MD)
-          .backgroundColor('#FFEBEE')
-          .borderRadius(10)
+          .backgroundColor(Theme.DANGER_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .margin({ bottom: Theme.SP_MD })
         }
 
@@ -510,8 +528,9 @@ export struct ProfilePage {
             }
             .width('100%')
             Text(this.answer)
-              .fontSize(Theme.FS_SMALL)
+              .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT)
+              .lineHeight(22)
               .width('100%')
               .margin({ top: 8 })
             if (this.answerSkills.length > 0) {
@@ -523,19 +542,21 @@ export struct ProfilePage {
             }
             Row() {
               Button('有用')
-                .fontSize(Theme.FS_TINY)
-                .height(30)
+                .fontSize(Theme.FS_SMALL)
+                .height(34)
                 .layoutWeight(1)
+                .fontColor(Theme.ON_PRIMARY)
                 .backgroundColor(Theme.SUCCESS)
+                .borderRadius(Theme.RADIUS_MD)
                 .onClick(() => { this.giveFeedback(true); })
               Blank().width(8)
               Button('无用')
-                .fontSize(Theme.FS_TINY)
-                .height(30)
+                .fontSize(Theme.FS_SMALL)
+                .height(34)
                 .layoutWeight(1)
-                .backgroundColor(Theme.CARD)
                 .fontColor(Theme.TEXT_SECONDARY)
-                .border({ width: 1, color: Theme.DIVIDER })
+                .backgroundColor(Theme.BG)
+                .borderRadius(Theme.RADIUS_MD)
                 .onClick(() => { this.giveFeedback(false); })
             }
             .width('100%')
@@ -549,36 +570,37 @@ export struct ProfilePage {
             }
           }
           .width('100%')
-          .padding(Theme.SP_MD)
+          .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(12)
-          .border({ width: 1, color: Theme.DIVIDER })
+          .borderRadius(Theme.RADIUS_LG)
           .margin({ bottom: Theme.SP_MD })
         }
-
-        Text('提示：回答由你自行配置的云端 API 生成；画像仅以聚合形式注入，原始笔记不会随问答上传。')
-          .fontSize(Theme.FS_TINY)
-          .fontColor(Theme.TEXT_HINT)
-          .width('100%')
-          .margin({ bottom: Theme.SP_XL })
       }
       .width('100%')
-      .padding(Theme.SP_LG)
+      .padding({
+        left: Theme.SP_LG, right: Theme.SP_LG,
+        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder
   calibrateButton(label: string, value: string) {
-    Button(label)
-      .fontSize(Theme.FS_TINY)
-      .height(32)
+    Text(label)
+      .fontSize(Theme.FS_SMALL)
+      .fontColor(this.profile.varkOverride === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .backgroundColor(this.profile.varkOverride === value ? Theme.PRIMARY : Theme.BG)
+      .textAlign(TextAlign.Center)
+      .height(34)
       .layoutWeight(1)
-      .backgroundColor(this.profile.varkOverride === value ? Theme.PRIMARY : Theme.CARD)
-      .fontColor(this.profile.varkOverride === value ? Color.White : Theme.TEXT_SECONDARY)
-      .border({ width: 1, color: this.profile.varkOverride === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .borderRadius(Theme.RADIUS_MD)
+      .animation({ duration: 200, curve: Curve.EaseOut })
       .onClick(() => { this.calibrate(value); })
   }
 }

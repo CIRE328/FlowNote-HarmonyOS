@@ -9,7 +9,6 @@
 
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
 import { Theme } from './Theme';
-import { SectionTitle } from './CommonComponents';
 import {
   MaterialItem, MaterialCategory, OrganizeResult, MaterialStore,
   MaterialLang, MaterialOrigin, emptyOrganizeResult
@@ -379,11 +378,6 @@ export struct MaterialPanel {
 
   build() {
     Column() {
-      SectionTitle({
-        title: '资料整理',
-        subtitle: '按用户画像分门别类 · 分类可修改 · 外文资料生成中文摘要'
-      })
-
       // ===== 资料库列表 =====
       Row() {
         Text('资料库（' + this.libItems.length.toString() + ' 份）')
@@ -391,28 +385,32 @@ export struct MaterialPanel {
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT)
           .layoutWeight(1)
-        Text('+ 添加资料')
+        Text(this.libShowAdd ? '收起' : '+ 添加资料')
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.PRIMARY)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.libShowAdd = !this.libShowAdd; })
       }
       .width('100%')
-      .margin({ bottom: Theme.SP_SM })
+      .alignItems(VerticalAlign.Center)
+      .margin({ bottom: Theme.SP_MD })
 
       if (this.libShowAdd) {
         Column() {
           TextInput({ placeholder: '资料标题', text: this.libTitle })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .onChange((v: string) => { this.libTitle = v; })
           TextInput({ placeholder: '课程（留空则用当前会话课程）', text: this.libCourse })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libCourse = v; })
           TextArea({ placeholder: '粘贴资料正文（纯文本 / 讲义摘录 / 外文段落）', text: this.libContent })
             .width('100%').height(90).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libContent = v; })
           Row() {
@@ -426,32 +424,31 @@ export struct MaterialPanel {
             this.sceneChip('课下', StudyScene.AFTER_CLASS)
           }
           .width('100%').margin({ top: 6 })
-          Text('说明：可粘贴纯文本，或从文件导入 PDF / Word / PPT / TXT / MD（端侧解析文字，扫描件/图片内文字无法提取）。导入后的解析内容会一并落入资料库。')
-            .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT).width('100%')
-            .margin({ top: 6 })
           Button(this.libImportBusy ? '正在解析文件…' : '从文件导入（PDF / Word / PPT / TXT）')
-            .width('100%').height(38).fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.CARD).fontColor(Theme.PRIMARY)
-            .border({ width: 1, color: Theme.PRIMARY })
+            .width('100%').height(40).fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.PRIMARY_LIGHT).fontColor(Theme.PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
             .enabled(!this.libImportBusy)
             .margin({ top: Theme.SP_SM })
             .onClick(() => { this.importFileToLibrary(); })
           Button('保存到资料库')
-            .width('100%').height(38).fontSize(Theme.FS_SMALL)
+            .width('100%').height(40).fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.ON_PRIMARY)
             .backgroundColor(Theme.PRIMARY)
-            .margin({ top: 6 })
+            .borderRadius(Theme.RADIUS_MD)
+            .margin({ top: Theme.SP_SM })
             .onClick(() => { this.addItem(); })
         }
-        .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD).borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
+        .width('100%').padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
       }
 
       if (this.libItems.length === 0) {
-        Text('资料库为空。添加讲义摘录、外文段落等文本资料后即可按画像整理。')
-          .fontSize(Theme.FS_SMALL).fontColor(Theme.TEXT_HINT).width('100%')
-          .margin({ bottom: Theme.SP_MD })
+        Text('资料库为空，添加或导入资料后即可整理')
+          .fontSize(Theme.FS_SMALL).fontColor(Theme.TEXT_HINT)
+          .width('100%').textAlign(TextAlign.Center)
+          .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
       }
 
       ForEach(this.libItems, (m: MaterialItem) => {
@@ -464,7 +461,7 @@ export struct MaterialPanel {
             Text(MaterialLang.label(m.lang))
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .backgroundColor(Theme.ACCENT_LIGHT)
-              .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(8)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(Theme.RADIUS_SM)
           }
           .width('100%')
           Row() {
@@ -485,7 +482,7 @@ export struct MaterialPanel {
             Row() {
               TextInput({ placeholder: '输入新分类名', text: this.libEditCategory })
                 .layoutWeight(1).height(32).fontSize(Theme.FS_TINY)
-                .backgroundColor(Theme.BG).borderRadius(6)
+                .backgroundColor(Theme.BG).borderRadius(Theme.RADIUS_SM)
                 .onChange((v: string) => { this.libEditCategory = v; })
               Button('保存')
                 .fontSize(Theme.FS_TINY).height(32)
@@ -496,24 +493,27 @@ export struct MaterialPanel {
             .width('100%').margin({ top: 6 })
           }
         }
-        .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD).borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
-        .margin({ bottom: Theme.SP_SM })
+        .width('100%').padding(Theme.SP_LG)
+        .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
+        .margin({ bottom: Theme.SP_MD })
       }, (m: MaterialItem) => m.id)
 
       // ===== 需求 2 主按钮 =====
       Button(this.libBusy ? '整理中…' : '按画像整理资料')
-        .width('100%').height(44).fontSize(Theme.FS_BODY)
+        .width('100%').height(46).fontSize(Theme.FS_BODY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.ON_PRIMARY)
         .backgroundColor(this.libBusy ? Theme.TEXT_HINT : Theme.PRIMARY)
+        .borderRadius(Theme.RADIUS_MD)
         .enabled(!this.libBusy && this.libItems.length > 0)
         .onClick(() => { this.organize(); })
-        .margin({ top: Theme.SP_SM, bottom: Theme.SP_SM })
+        .margin({ top: Theme.SP_SM, bottom: Theme.SP_MD })
 
-      Text('检索端点设置')
-        .fontSize(Theme.FS_TINY).fontColor(Theme.PRIMARY)
+      Text(this.libShowSearch ? '收起检索端点设置' : '检索端点设置')
+        .fontSize(Theme.FS_SMALL).fontColor(Theme.PRIMARY)
+        .padding({ top: 4, bottom: 4 })
         .onClick(() => { this.libShowSearch = !this.libShowSearch; })
-        .margin({ bottom: Theme.SP_MD })
+        .margin({ bottom: Theme.SP_SM })
 
       if (this.libShowSearch) {
         Column() {
@@ -522,12 +522,12 @@ export struct MaterialPanel {
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY).width('100%')
           TextInput({ placeholder: 'https://your-search-endpoint/search', text: this.libEndpoint })
             .width('100%').height(38).fontSize(Theme.FS_TINY)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libEndpoint = v; })
           TextInput({ placeholder: 'Bearer Key（可选）', text: this.libSearchKey })
             .width('100%').height(38).fontSize(Theme.FS_TINY)
-            .backgroundColor(Theme.BG).borderRadius(8)
+            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libSearchKey = v; })
           Row() {
@@ -545,7 +545,7 @@ export struct MaterialPanel {
           .width('100%').margin({ top: 6 })
         }
         .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.PRIMARY_LIGHT).borderRadius(10)
+        .backgroundColor(Theme.PRIMARY_LIGHT).borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_MD })
       }
 
@@ -578,15 +578,15 @@ export struct MaterialPanel {
           }
         }
         .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(this.libResult.degraded ? '#FFF8E1' : Theme.PRIMARY_LIGHT)
-        .borderRadius(10).margin({ bottom: Theme.SP_MD })
+        .backgroundColor(this.libResult.degraded ? Theme.WARNING_LIGHT : Theme.PRIMARY_LIGHT)
+        .borderRadius(Theme.RADIUS_MD).margin({ bottom: Theme.SP_MD })
 
         // 分类卡片：名称可改、条目可移出
         ForEach(this.libResult.categories, (c: MaterialCategory, idx: number) => {
           Column() {
             TextInput({ placeholder: '分类名', text: c.name })
               .width('100%').height(34).fontSize(Theme.FS_SMALL)
-              .backgroundColor(Theme.BG).borderRadius(6)
+              .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
               .onChange((v: string) => { this.renameCategory(idx, v); })
             Text('依据：' + c.reason)
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
@@ -601,14 +601,14 @@ export struct MaterialPanel {
                     .onClick(() => { this.removeFromCategory(idx, id); })
                 }
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(10)
+                .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_SM)
                 .margin({ right: 6, bottom: 6 })
               }, (id: string) => id)
             }
             .width('100%').margin({ top: 6 })
           }
           .width('100%').padding(Theme.SP_MD)
-          .backgroundColor(Theme.CARD).borderRadius(10)
+          .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
           .border({ width: 1, color: Theme.DIVIDER })
           .margin({ bottom: Theme.SP_SM })
         }, (c: MaterialCategory) => c.name + '-' + c.itemIds.length.toString())
@@ -624,18 +624,18 @@ export struct MaterialPanel {
                 .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
                 .width('100%').margin({ top: 6 })
             }, (line: string) => line)
-            Text('说明：摘要与释义由你接入的云端大模型生成，未经事实核验；音视频内容可在采集页导入并转写。')
-              .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
-              .width('100%').margin({ top: 6 })
           }
           .width('100%').padding(Theme.SP_MD)
-          .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(10)
+          .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_MD)
           .margin({ bottom: Theme.SP_MD })
         }
 
         Button('保存分类到资料库')
-          .width('100%').height(40).fontSize(Theme.FS_SMALL)
+          .width('100%').height(42).fontSize(Theme.FS_SMALL)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(Theme.SUCCESS)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.applyCategories(); })
       }
     }
@@ -646,10 +646,10 @@ export struct MaterialPanel {
   langChip(label: string, value: string) {
     Text(label)
       .fontSize(Theme.FS_TINY)
-      .fontColor(this.libLang === value ? Color.White : Theme.TEXT_SECONDARY)
+      .fontColor(this.libLang === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.libLang === value ? Theme.PRIMARY : Theme.BG)
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .borderRadius(12)
+      .borderRadius(Theme.RADIUS_SM)
       .margin({ right: 8 })
       .onClick(() => { this.libLang = value; })
   }
@@ -658,10 +658,10 @@ export struct MaterialPanel {
   sceneChip(label: string, value: string) {
     Text(label)
       .fontSize(Theme.FS_TINY)
-      .fontColor(this.libScene === value ? Color.White : Theme.TEXT_SECONDARY)
+      .fontColor(this.libScene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.libScene === value ? Theme.PRIMARY : Theme.BG)
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .borderRadius(12)
+      .borderRadius(Theme.RADIUS_SM)
       .margin({ right: 8 })
       .onClick(() => { this.libScene = value; })
   }

@@ -11,7 +11,7 @@ import { Theme } from './Theme';
 import { promptAction } from '@kit.ArkUI';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
 
-const APP_VERSION: string = '1.4.0';
+const APP_VERSION: string = '1.5.0';
 
 // ============ 提示：三句话上手 ============
 @Component
@@ -46,6 +46,8 @@ export struct TipsPanel {
     }
     .width('100%')
     .height('100%')
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder
@@ -54,7 +56,7 @@ export struct TipsPanel {
       Text(no)
         .fontSize(Theme.FS_BODY)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
+        .fontColor(Theme.ON_PRIMARY)
         .width(24)
         .height(24)
         .textAlign(TextAlign.Center)
@@ -132,8 +134,8 @@ export struct SettingsPanel {
           '学习者画像与快照、资料库、目标与计划、云端大模型与检索配置及密钥、设备校正设置。' +
           '清除后不可恢复，是否继续？',
         buttons: [
-          { text: '取消', color: '#616161' },
-          { text: '确认清除', color: '#C62828' }
+          { text: '取消', color: Theme.TEXT_SECONDARY },
+          { text: '确认清除', color: Theme.DANGER }
         ]
       });
       if (result.index !== 1) {
@@ -162,8 +164,8 @@ export struct SettingsPanel {
         message: '将删除本机所有笔记（含已确认入库记录）、接力记录与复习进度，不可恢复；' +
           '资料库、目标与计划、画像校准、云端配置与设备设置会保留。是否继续？',
         buttons: [
-          { text: '取消', color: '#616161' },
-          { text: '确认删除', color: '#C62828' }
+          { text: '取消', color: Theme.TEXT_SECONDARY },
+          { text: '确认删除', color: Theme.DANGER }
         ]
       });
       if (result.index !== 1) {
@@ -344,7 +346,8 @@ export struct SettingsPanel {
           .height(42)
           .fontSize(Theme.FS_SMALL)
           .backgroundColor(Theme.DANGER)
-          .fontColor(Color.White)
+          .fontColor(Theme.ON_PRIMARY)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.clearAllInformation(); })
         Text('清空本机全部数据：笔记与已确认入库记录、接力记录、复习进度、画像与快照、' +
           '资料库、目标与计划、云端与检索配置、设备校正设置。')
@@ -360,6 +363,7 @@ export struct SettingsPanel {
           .backgroundColor(Theme.CARD)
           .fontColor(Theme.DANGER)
           .border({ width: 1, color: Theme.DANGER })
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.clearLearningData(); })
         Text('只删学习过程数据；资料库、目标与计划、画像校准、云端配置与设备设置会保留。')
           .fontSize(Theme.FS_TINY)
@@ -372,6 +376,8 @@ export struct SettingsPanel {
     }
     .width('100%')
     .height('100%')
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder
@@ -381,8 +387,9 @@ export struct SettingsPanel {
       .layoutWeight(1)
       .height(38)
       .backgroundColor(this.override === value ? Theme.PRIMARY : Theme.CARD)
-      .fontColor(this.override === value ? Color.White : Theme.TEXT_SECONDARY)
+      .fontColor(this.override === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .border({ width: 1, color: this.override === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .borderRadius(Theme.RADIUS_MD)
       .onClick(() => { this.choose(value); })
   }
 
@@ -418,12 +425,136 @@ export struct SettingsPanel {
   }
 }
 
-// ============ 帮助：收纳所有说明 ============
+// ============ 功能说明：折叠分节，承接主界面迁出的全部说明 ============
+interface HelpTopic {
+  key: string;
+  title: string;
+  body: string;
+}
+
 @Component
 export struct HelpPanel {
+  @State openKey: string = '';
+
+  private topics(): HelpTopic[] {
+    return [
+      {
+        key: 'capture',
+        title: '采集与识别',
+        body: '采集前可先选择本节属于「课堂内」还是「课下」，该场景会贯穿笔记、资料、目标、画像与计划。\n\n' +
+          '拍照与相册选图经端侧 OCR 识别为文字；语音经端侧离线语音识别实时转写；手写批注保存为图片笔记。' +
+          '识别结果可能不完整，可在笔记页手动修正。\n\n' +
+          '「采集后翻译」由云端大模型生成译文，译文单独记为「待核对」笔记，可与原文对照阅读；' +
+          '未配置云端时不会产生译文。\n\n' +
+          '「课下导入」中，PDF / Word / PPT 由端侧解析文字（扫描件 PDF 自动逐页 OCR，最多前 12 页）；' +
+          '音视频通过系统能力读取元数据，内容转写需云端大模型支持音频转写接口，' +
+          '不支持或未配置时会明确提示并暂不开放。'
+      },
+      {
+        key: 'notes',
+        title: '笔记与确认入库',
+        body: '每条笔记标注来源、时间码、场景、置信度与校验状态；存疑、低置信度会标为「待确认」。\n\n' +
+          '逐条点「确认无误并入库」或「我要修正」后，记录才写入本机已确认记录数据库并参与画像统计；' +
+          '未确认、待确认的记录不会影响画像。入库状态可见、可撤销，修正会留下历史记录；' +
+          '术语标签在入库时由端侧 NLP 静默补齐。\n\n' +
+          '场景可在采集页切换，笔记会继承当前会话场景。开启「原文-译文对照阅读」后，' +
+          '译文笔记会与对应原文并排展示。'
+      },
+      {
+        key: 'relay',
+        title: '跨设备接力',
+        body: '学习任务打包后在设备间迁移：手机适合采集、平板适合整理、电脑适合桌面复盘。\n\n' +
+          '接力包按官方约束限制在 100KB 内，超出时会降级为仅传递任务标识；同时记录阅读位置，' +
+          '切换设备后自动回到上次看到的地方。接力数据可发布到分布式数据对象，供其他设备同步，' +
+          '需双端同账号、开启 WLAN/蓝牙并完成组网。\n\n' +
+          '系统级跨设备接续需两台登录同一华为账号、开启 WLAN/蓝牙与「多设备协同 > 接续」的真机，' +
+          '模拟器不支持；设备识别与手动校正可在「设置」中调整。'
+      },
+      {
+        key: 'review',
+        title: '复习与间隔重复',
+        body: '复习卡由已核对 / 已修正的笔记生成；存疑、低置信度或被修正过的内容单独生成「错题卡」。\n\n' +
+          '间隔重复自动排程：标记「已掌握」后按 1 天 → 3 天 → 间隔 × 难度因子递增；' +
+          '「需巩固」则 1 小时后重排。掌握度与排程会持久化保存。\n\n' +
+          '「只看今日到期」可只显示到期卡片；复习提醒受开关控制，关闭后不再发送系统通知与桌面提醒，' +
+          '开启后可手动立即发送提醒，并在桌面元服务卡片查看待复习数量。'
+      },
+      {
+        key: 'profile',
+        title: '画像与规划问答',
+        body: '画像由已确认入库记录、上传资料与本机复习反馈确定性统计生成，不是云端模型推理；' +
+          '包含学习偏向（VARK，由记录方式推断）、课程分布、知识点热度、薄弱环节、掌握度、学习时段、' +
+          '课堂/课下分布、资料偏好八个维度，页面可查看各维度「数据口径」。\n\n' +
+          '画像以 JSON 快照保存在本机并附版本签名，云端调用读取约 300~500 字紧凑上下文，' +
+          '签名不变时不重算、不重传原始笔记；确认、上传或反馈变化后自动重算。\n\n' +
+          '样本不足 3 条（已确认记录 + 资料）时画像与建议可能不稳定。VARK 可手动校准，' +
+          '校准只影响排序与注入，不改动原始证据。\n\n' +
+          '学习规划问答由云端大模型生成，回答标注「云端生成」并列出引用维度与调用的端侧技能，' +
+          '原始笔记不会随问答上传；「有用 / 无用」反馈会回流调整相关维度权重。' +
+          '启用端侧技能辅助后，云端可决定调用端侧 OCR、分词、统计等技能，' +
+          '模型不支持工具调用时自动降级为纯文本回答。'
+      },
+      {
+        key: 'doubt',
+        title: '疑难发现',
+        body: '在笔记页对某条记录点「结合画像找疑点」，云端大模型结合本机画像给出最多 3 条疑点。' +
+          '每条都必须引用笔记原文片段并通过逐字校验，通不过的会被丢弃。\n\n' +
+          '采纳后该笔记标为「待确认」并留下修正痕迹，复习页据此生成错题卡；' +
+          '忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，' +
+          '自动降级为端侧规则标记，界面如实标注「端侧规则 · 降级结果」。'
+      },
+      {
+        key: 'material',
+        title: '资料整理',
+        body: '资料库支持粘贴纯文本，也支持从文件导入 PDF / Word / PPT / TXT / MD 并由端侧解析为文本；' +
+          '扫描件与图片内文字无法直接提取（PDF 会自动 OCR，仍失败会弹窗提示）。\n\n' +
+          '点「按画像整理资料」后，云端结合画像（可选联网检索）输出分类结果，并逐条校验资料 id，' +
+          '禁止编造条目；分类名可改、条目可移出，须点「保存分类到资料库」才写回。\n\n' +
+          '联网检索默认使用内置必应 RSS（无需 Key），可自配 GET ?q= 端点并优先使用；' +
+          '均失败时如实标注「未联网检索」。外文资料的中文摘要与术语对照由云端生成，' +
+          '仅供参考、未经事实核验。'
+      },
+      {
+        key: 'goal',
+        title: '目标与计划',
+        body: '在「资料」页的「目标与计划」中设置周期、科目、课堂/课下场景与每次时长；' +
+          '云端按画像生成计划并强制分为【课堂内】与【课下】两段，计划落盘可回看。' +
+          '云端不可用时降级为端侧通用模板并明确标注「非 AI 生成」。'
+      },
+      {
+        key: 'llm',
+        title: '在线大模型与技能编排',
+        body: '主推理采用云端 API 大模型，在「设置 → 在线大模型」中填写兼容 OpenAI /chat/completions ' +
+          '协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、分词等辅助感知。' +
+          '开关关闭或配置不全时不会发出任何网络请求；无网、鉴权失败、限流等都会返回可读错误，不填充假数据。\n\n' +
+          '密钥明文保存在本机 Preferences 且未加密，请勿在公共设备填写，可随时清除。\n\n' +
+          '端侧技能采用 Registry + 两阶段编排：把 OCR、分词实体抽取、TTS 朗读、本机笔记统计登记为技能，' +
+          '由云端模型决定是否调用，App 在本地执行后回传结果，再由云端生成回答；' +
+          '模型不支持工具调用时自动降级为纯文本回答。'
+      },
+      {
+        key: 'ai',
+        title: 'AI 能力来源与数据说明',
+        body: '端侧模型（由 HarmonyOS 提供，离线运行、数据不出设备）：Core Vision Kit 文字识别 OCR、' +
+          'Core Speech Kit 语音识别与朗读、Natural Language Kit 中文分词与实体抽取。\n\n' +
+          '端侧规则代码（非模型）：来源引用补齐、置信度判定、错题卡分类、复习卡固定句式出题、' +
+          '八维画像与紧凑上下文统计、资料分类 id 校验、计划端侧模板。\n\n' +
+          '云端大模型（用户自行配置）：学习规划问答、疑点推理、资料整理、目标计划与外文摘要，' +
+          '所有云端输出均标注「云端生成」。\n\n' +
+          '首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），' +
+          '其中术语标签为人工预置，并非端侧 NLP 真实输出。会话、修正历史、接力包、掌握度、' +
+          '画像快照、已确认记录、资料库、目标与计划等均保存在本机；' +
+          '云端只接收紧凑画像、用户主动选择的那一条记录文本、资料标题与摘录及可选的检索关键词。\n\n' +
+          '「设置」中两档清除均需二次确认且只作用于本机：「清除所有信息」清空全部数据；' +
+          '「删除笔记、接力与复习进度」只清学习过程数据，保留资料、目标、画像校准与配置。'
+      }
+    ];
+  }
+
   build() {
     Scroll() {
       Column() {
+        // 与其他菜单一致：第一行显示面板标题
         Text('功能说明')
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
@@ -431,130 +562,66 @@ export struct HelpPanel {
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
-        this.section('采集',
-          '拍照与相册选图调用系统选择器，无需相机/相册权限；语音采集需麦克风权限；' +
-          '手写批注可在采集页直接书写并保存为图片笔记。' +
-          '板书照片与语音都会经华为端侧 AI 识别为文字，识别结果可能不完整，可手动补充。' +
-          '采集前可先标记本节属于「课堂内」还是「课下」，该场景会贯穿笔记、资料、目标、画像与计划。')
+        // 原生分组列表风格：白色圆角卡片承载折叠项，行间为内缩细分割线
+        Column() {
+          ForEach(this.topics(), (item: HelpTopic, index: number) => {
+            Column() {
+              Row() {
+                Text(item.title)
+                  .fontSize(Theme.FS_BODY)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Theme.TEXT)
+                  .layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(16)
+                  .fontColor([Theme.TEXT_HINT])
+                  .rotate({ angle: this.openKey === item.key ? 90 : 0 })
+                  .animation({ duration: 240, curve: Curve.EaseInOut })
+              }
+              .width('100%')
+              .height(56)
+              .padding({ left: Theme.SP_LG, right: Theme.SP_LG })
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => {
+                this.openKey = this.openKey === item.key ? '' : item.key;
+              })
 
-        this.section('笔记与确认入库',
-          '每条笔记标注时间码、场景、来源（拍照/语音/手写）与置信度。低置信度会标为「待确认」，' +
-          '请逐条「确认无误并入库」或「我要修正」；修正会留下历史记录，可点击图片查看大图、点击语音朗读。' +
-          '只有确认入库的记录才写入本机「数据库」并参与画像统计，入库状态可见、可撤销；' +
-          '术语标签在入库时由端侧 NLP 静默补齐，笔记页不再提供「端侧整理」按钮与「核对提示」面板。')
+              if (this.openKey === item.key) {
+                // 展开内容直接显示在白色卡片内，与原生列表副文本风格一致
+                Text(item.body)
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.TEXT_SECONDARY)
+                  .lineHeight(20)
+                  .width('100%')
+                  .padding({ left: Theme.SP_LG, right: Theme.SP_LG, bottom: Theme.SP_LG })
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
+              }
 
-        this.section('接力',
-          '学习任务打包后在设备间迁移：手机适合采集、平板适合整理、电脑适合桌面复盘。' +
-          '接力数据按官方约束限制在 100KB 内，超出时会降级为仅传递任务标识；' +
-          '同时会记录阅读位置，切换设备后自动回到上次看到的地方。' +
-          '系统级跨设备接续需两台登录同一华为账号、开启 WLAN/蓝牙与「多设备协同 > 接续」的真机，模拟器不支持。')
-
-        this.section('复习',
-          '基于已确认入库的笔记生成复习卡；存疑、低置信度或被修正过的内容会单独生成「错题卡」。' +
-          '掌握度与提醒开关都会被记住。开启提醒后可发送系统通知，并在桌面通过元服务卡片查看待复习数量。')
-
-        this.section('跨设备同步',
-          '接力时会把数据发布到分布式数据对象，供其他设备加入同步；' +
-          '该能力需要双端登录同一账号、开启 WLAN/蓝牙并完成组网，单机仅走本地接力包恢复。')
-
-        this.section('画像与本机快照',
-          '「画像」页用 Canvas 自绘饼图展示八个维度：学习偏向（VARK，由记录方式推断）、' +
-          '课程分布、知识点热度、薄弱环节、掌握度、学习时段、课堂/课下分布、资料偏好。' +
-          '画像只由已确认入库记录、上传资料与本机复习反馈确定性统计得出，不是模型生成；点击扇区可查看数据口径。' +
-          '画像以 JSON 快照保存在本机并附版本签名，云端调用读取 300~500 字紧凑上下文，' +
-          '签名不变则不重算、不重传原始笔记；确认 / 上传 / 反馈后自动重算，形成闭环。' +
-          'VARK 属于推断值，可在画像页手动校准，也可重置。')
-
-        this.section('疑难点建议',
-          '在「笔记」页对某条记录点「结合画像找疑点」，云端大模型会结合本机画像给出最多 3 条疑点。' +
-          '每条都必须引用笔记原文片段并通过逐字校验，通不过的会被丢弃，防止凭空生成。' +
-          '采纳后该笔记标为「待确认」并留下修正痕迹，复习页据此生成错题卡；' +
-          '忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，' +
-          '自动降级为端侧规则标记，界面会如实标注「端侧规则 · 降级结果」。')
-
-        this.section('端侧技能辅助',
-          'HarmonyOS 没有「给端侧模型挂 skill」的机制，工程采用 Tool/Skill Registry + 两阶段编排：' +
-          '把 OCR、分词实体抽取、TTS 朗读、本机笔记统计登记为带参数 schema 的技能，' +
-          '由云端模型决定是否调用，App 在本地执行后把结果回传，再由云端生成回答。' +
-          '图片、录音等原始素材不出设备。若模型不支持工具调用，会自动降级为纯文本回答，' +
-          '不虚构技能执行结果。')
-
-        this.section('学习规划问答',
-          '在「画像」页输入学习规划问题，系统把本机紧凑画像快照（不含原始笔记全文）注入提示词，' +
-          '由云端大模型生成建议。回答标注「云端生成」，并列出本次引用了哪些画像维度、' +
-          '调用了哪些端侧技能；点「有用 / 无用」会把反馈回流校准画像。')
-
-        this.section('资料整理',
-          '在「资料」页添加纯文本资料，标记课程、场景与语言后点「整理」：云端结合画像（可选联网检索）' +
-          '输出分门别类的结果，并逐条校验资料 id，禁止编造条目。分类名可改、条目可移出，' +
-          '须由你点「保存分类」才写回资料库，结果始终可修改。' +
-          '未配置检索端点或检索失败会如实显示「未联网检索」，不假称搜索过。')
-
-        this.section('目标与计划',
-          '在「资料」页的「目标与计划」中设置周期、科目、课堂/课下场景与每次时长；' +
-          '云端按画像生成计划并强制分为【课堂内】与【课下】两段，计划落盘可回看。' +
-          '云端不可用时降级为端侧通用模板并明确标注「非 AI 生成」。')
-
-        this.section('跨语言资料的边界',
-          '外文资料的文本摘录可直接录入，整理时由云端生成中文摘要与最多 3 条术语中外对照，' +
-          '界面标注「云端生成、未经事实核验」；课程视频与学术讲座可先用端侧 ASR/OCR 转成文本再录入。' +
-          '本版本不解析 PDF/DOCX 二进制文档、不解码音视频、不做端侧实时翻译，也不自动抓取外文原文，' +
-          '不假称支持整篇外文论文或整场讲座。')
-
-        this.section('在线大模型',
-          '主推理采用云端 API 大模型，由用户在「设置」菜单的「在线大模型」中自行填写兼容 OpenAI ' +
-          '/chat/completions 协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、' +
-          '分词等辅助感知。开关关闭或配置不全时不会发出任何网络请求；' +
-          '无网、鉴权失败、限流等都会返回可读错误，不填充假数据。' +
-          '密钥目前明文保存在本机 Preferences 且未加密，请勿在公共设备填写，可随时清除。' +
-          '「对小艺说一句话唤起本应用」需通过意图框架（Intents Kit）注册预置意图并在 AGC 审核，当前版本未启用。')
-
-        this.section('AI 能力来源',
-          '端侧模型共四类，均由华为 HarmonyOS 提供，离线运行、数据不出设备：' +
-          'Core Vision Kit 做文字识别（OCR）、Core Speech Kit 做语音识别与朗读、' +
-          'Natural Language Kit 做中文分词与实体抽取（入库时补齐的术语标签就来自它）。' +
-          '另有部分是规则代码而不是模型：来源引用补齐、置信度判定、错题卡分类、' +
-          '复习卡的固定句式出题、八维画像与紧凑上下文统计、资料分类的 id 校验、计划端侧模板。' +
-          '笔记页的「端侧整理」按钮与「核对提示」文案已随需求 5 移除。界面已逐处标注，不把规则说成 AI。' +
-          '云端部分为用户自行配置的 API 大模型，负责语义归纳、疑点推理、规划问答、' +
-          '资料整理、目标计划与外文摘要，所有云端输出均标注「云端生成」。')
-
-        this.section('数据说明',
-          '首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），' +
-          '用于验证画像、确认入库、疑点发现、资料整理与目标计划；其中术语标签为人工预置，' +
-          '不是端侧 NLP 模型的真实输出。真实采集的数据来自你的设备，不与演示数据混淆。' +
-          '会话、修正历史、接力包、掌握度、云端配置、画像快照与校准、已确认记录数据库、资料库、' +
-          '目标与计划均用 Preferences 保存在本机。云端只接收 300~500 字紧凑画像、' +
-          '用户主动选择的那一条记录文本、资料标题与 80 字摘录，以及可选的检索关键词；' +
-          '图片、录音等原始素材不出设备。' +
-          '「设置」页提供两档清除，都需二次确认且只作用于本机：' +
-          '「清除所有信息」清空全部数据（含资料库、目标与计划、画像与快照、云端与检索配置、设备校正）；' +
-          '「删除笔记、接力与复习进度」只清学习过程数据，保留上述配置。' +
-          '会话被清空后重启应用会重新生成演示数据集，这是首次启动的初始化逻辑。')
+              if (index < this.topics().length - 1) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(Theme.DIVIDER)
+                  .margin({ left: Theme.SP_LG })
+              }
+            }
+            .width('100%')
+          }, (item: HelpTopic) => item.key)
+        }
+        .width('100%')
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_LG)
+        .clip(true)
       }
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
       .padding(Theme.SP_LG)
     }
     .width('100%')
     .height('100%')
-  }
-
-  @Builder
-  section(title: string, body: string) {
-    Column() {
-      Text(title)
-        .fontSize(Theme.FS_BODY)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Theme.PRIMARY)
-        .width('100%')
-      Text(body)
-        .fontSize(Theme.FS_SMALL)
-        .fontColor(Theme.TEXT_SECONDARY)
-        .width('100%')
-        .margin({ top: 4 })
-    }
-    .width('100%')
-    .margin({ bottom: Theme.SP_LG })
+    // 选项全部折叠时内容顶部对齐，不再垂直居中
+    .align(Alignment.Top)
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 }
 
@@ -625,6 +692,8 @@ export struct AboutPanel {
     }
     .width('100%')
     .height('100%')
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder

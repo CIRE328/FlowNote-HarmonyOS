@@ -10,8 +10,10 @@ const CHART_SIZE: number = 240;
 const RADIUS: number = 96;
 const CENTER: number = CHART_SIZE / 2;
 const SLICE_COLORS: string[] = [
-  '#1565C0', '#00897B', '#EF6C00', '#5E35B1', '#C62828', '#2E7D32', '#9E9E9E'
+  '#4C8DFF', '#0AA396', '#ED6F21', '#7C4DFF', '#E84026', '#47B85C', '#8A94A6'
 ];
+// Canvas 无法直接解析资源引用，环形留白使用固定中性色
+const RING_COLOR: string = '#FFFFFF';
 
 @Component
 export struct PieChart {
@@ -65,7 +67,7 @@ export struct PieChart {
       this.ctx.fillStyle = this.colorAt(i);
       this.ctx.fill();
       // 扇区间留 1px 白色描边，提升可读性
-      this.ctx.strokeStyle = Theme.CARD;
+      this.ctx.strokeStyle = RING_COLOR;
       this.ctx.lineWidth = 1;
       this.ctx.stroke();
       start = end;
@@ -74,7 +76,7 @@ export struct PieChart {
     this.ctx.beginPath();
     this.ctx.arc(CENTER, CENTER, 48, 0, Math.PI * 2);
     this.ctx.closePath();
-    this.ctx.fillStyle = Theme.CARD;
+    this.ctx.fillStyle = RING_COLOR;
     this.ctx.fill();
   }
 

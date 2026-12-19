@@ -3,6 +3,7 @@
 //  - 从已核对/已修正的笔记生成复习卡（带来源引用）
 //  - 用户标记掌握度 -> 回流校准
 //  - 推送开关（用户可控：可关闭）
+// 说明性文字统一收进左上角菜单「功能说明」。
 
 import { StudySession, ReviewCard, CardKind } from '../model/DataModels';
 // AppStorage 键使用字符串字面量，避免常量表达式在装饰器中的兼容问题
@@ -11,7 +12,6 @@ import { StorageService } from '../model/StorageService';
 import { NotificationService } from '../model/NotificationService';
 import { ReviewScheduler, ReviewSchedule } from '../model/ReviewScheduler';
 import { Theme } from '../components/Theme';
-import { SectionTitle } from '../components/CommonComponents';
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
@@ -19,6 +19,9 @@ import { common } from '@kit.AbilityKit';
 export struct ReviewPage {
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
+  // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   // 设置页执行清除后自增，触发复习卡按剩余数据重新生成
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
   @State cards: ReviewCard[] = [];
@@ -164,19 +167,10 @@ export struct ReviewPage {
     });
   }
 
-  private async togglePush(): Promise<void> {
-    this.pushEnabled = !this.pushEnabled;
-    await StorageService.putString('review_push_enabled', this.pushEnabled ? 'true' : 'false');
-    promptAction.showToast({
-      message: this.pushEnabled ? '已开启复习提醒' : '已关闭复习提醒',
-      duration: 1600
-    });
-  }
-
   // 发送一次复习提醒（系统通知）；关闭开关后不再发送
   private async sendReminder(): Promise<void> {
     if (!this.pushEnabled) {
-      promptAction.showToast({ message: '复习提醒已关闭，可在上方开启', duration: 2000 });
+      promptAction.showToast({ message: '复习提醒已关闭，请先开启开关', duration: 2000 });
       return;
     }
     const context = getContext(this) as common.UIAbilityContext;
@@ -200,11 +194,6 @@ export struct ReviewPage {
   build() {
     Scroll() {
       Column() {
-        SectionTitle({
-          title: '复习闭环',
-          subtitle: '基于你的核对与修正生成，掌握度反馈持续校准'
-        })
-
         // 复习概览：今日到期 / 复习 / 错题 / 已掌握
         Row() {
           this.stat('今日到期', this.dueCount(), Theme.WARNING)
@@ -213,51 +202,41 @@ export struct ReviewPage {
           this.stat('已掌握', this.masteredCount(), Theme.SUCCESS)
         }
         .width('100%')
-        .padding(Theme.SP_LG)
+        .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
         .backgroundColor(Theme.CARD)
-        .borderRadius(12)
+        .borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
 
-        // 间隔重复自动排程说明 + 只看今日到期
+        // 紧凑控制区：只看到期 + 复习提醒
         Column() {
           Row() {
-            Column() {
-              Text('间隔重复 · 自动排程')
+            Row() {
+              Text('只看今日到期')
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
-              Text('已掌握：1 天 → 3 天 → 间隔 × 难度因子递增；需巩固：1 小时后重排')
+              Text(this.dueCount().toString())
                 .fontSize(Theme.FS_TINY)
-                .fontColor(Theme.TEXT_HINT)
-                .margin({ top: 2 })
+                .fontColor(Theme.WARNING)
+                .backgroundColor(Theme.WARNING_LIGHT)
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(Theme.RADIUS_SM)
+                .margin({ left: 6 })
             }
-            .alignItems(HorizontalAlign.Start)
+            .alignItems(VerticalAlign.Center)
             .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.dueOnly })
               .onChange((isOn: boolean) => { this.dueOnly = isOn; })
           }
           .width('100%')
-          Text(this.dueOnly
-            ? '当前只显示今日到期 / 已到期的卡片（共 ' + this.filterDue(this.cards).length.toString() + ' 张）'
-            : '当前显示全部卡片；打开右侧开关可只看今日到期（' + this.dueCount().toString() + ' 张）')
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Theme.TEXT_SECONDARY)
-            .width('100%')
-            .margin({ top: 6 })
-        }
-        .width('100%')
-        .padding(Theme.SP_MD)
-        .backgroundColor(Theme.CARD)
-        .borderRadius(12)
-        .margin({ bottom: Theme.SP_MD })
 
-        // 复习提醒：用户可控（可关闭），并支持立即发送系统通知
-        Column() {
+          Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_SM, bottom: Theme.SP_SM })
+
           Row() {
             Column() {
               Text('复习提醒')
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
-              Text('关闭后不再发送复习通知与桌面提醒')
+              Text(this.pushEnabled ? '已开启系统通知与桌面提醒' : '已关闭，不再发送提醒')
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 2 })
@@ -268,42 +247,62 @@ export struct ReviewPage {
               .onChange((isOn: boolean) => {
                 this.pushEnabled = isOn;
                 StorageService.putString('review_push_enabled', isOn ? 'true' : 'false');
+                promptAction.showToast({
+                  message: isOn ? '已开启复习提醒' : '已关闭复习提醒',
+                  duration: 1600
+                });
               })
           }
           .width('100%')
 
-          Button('立即发送复习提醒')
-            .width('100%')
-            .height(36)
-            .fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.PRIMARY_LIGHT)
-            .fontColor(Theme.PRIMARY)
-            .enabled(this.pushEnabled)
-            .onClick(() => { this.sendReminder(); })
-            .margin({ top: Theme.SP_SM })
+          if (this.pushEnabled) {
+            Button('立即发送复习提醒')
+              .width('100%')
+              .height(36)
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(Theme.PRIMARY)
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .borderRadius(Theme.RADIUS_MD)
+              .onClick(() => { this.sendReminder(); })
+              .margin({ top: Theme.SP_MD })
+          }
         }
         .width('100%')
-        .padding(Theme.SP_MD)
+        .padding(Theme.SP_LG)
         .backgroundColor(Theme.CARD)
-        .borderRadius(12)
-        .margin({ bottom: Theme.SP_LG })
+        .borderRadius(Theme.RADIUS_LG)
+        .margin({ bottom: Theme.SP_MD })
 
-        Button('重新生成复习卡')
-          .width('100%')
-          .height(40)
-          .fontSize(Theme.FS_SMALL)
-          .backgroundColor(Theme.PRIMARY_LIGHT)
-          .fontColor(Theme.PRIMARY)
+        // 卡片组标题 + 重新生成入口
+        Row() {
+          Text('今日卡片')
+            .fontSize(Theme.FS_BODY)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Theme.TEXT)
+            .layoutWeight(1)
+          Row() {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+              .fontSize(14)
+              .fontColor([Theme.PRIMARY])
+            Text('重新生成')
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(Theme.PRIMARY)
+              .margin({ left: 4 })
+          }
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .onClick(() => {
             this.generateCards();
             this.loadState();
             promptAction.showToast({ message: '已根据最新核对结果重新生成', duration: 2000 });
           })
-          .margin({ bottom: Theme.SP_LG })
+        }
+        .width('100%')
+        .margin({ bottom: Theme.SP_SM })
 
         // 错题卡（易错点优先，按到期时间排序）
         if (this.filterDue(this.wrongCards()).length > 0) {
-          this.groupTitle('错题卡', '来自存疑、低置信度或被修正的内容')
+          this.groupTitle('错题卡')
           ForEach(this.filterDue(this.wrongCards()), (card: ReviewCard) => {
             this.cardItem(card, true)
           }, (card: ReviewCard) => card.id)
@@ -311,67 +310,73 @@ export struct ReviewPage {
 
         // 复习卡
         if (this.filterDue(this.reviewCards()).length > 0) {
-          this.groupTitle('复习卡', '来自已核对 / 已修正的笔记')
+          this.groupTitle('复习卡')
           ForEach(this.filterDue(this.reviewCards()), (card: ReviewCard) => {
             this.cardItem(card, false)
           }, (card: ReviewCard) => card.id)
         }
 
         if (this.cards.length > 0 && this.filterDue(this.cards).length === 0) {
-          Text('今日暂无到期卡片，可关闭「只看今日到期」查看全部卡片。')
-            .fontSize(Theme.FS_SMALL)
-            .fontColor(Theme.TEXT_HINT)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+          Column() {
+            SymbolGlyph($r('sys.symbol.checkmark_circle'))
+              .fontSize(36)
+              .fontColor([Theme.SUCCESS])
+            Text('今日暂无到期卡片')
+              .fontSize(Theme.FS_BODY)
+              .fontColor(Theme.TEXT_SECONDARY)
+              .margin({ top: Theme.SP_SM })
+            Text('关闭「只看今日到期」可查看全部卡片')
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(Theme.TEXT_HINT)
+              .margin({ top: 4 })
+          }
+          .width('100%')
+          .padding({ top: 40, bottom: 40 })
         }
 
         if (this.cards.length === 0) {
           Column() {
-            Text('★')
+            SymbolGlyph($r('sys.symbol.star'))
               .fontSize(40)
-              .fontColor(Theme.DIVIDER)
+              .fontColor([Theme.DIVIDER])
             Text('暂无复习卡')
               .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT_SECONDARY)
               .margin({ top: Theme.SP_MD })
-            Text('先确认或修正至少一条笔记，即可生成复习卡')
+            Text('先确认或修正至少一条笔记')
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_HINT)
-              .margin({ top: 6, bottom: Theme.SP_LG })
+              .margin({ top: 4, bottom: Theme.SP_LG })
             Button('去笔记页核对')
               .fontSize(Theme.FS_SMALL)
               .height(38)
               .width(160)
               .backgroundColor(Theme.PRIMARY)
+              .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
           }
           .width('100%')
-          .padding({ top: 48, bottom: 48 })
+          .padding({ top: 40, bottom: 48 })
         }
       }
       .width('100%')
-      .padding(Theme.SP_LG)
+      .padding({
+        left: Theme.SP_LG, right: Theme.SP_LG,
+        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   private masteredCount(): number {
     let count = 0;
     for (const card of this.cards) {
       if (card.mastery >= 3) {
-        count++;
-      }
-    }
-    return count;
-  }
-
-  private pendingCount(): number {
-    let count = 0;
-    for (const card of this.cards) {
-      if (card.mastery < 3) {
         count++;
       }
     }
@@ -403,37 +408,28 @@ export struct ReviewPage {
   }
 
   @Builder
-  stat(label: string, value: number, color: string) {
+  stat(label: string, value: number, color: ResourceColor) {
     Column() {
       Text(value.toString())
-        .fontSize(26)
+        .fontSize(24)
         .fontWeight(FontWeight.Bold)
         .fontColor(color)
       Text(label)
         .fontSize(Theme.FS_TINY)
         .fontColor(Theme.TEXT_SECONDARY)
-        .margin({ top: 2 })
+        .margin({ top: 4 })
     }
     .layoutWeight(1)
   }
 
   @Builder
-  groupTitle(title: string, desc: string) {
-    Row() {
-      Text(title)
-        .fontSize(Theme.FS_BODY)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Theme.TEXT)
-      Text(desc)
-        .fontSize(Theme.FS_TINY)
-        .fontColor(Theme.TEXT_HINT)
-        .margin({ left: 6 })
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .width('100%')
-    .margin({ bottom: Theme.SP_SM })
+  groupTitle(title: string) {
+    Text(title)
+      .fontSize(Theme.FS_SMALL)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(Theme.TEXT_SECONDARY)
+      .width('100%')
+      .margin({ top: Theme.SP_SM, bottom: Theme.SP_SM })
   }
 
   @Builder
@@ -442,10 +438,10 @@ export struct ReviewPage {
       Row() {
         Text(isWrong ? '错题' : '考点')
           .fontSize(Theme.FS_TINY)
-          .fontColor(Color.White)
+          .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(isWrong ? Theme.DANGER : Theme.PRIMARY)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(6)
+          .borderRadius(Theme.RADIUS_SM)
         Blank()
         Text(this.dueLabel(card))
           .fontSize(Theme.FS_TINY)
@@ -456,12 +452,13 @@ export struct ReviewPage {
           .fontColor(card.mastery >= 3 ? Theme.SUCCESS : Theme.WARNING)
       }
       .width('100%')
-      .margin({ bottom: Theme.SP_SM })
+      .margin({ bottom: Theme.SP_MD })
 
       Text(card.question)
         .fontSize(Theme.FS_BODY)
         .fontWeight(FontWeight.Medium)
         .fontColor(Theme.TEXT)
+        .lineHeight(21)
         .width('100%')
         .textAlign(TextAlign.Start)
 
@@ -469,8 +466,12 @@ export struct ReviewPage {
         Text(card.answer)
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
+          .lineHeight(19)
           .width('100%')
           .textAlign(TextAlign.Start)
+          .padding(Theme.SP_SM)
+          .backgroundColor(Theme.BG)
+          .borderRadius(Theme.RADIUS_MD)
           .margin({ top: Theme.SP_SM })
         Text('来源：' + card.sourceRef)
           .fontSize(Theme.FS_TINY)
@@ -482,36 +483,40 @@ export struct ReviewPage {
 
       Row() {
         Button(this.showAnswer[card.id] === true ? '收起答案' : '查看答案')
-          .fontSize(Theme.FS_TINY)
-          .height(30)
-          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .fontSize(Theme.FS_SMALL)
+          .height(32)
           .fontColor(Theme.PRIMARY)
+          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => {
             this.showAnswer[card.id] = !(this.showAnswer[card.id] === true);
             this.refreshKey = this.refreshKey + 1;
           })
         Blank()
         Button('需巩固')
-          .fontSize(Theme.FS_TINY)
-          .height(30)
-          .backgroundColor(Theme.WARNING)
+          .fontSize(Theme.FS_SMALL)
+          .height(32)
+          .fontColor(Theme.WARNING)
+          .backgroundColor(Theme.WARNING_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => this.markMastery(card, 1))
         Blank().width(6)
         Button('已掌握')
-          .fontSize(Theme.FS_TINY)
-          .height(30)
+          .fontSize(Theme.FS_SMALL)
+          .height(32)
+          .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(Theme.SUCCESS)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => this.markMastery(card, 3))
       }
       .width('100%')
       .margin({ top: Theme.SP_MD })
     }
     .width('100%')
-    .padding(Theme.SP_MD)
+    .padding(Theme.SP_LG)
     .backgroundColor(Theme.CARD)
-    .borderRadius(12)
-    .border({ width: 1, color: isWrong ? '#FFCDD2' : Theme.DIVIDER })
+    .borderRadius(Theme.RADIUS_LG)
+    .border({ width: 1, color: isWrong ? Theme.DANGER : Theme.DIVIDER })
     .margin({ bottom: Theme.SP_MD })
   }
-
 }

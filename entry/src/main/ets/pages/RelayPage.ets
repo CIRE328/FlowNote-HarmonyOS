@@ -1,7 +1,6 @@
 // RelayPage.ets
 // 环节 3：跨设备接力。
-// 主界面只保留核心操作；设备识别与手动校正已移入「设置」，相关说明移入「帮助」。
-// 顶部仅用一行展示当前生效设备。
+// 主界面只保留核心操作；设备识别与手动校正已移入「设置」，相关说明移入「功能说明」。
 
 import { StudySession } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
@@ -10,7 +9,6 @@ import { RelayService, RelayLogItem, RELAY_LIMIT_BYTES } from '../model/RelaySer
 import { DistributedSyncService } from '../model/DistributedSyncService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
-import { SectionTitle } from '../components/CommonComponents';
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
@@ -18,6 +16,9 @@ import { common } from '@kit.AbilityKit';
 export struct RelayPage {
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
+  // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   @StorageLink('flownote_continue_device') continueDevice: string = '';
   @StorageLink('flownote_relay_status') relayStatus: string = '';
   @StorageLink('flownote_device_category') deviceCategory: string = DeviceCategory.PHONE;
@@ -27,6 +28,7 @@ export struct RelayPage {
   @State target: DeviceCategory = DeviceCategory.TABLET;
   @State logs: RelayLogItem[] = [];
   @State packageInfo: string = '';
+  @State showAllLogs: boolean = false;
   onGoReview?: () => void;
 
   aboutToAppear(): void {
@@ -167,6 +169,7 @@ export struct RelayPage {
 
   private async refreshLogs(): Promise<void> {
     this.logs = await RelayService.loadLogs();
+    this.logs = [...this.logs];
   }
 
   private async refreshPackageInfo(): Promise<void> {
@@ -176,31 +179,50 @@ export struct RelayPage {
       return;
     }
     const percent = Math.round(pkg.byteSize / RELAY_LIMIT_BYTES * 100);
-    this.packageInfo = `接力包 ${pkg.noteCount} 条笔记 · ${pkg.byteSize}B（占 100KB 的 ${percent}%）`;
+    this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（占 100KB 的 ${percent}%）`;
+  }
+
+  private deviceIcon(category: DeviceCategory): Resource {
+    if (category === DeviceCategory.TABLET) {
+      return $r('sys.symbol.pad');
+    }
+    if (category === DeviceCategory.PC) {
+      return $r('sys.symbol.desktop');
+    }
+    return $r('sys.symbol.phone');
+  }
+
+  private visibleLogs(): RelayLogItem[] {
+    if (this.showAllLogs || this.logs.length <= 3) {
+      return this.logs;
+    }
+    return this.logs.slice(0, 3);
   }
 
   build() {
     Scroll() {
       Column() {
-        SectionTitle({
-          title: '跨设备接力',
-          subtitle: '把学习任务迁移到更合适的设备继续'
-        })
-
-        // 任务卡片
+        // 当前任务卡
         Column() {
           Row() {
-            Text(this.currentSession().course)
+            Text(this.currentSession().course.length > 0 ? this.currentSession().course : '当前会话')
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.PRIMARY)
               .backgroundColor(Theme.PRIMARY_LIGHT)
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .borderRadius(10)
+              .borderRadius(Theme.RADIUS_SM)
             Blank()
             if (this.continueDevice.length > 0) {
-              Text(this.continueDevice)
-                .fontSize(Theme.FS_TINY)
-                .fontColor(Theme.SUCCESS)
+              Row() {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(13)
+                  .fontColor([Theme.SUCCESS])
+                Text(this.continueDevice)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.SUCCESS)
+                  .margin({ left: 4 })
+              }
+              .alignItems(VerticalAlign.Center)
             }
           }
           .width('100%')
@@ -211,16 +233,15 @@ export struct RelayPage {
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.TEXT)
             .width('100%')
-            .textAlign(TextAlign.Start)
 
           Row() {
-            Text('笔记 ' + this.currentSession().noteCount() + ' 条')
+            Text('笔记 ' + this.currentSession().noteCount().toString())
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_SECONDARY)
             Text(' · ')
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_HINT)
-            Text('存疑 ' + this.currentSession().doubtCount() + ' 条')
+            Text('存疑 ' + this.currentSession().doubtCount().toString())
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.WARNING)
           }
@@ -230,90 +251,86 @@ export struct RelayPage {
         .width('100%')
         .padding(Theme.SP_LG)
         .backgroundColor(Theme.CARD)
-        .borderRadius(12)
+        .borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
 
         // 接力方向（当前 -> 目标）
         Row() {
           Column() {
-            Text(DeviceTypeService.categorySymbol(this.effective()))
-              .fontSize(28)
-              .fontColor(Theme.PRIMARY)
+            SymbolGlyph(this.deviceIcon(this.effective()))
+              .fontSize(30)
+              .fontColor([Theme.PRIMARY])
             Text(DeviceTypeService.categoryLabel(this.effective()))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT)
-              .margin({ top: 4 })
+              .margin({ top: 6 })
           }
           .layoutWeight(1)
 
-          Text('→')
-            .fontSize(24)
-            .fontColor(Theme.TEXT_HINT)
+          SymbolGlyph($r('sys.symbol.arrow_right'))
+            .fontSize(22)
+            .fontColor([Theme.TEXT_HINT])
 
           Column() {
-            Text(DeviceTypeService.categorySymbol(this.target))
-              .fontSize(28)
-              .fontColor(Theme.ACCENT)
+            SymbolGlyph(this.deviceIcon(this.target))
+              .fontSize(30)
+              .fontColor([Theme.ACCENT])
             Text(DeviceTypeService.categoryLabel(this.target))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT)
-              .margin({ top: 4 })
+              .margin({ top: 6 })
           }
           .layoutWeight(1)
         }
         .width('100%')
-        .padding({ top: Theme.SP_MD, bottom: Theme.SP_MD })
+        .alignItems(VerticalAlign.Center)
+        .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
         .backgroundColor(Theme.CARD)
-        .borderRadius(12)
+        .borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
 
-        // 目标设备
-        Text('接力到')
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .margin({ bottom: Theme.SP_SM })
+        // 目标设备分段选择
         Row() {
           this.targetButton('手机', DeviceCategory.PHONE)
-          Blank().width(6)
           this.targetButton('平板', DeviceCategory.TABLET)
-          Blank().width(6)
           this.targetButton('电脑', DeviceCategory.PC)
         }
         .width('100%')
+        .padding(4)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_MD })
 
         Button('发起接力')
           .width('100%')
-          .height(44)
+          .height(46)
           .fontSize(Theme.FS_BODY)
-          .backgroundColor(Theme.ACCENT)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.ON_PRIMARY)
+          .backgroundColor(Theme.PRIMARY)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.startRelay(); })
           .margin({ bottom: Theme.SP_SM })
 
         Button('接收接力')
           .width('100%')
-          .height(44)
+          .height(46)
           .fontSize(Theme.FS_BODY)
-          .backgroundColor(Theme.PRIMARY)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.ACCENT)
+          .backgroundColor(Theme.ACCENT_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.receiveRelay(); })
-          .margin({ bottom: Theme.SP_SM })
+          .margin({ bottom: Theme.SP_MD })
 
         // 状态反馈（有内容才显示，避免空占位）
         if (this.continueDevice.length > 0 || this.relayStatus.length > 0 || this.packageInfo.length > 0) {
           Column() {
-            if (this.continueDevice.length > 0) {
-              Text(this.continueDevice)
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.SUCCESS)
-                .width('100%')
-            }
             if (this.relayStatus.length > 0) {
               Text(this.relayStatus)
                 .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.ACCENT)
+                .fontColor(Theme.PRIMARY)
                 .width('100%')
-                .margin({ top: 2 })
             }
             if (this.packageInfo.length > 0) {
               Text(this.packageInfo)
@@ -326,57 +343,87 @@ export struct RelayPage {
           .width('100%')
           .padding(Theme.SP_MD)
           .backgroundColor(Theme.PRIMARY_LIGHT)
-          .borderRadius(8)
-          .margin({ bottom: Theme.SP_LG })
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_MD })
         }
 
-        // 接力记录
+        // 接力记录（默认折叠最近 3 条）
         if (this.logs.length > 0) {
-          Text('接力记录')
-            .fontSize(Theme.FS_BODY)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Theme.TEXT)
-            .width('100%')
-            .margin({ bottom: Theme.SP_SM })
-          ForEach(this.logs, (item: RelayLogItem, index: number) => {
+          Column() {
             Row() {
-              Text(item.mode)
-                .fontSize(Theme.FS_TINY)
-                .fontColor(Color.White)
-                .backgroundColor(item.mode === '接收接力' ? Theme.PRIMARY : Theme.ACCENT)
-                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-                .borderRadius(6)
-              Text(`${item.from} → ${item.to} · ${item.noteCount} 条 · ${item.byteSize}B`)
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.TEXT_SECONDARY)
+              Text('接力记录')
+                .fontSize(Theme.FS_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Theme.TEXT)
                 .layoutWeight(1)
-                .margin({ left: 8 })
-              Text(item.time)
-                .fontSize(Theme.FS_TINY)
-                .fontColor(Theme.TEXT_HINT)
+              if (this.logs.length > 3) {
+                Text(this.showAllLogs ? '收起' : '全部 ' + this.logs.length.toString() + ' 条')
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.PRIMARY)
+                  .onClick(() => { this.showAllLogs = !this.showAllLogs; })
+              }
             }
             .width('100%')
-            .padding({ top: 6, bottom: 6 })
-          }, (item: RelayLogItem, index: number) => item.time + '_' + index.toString())
+            .margin({ bottom: Theme.SP_SM })
+
+            ForEach(this.visibleLogs(), (item: RelayLogItem, index: number) => {
+              Row() {
+                Text(item.mode)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.ON_PRIMARY)
+                  .backgroundColor(item.mode === '接收接力' ? Theme.PRIMARY : Theme.ACCENT)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .borderRadius(Theme.RADIUS_SM)
+                Text(`${item.from} → ${item.to} · ${item.noteCount} 条 · ${item.byteSize}B`)
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.TEXT_SECONDARY)
+                  .layoutWeight(1)
+                  .margin({ left: 8 })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(item.time)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.TEXT_HINT)
+                  .margin({ left: 6 })
+              }
+              .width('100%')
+              .padding({ top: 7, bottom: 7 })
+              .border({ width: { bottom: 0.5 }, color: Theme.DIVIDER })
+            }, (item: RelayLogItem, index: number) => item.time + '_' + index.toString())
+          }
+          .width('100%')
+          .padding(Theme.SP_LG)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(Theme.RADIUS_LG)
+          .margin({ bottom: Theme.SP_MD })
         }
       }
       .width('100%')
-      .padding(Theme.SP_LG)
+      .padding({
+        left: Theme.SP_LG, right: Theme.SP_LG,
+        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder
   targetButton(label: string, value: DeviceCategory) {
-    Button(label)
+    Text(label)
       .fontSize(Theme.FS_SMALL)
+      .fontWeight(this.target === value ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.target === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .textAlign(TextAlign.Center)
       .layoutWeight(1)
-      .height(38)
-      .backgroundColor(this.target === value ? Theme.PRIMARY : Theme.CARD)
-      .fontColor(this.target === value ? Color.White : Theme.TEXT_SECONDARY)
-      .border({ width: 1, color: this.target === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .height(36)
+      .backgroundColor(this.target === value ? Theme.PRIMARY : Color.Transparent)
+      .borderRadius(Theme.RADIUS_SM)
+      .animation({ duration: 220, curve: Curve.EaseOut })
       .onClick(() => { this.target = value; })
   }
 }

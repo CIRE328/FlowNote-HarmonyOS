@@ -1,8 +1,6 @@
 // CapturePage.ets
 // 环节 1：课堂采集（全部使用真实设备与端侧 AI 能力，无文字模拟）
-//   · 拍照 / 相册选图 -> 华为端侧 OCR 识别板书文字 -> 生成笔记
-//   · 语音采集       -> 华为端侧语音识别实时转写 -> 生成笔记
-// 识别与采集均调用系统真实 API；失败时给出明确提示，不做假数据填充。
+// 主界面只保留核心操作；说明性文字统一收进左上角菜单「功能说明」。
 
 import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
          StudyScene, SceneUtil } from '../model/DataModels';
@@ -16,7 +14,6 @@ import { MediaImportService } from '../model/MediaImportService';
 import { CloudLLMService } from '../model/CloudLLMService';
 import { LLMConfigService } from '../model/LLMConfigService';
 import { Theme } from '../components/Theme';
-import { SectionTitle } from '../components/CommonComponents';
 import { HandwritingBoard } from '../components/HandwritingBoard';
 import { formatTime } from '../model/DataModels';
 import { promptAction } from '@kit.ArkUI';
@@ -25,6 +22,9 @@ import { promptAction } from '@kit.ArkUI';
 export struct CapturePage {
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
+  // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   @State busy: boolean = false;          // 拍照/选图识别中
   @State busyText: string = '';
   @State voiceActive: boolean = false;   // 语音识别进行中
@@ -39,6 +39,7 @@ export struct CapturePage {
   @State importBusyText: string = '';
   @State transcribeOpen: boolean = true;      // 当前所接大模型是否支持内容转写（不支持则暂不开放）
   @State transcribeHint: string = '';         // 不支持/未配置时的界面提示
+  @State pressedTile: number = -1;            // 快捷入口按压反馈
   onGoNotes?: () => void;
 
   private speech: SpeechSession | null = null;
@@ -526,40 +527,97 @@ export struct CapturePage {
   build() {
     Scroll() {
       Column() {
-        SectionTitle({
-          title: '学习采集',
-          subtitle: '拍照/语音/文档/音视频采集 · 可选云端翻译 · 区分课堂与课下'
-        })
-
-        // 【需求 4】场景标记：整节会话统一为课堂 / 课下，笔记继承该场景
-        Column() {
-          Row() {
-            Text('本节场景')
-              .fontSize(Theme.FS_BODY)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Theme.TEXT)
-            Blank()
-            Text('影响画像与学习计划的课堂内外建议')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_HINT)
-          }
-          .width('100%')
-          Row() {
-            this.sceneButton('课堂内', StudyScene.IN_CLASS)
-            Blank().width(10)
-            this.sceneButton('课下', StudyScene.AFTER_CLASS)
-          }
-          .width('100%')
-          .margin({ top: Theme.SP_SM })
+        // 本节场景：原生风格分段切换
+        Row() {
+          this.sceneSegment('课堂内', StudyScene.IN_CLASS)
+          this.sceneSegment('课下', StudyScene.AFTER_CLASS)
         }
         .width('100%')
-        .padding(Theme.SP_MD)
+        .padding(4)
         .backgroundColor(Theme.CARD)
-        .borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
+        .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_MD })
 
-        // 采集后翻译（可选，走云端大模型，课上/课下均可用）
+        // 本节概览（含课堂时长，作为时间轴基准）
+        Row() {
+          this.statItem('课堂时长', formatTime(this.elapsedMs), Theme.PRIMARY)
+          this.statItem('采集', this.currentSession().noteCount().toString(), Theme.TEXT)
+          this.statItem('待确认', this.pendingCount().toString(), Theme.WARNING)
+          this.statItem('图片', this.imageCount().toString(), Theme.ACCENT)
+        }
+        .width('100%')
+        .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_LG)
+        .margin({ bottom: Theme.SP_MD })
+
+        // 核心采集：拍照主按钮 + 三个快捷入口
+        Button() {
+          Row() {
+            if (this.busy) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Theme.ON_PRIMARY)
+            } else {
+              SymbolGlyph($r('sys.symbol.camera_fill'))
+                .fontSize(20)
+                .fontColor([Theme.ON_PRIMARY])
+            }
+            Text(this.busy ? this.busyText : '拍照识别')
+              .fontSize(Theme.FS_H2)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Theme.ON_PRIMARY)
+              .margin({ left: 8 })
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .height(54)
+        .backgroundColor(Theme.PRIMARY)
+        .borderRadius(Theme.RADIUS_MD)
+        .enabled(!this.busy && !this.voiceActive)
+        .onClick(() => { this.capturePhoto(); })
+        .margin({ bottom: Theme.SP_SM })
+
+        Row() {
+          this.actionTile(0, '相册选图', $r('sys.symbol.picture'), false, !this.busy && !this.voiceActive)
+          Blank().width(Theme.SP_SM)
+          this.actionTile(1, this.voiceActive ? '结束语音' : '语音转写', $r('sys.symbol.mic'), this.voiceActive, !this.busy)
+          Blank().width(Theme.SP_SM)
+          this.actionTile(2, '手写批注', $r('sys.symbol.pencil_tip'), false, !this.busy && !this.voiceActive)
+        }
+        .width('100%')
+        .margin({ bottom: Theme.SP_MD })
+
+        if (this.voiceActive) {
+          Row() {
+            LoadingProgress().width(16).height(16).color(Theme.ACCENT)
+            Text(this.voiceText.length > 0 ? this.voiceText : '正在聆听…')
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(Theme.TEXT)
+              .layoutWeight(1)
+              .margin({ left: 8 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding(Theme.SP_MD)
+          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 最近采集图片预览
+        if (this.lastImageUri.length > 0 && !this.voiceActive) {
+          Image(this.lastImageUri)
+            .width('100%')
+            .height(160)
+            .objectFit(ImageFit.Cover)
+            .borderRadius(Theme.RADIUS_LG)
+            .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 采集后翻译（可选，走云端大模型）
         Column() {
           Row() {
             Text('采集后翻译')
@@ -573,27 +631,18 @@ export struct CapturePage {
           .width('100%')
           if (this.translateEnabled) {
             Row() {
-              Text('目标语言')
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.TEXT_SECONDARY)
-              Blank().width(10)
-              this.langButton('中→英', 'en')
+              this.langPill('中→英', 'en')
               Blank().width(8)
-              this.langButton('英→中', 'zh')
+              this.langPill('英→中', 'zh')
             }
             .width('100%')
-            .margin({ top: Theme.SP_SM })
-            Text('翻译由云端大模型生成，译文单独记为「待核对」笔记')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_HINT)
-              .margin({ top: Theme.SP_SM })
+            .margin({ top: Theme.SP_MD })
           }
         }
         .width('100%')
-        .padding(Theme.SP_MD)
+        .padding(Theme.SP_LG)
         .backgroundColor(Theme.CARD)
-        .borderRadius(10)
-        .border({ width: 1, color: Theme.DIVIDER })
+        .borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
 
         // 课下导入：文档解析 + 音视频（仅课下场景）
@@ -612,143 +661,52 @@ export struct CapturePage {
               }
             }
             .width('100%')
+            .margin({ bottom: Theme.SP_MD })
+
             Row() {
               Button('导入文档')
                 .fontSize(Theme.FS_SMALL)
                 .layoutWeight(1)
-                .height(42)
-                .backgroundColor(Theme.CARD)
+                .height(40)
                 .fontColor(Theme.PRIMARY)
-                .border({ width: 1, color: Theme.PRIMARY })
+                .backgroundColor(Theme.PRIMARY_LIGHT)
+                .borderRadius(Theme.RADIUS_MD)
                 .enabled(!this.importBusy && !this.busy && !this.voiceActive)
                 .onClick(() => { this.importDocument(); })
               Blank().width(10)
               Button('导入音视频')
                 .fontSize(Theme.FS_SMALL)
                 .layoutWeight(1)
-                .height(42)
-                .backgroundColor(Theme.CARD)
+                .height(40)
                 .fontColor(Theme.PRIMARY)
-                .border({ width: 1, color: Theme.PRIMARY })
+                .backgroundColor(Theme.PRIMARY_LIGHT)
+                .borderRadius(Theme.RADIUS_MD)
                 .enabled(!this.importBusy && !this.busy && !this.voiceActive)
                 .onClick(() => { this.importMedia(); })
             }
             .width('100%')
-            .margin({ top: Theme.SP_SM })
-            Text(this.transcribeHint.length > 0
-              ? this.transcribeHint + '（文档解析不受影响）'
-              : '文档（PDF/Word/PPT）端侧解析文字；音频/视频内容由云端大模型转写（当前模型支持时）')
-              .fontSize(Theme.FS_TINY)
-              .fontColor(Theme.TEXT_HINT)
+
+            if (this.transcribeHint.length > 0) {
+              Row() {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(13)
+                  .fontColor([Theme.WARNING])
+                Text(this.transcribeHint)
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.WARNING)
+                  .margin({ left: 6 })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
               .margin({ top: Theme.SP_SM })
+            }
           }
           .width('100%')
           .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(12)
+          .borderRadius(Theme.RADIUS_LG)
           .margin({ bottom: Theme.SP_MD })
         }
-
-        // 本节概览（含课堂时长，作为时间轴基准）
-        Row() {
-          this.statItem('课堂时长', formatTime(this.elapsedMs), Theme.PRIMARY)
-          this.statItem('采集', this.currentSession().noteCount().toString(), Theme.TEXT)
-          this.statItem('待确认', this.pendingCount().toString(), Theme.WARNING)
-          this.statItem('图片', this.imageCount().toString(), Theme.ACCENT)
-        }
-        .width('100%')
-        .padding({ top: Theme.SP_MD, bottom: Theme.SP_MD })
-        .backgroundColor(Theme.CARD)
-        .borderRadius(10)
-        .margin({ bottom: Theme.SP_MD })
-
-        // 采集操作
-        Column() {
-          Button(this.busy ? this.busyText : '拍照识别')
-            .width('100%')
-            .height(46)
-            .fontSize(Theme.FS_BODY)
-            .backgroundColor(Theme.PRIMARY)
-            .enabled(!this.busy && !this.voiceActive)
-            .onClick(() => { this.capturePhoto(); })
-            .margin({ bottom: Theme.SP_MD })
-
-          Row() {
-            Button('相册选图')
-              .fontSize(Theme.FS_SMALL)
-              .layoutWeight(1)
-              .height(42)
-              .backgroundColor(Theme.CARD)
-              .fontColor(Theme.PRIMARY)
-              .border({ width: 1, color: Theme.PRIMARY })
-              .enabled(!this.busy && !this.voiceActive)
-              .onClick(() => { this.pickAndRecognize(); })
-            Blank().width(10)
-            Button(this.voiceActive ? '结束语音' : '语音转写')
-              .fontSize(Theme.FS_SMALL)
-              .layoutWeight(1)
-              .height(42)
-              .backgroundColor(this.voiceActive ? Theme.DANGER : Theme.ACCENT)
-              .enabled(!this.busy)
-              .onClick(() => { this.toggleVoice(); })
-          }
-          .width('100%')
-
-          Button('手写批注')
-            .width('100%')
-            .height(42)
-            .fontSize(Theme.FS_SMALL)
-            .backgroundColor(Theme.CARD)
-            .fontColor(Theme.PRIMARY)
-            .border({ width: 1, color: Theme.PRIMARY })
-            .enabled(!this.busy && !this.voiceActive)
-            .onClick(() => { this.showHandwriting = true; })
-            .margin({ top: Theme.SP_SM })
-          if (this.voiceActive) {
-            Row() {
-              LoadingProgress().width(16).height(16).color(Theme.ACCENT)
-              Text(this.voiceText.length > 0 ? this.voiceText : '正在聆听…')
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.TEXT)
-                .layoutWeight(1)
-                .margin({ left: 8 })
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            .padding(Theme.SP_MD)
-            .backgroundColor(Theme.PRIMARY_LIGHT)
-            .borderRadius(8)
-            .margin({ top: Theme.SP_MD })
-          }
-
-          // 识别中的加载态
-          if (this.busy) {
-            Row() {
-              LoadingProgress().width(16).height(16).color(Theme.PRIMARY)
-              Text('端侧 AI 识别中…')
-                .fontSize(Theme.FS_SMALL)
-                .fontColor(Theme.TEXT_SECONDARY)
-                .margin({ left: 8 })
-            }
-            .width('100%')
-            .padding({ top: Theme.SP_SM })
-          }
-
-          // 最近采集图片预览
-          if (this.lastImageUri.length > 0 && !this.voiceActive) {
-            Image(this.lastImageUri)
-              .width('100%')
-              .height(150)
-              .objectFit(ImageFit.Cover)
-              .borderRadius(8)
-              .margin({ top: Theme.SP_MD })
-          }
-        }
-        .width('100%')
-        .padding(Theme.SP_LG)
-        .backgroundColor(Theme.CARD)
-        .borderRadius(12)
-        .margin({ bottom: Theme.SP_MD })
 
         // 存疑点：随时记下没听懂的地方
         Column() {
@@ -763,19 +721,22 @@ export struct CapturePage {
               .fontColor(Theme.WARNING)
           }
           .width('100%')
-          .margin({ bottom: Theme.SP_SM })
+          .margin({ bottom: Theme.SP_MD })
 
           Row() {
             TextInput({ placeholder: '例如：为什么这里要取极限？', text: this.doubtText })
               .layoutWeight(1)
               .height(40)
               .fontSize(Theme.FS_SMALL)
-              .backgroundColor(Theme.BG)
+              .backgroundColor(Theme.INPUT_BG)
+              .borderRadius(Theme.RADIUS_MD)
               .onChange((value: string) => { this.doubtText = value; })
             Button('标记存疑')
               .fontSize(Theme.FS_SMALL)
               .height(40)
+              .fontColor(Theme.ON_PRIMARY)
               .backgroundColor(Theme.WARNING)
+              .borderRadius(Theme.RADIUS_MD)
               .margin({ left: Theme.SP_SM })
               .onClick(() => { this.addDoubtNote(); })
           }
@@ -784,7 +745,7 @@ export struct CapturePage {
         .width('100%')
         .padding(Theme.SP_LG)
         .backgroundColor(Theme.CARD)
-        .borderRadius(12)
+        .borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
 
         // 最近采集回显
@@ -795,10 +756,11 @@ export struct CapturePage {
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
-              Blank()
+                .layoutWeight(1)
               Text('全部 →')
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.PRIMARY)
+                .padding({ top: 4, bottom: 4 })
                 .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
             }
             .width('100%')
@@ -809,9 +771,9 @@ export struct CapturePage {
                 Text(note.sourceLabel())
                   .fontSize(Theme.FS_TINY)
                   .fontColor(note.verify === VerifyState.DOUBT ? Theme.WARNING : Theme.PRIMARY)
-                  .backgroundColor(note.verify === VerifyState.DOUBT ? '#FFF3E0' : Theme.PRIMARY_LIGHT)
+                  .backgroundColor(note.verify === VerifyState.DOUBT ? Theme.WARNING_LIGHT : Theme.PRIMARY_LIGHT)
                   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                  .borderRadius(6)
+                  .borderRadius(Theme.RADIUS_SM)
                 Text(note.text)
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.TEXT_SECONDARY)
@@ -821,23 +783,30 @@ export struct CapturePage {
                   .margin({ left: 8 })
               }
               .width('100%')
-              .padding({ top: 6, bottom: 6 })
+              .alignItems(VerticalAlign.Center)
+              .padding({ top: 8, bottom: 8 })
               .border({ width: { bottom: 0.5 }, color: Theme.DIVIDER })
             }, (note: NoteItem, index: number) => note.id)
           }
           .width('100%')
           .padding(Theme.SP_LG)
           .backgroundColor(Theme.CARD)
-          .borderRadius(12)
+          .borderRadius(Theme.RADIUS_LG)
           .margin({ bottom: Theme.SP_MD })
         }
       }
       .width('100%')
-      .padding(Theme.SP_LG)
+      .padding({
+        left: Theme.SP_LG, right: Theme.SP_LG,
+        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
+    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .bindContentCover($$this.showHandwriting, this.handwritingCover())
   }
 
@@ -861,40 +830,87 @@ export struct CapturePage {
   }
 
   @Builder
-  sceneButton(label: string, value: string) {
-    Button(label)
+  sceneSegment(label: string, value: string) {
+    Text(label)
       .fontSize(Theme.FS_SMALL)
-      .height(36)
+      .fontWeight(this.currentSession().scene === value ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.currentSession().scene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .textAlign(TextAlign.Center)
       .layoutWeight(1)
-      .backgroundColor(this.currentSession().scene === value ? Theme.PRIMARY : Theme.CARD)
-      .fontColor(this.currentSession().scene === value ? Color.White : Theme.TEXT_SECONDARY)
-      .border({ width: 1, color: this.currentSession().scene === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .height(36)
+      .backgroundColor(this.currentSession().scene === value ? Theme.PRIMARY : Color.Transparent)
+      .borderRadius(Theme.RADIUS_SM)
+      .animation({ duration: 220, curve: Curve.EaseOut })
       .onClick(() => { this.setScene(value); })
   }
 
   @Builder
-  langButton(label: string, value: string) {
-    Button(label)
+  langPill(label: string, value: string) {
+    Text(label)
       .fontSize(Theme.FS_SMALL)
+      .fontColor(this.targetLang === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .backgroundColor(this.targetLang === value ? Theme.PRIMARY : Theme.BG)
+      .textAlign(TextAlign.Center)
       .height(32)
       .layoutWeight(1)
-      .backgroundColor(this.targetLang === value ? Theme.PRIMARY : Theme.CARD)
-      .fontColor(this.targetLang === value ? Color.White : Theme.TEXT_SECONDARY)
-      .border({ width: 1, color: this.targetLang === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .borderRadius(Theme.RADIUS_SM)
+      .animation({ duration: 200, curve: Curve.EaseOut })
       .onClick(() => { this.targetLang = value; })
   }
 
+  // 快捷采集入口：0 相册选图 / 1 语音转写 / 2 手写批注
   @Builder
-  statItem(label: string, value: string, color: string) {
+  actionTile(index: number, label: string, icon: Resource, active: boolean, enabled: boolean) {
+    Column() {
+      SymbolGlyph(icon)
+        .fontSize(24)
+        .fontColor([active ? Theme.ON_PRIMARY : Theme.PRIMARY])
+      Text(label)
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(active ? Theme.ON_PRIMARY : Theme.TEXT)
+        .margin({ top: 8 })
+    }
+    .layoutWeight(1)
+    .height(76)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(active ? Theme.DANGER : Theme.CARD)
+    .borderRadius(Theme.RADIUS_MD)
+    .opacity(enabled ? 1 : 0.45)
+    .scale({ x: this.pressedTile === index ? 0.96 : 1, y: this.pressedTile === index ? 0.96 : 1 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressedTile = index;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedTile = -1;
+      }
+    })
+    .onClick(() => {
+      if (!enabled) {
+        return;
+      }
+      if (index === 0) {
+        this.pickAndRecognize();
+      } else if (index === 1) {
+        this.toggleVoice();
+      } else {
+        this.showHandwriting = true;
+      }
+    })
+  }
+
+  @Builder
+  statItem(label: string, value: string, color: ResourceColor) {
     Column() {
       Text(value)
-        .fontSize(22)
+        .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .fontColor(color)
       Text(label)
         .fontSize(Theme.FS_TINY)
         .fontColor(Theme.TEXT_SECONDARY)
-        .margin({ top: 2 })
+        .margin({ top: 4 })
     }
     .layoutWeight(1)
   }
