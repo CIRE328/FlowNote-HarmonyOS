@@ -2,45 +2,62 @@
 // 需求 3：用户设置定期目标 → 云端大模型结合本地画像生成符合个人的学习计划。
 // 需求 4：计划必须区分「课堂内」与「课下」，并在目标本身带场景时使用。
 //
-// 【数据诚实】未配置云端或调用失败时，降级为端侧模板（按周期/场景/课程拼出可执行框架），
-//   明确标注「端侧模板（降级）」，绝不假装是 AI 生成的个性化计划。
+// 【数据诚实】未配置云端或调用失败时，改用确定性「本地排期算法」：
+//   结合 GoalStore 目标参数（周期/时长/科目/场景）、ReviewScheduler 排程
+//   （今日到期卡、高 lapses 遗忘卡）与 ProfileSnapshotStore 画像薄弱维度，
+//   按时间预算拆分课堂内/课下任务，明确标注「本地排期算法」，不假装是 AI 生成。
 // 【需求 1 闭环】每次生成都读取本地画像快照；生成后保存计划与引用维度，可回看。
 
-import { StudySession } from './DataModels';
-import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore,
-         emptyPlanResult } from './GoalStore';
+import { StudySession, StudyScene, ReviewCard, VerifyState } from './DataModels';
+import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore } from './GoalStore';
 import { SceneUtil } from './DataModels';
 import { CloudLLMService, LLMResult } from './CloudLLMService';
 import { LLMConfig, LLMConfigService } from './LLMConfigService';
 import { ProfileSnapshotStore } from './ProfileSnapshotStore';
-import { LearnerProfile } from './LearnerProfile';
+import { LearnerProfile, ProfileDim } from './LearnerProfile';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
+import { AIService } from './AIService';
+import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
+import { MaterialStore, MaterialItem } from './MaterialStore';
+
+interface PlanTask {
+  title: string;
+  minutes: number;
+  detail: string;
+}
 
 export class GoalPlanService {
 
   static async generate(goal: StudyGoal, sessions: StudySession[],
                         config: LLMConfig): Promise<PlanResult> {
-    const empty: PlanResult = emptyPlanResult();
     const profile: LearnerProfile = await ProfileSnapshotStore.resolve(sessions);
     const goalText: string = GoalPlanService.describeGoal(goal);
     const bundle: PromptBundle = PromptBuilder.goalPlan(goalText, profile);
 
-    const canCloud: boolean = config.enabled && LLMConfigService.ready(config);
+    const canCloud: boolean = LLMConfigService.isFeatureEnabled(config, 'goalPlan');
     if (!canCloud) {
-      const fallback: PlanResult = GoalPlanService.localTemplate(goal, bundle,
-        config.enabled ? '云端配置不完整' : '云端大模型已关闭');
+      let reason: string = '目标与学习计划的云端调用已在详细功能设置中关闭';
+      if (!config.enabled) {
+        reason = '云端大模型已关闭';
+      } else if (!LLMConfigService.ready(config)) {
+        reason = '云端配置不完整';
+      }
+      const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
+        reason);
       await GoalPlanService.persist(fallback);
       return fallback;
     }
 
     const result: LLMResult = await CloudLLMService.chat(bundle.messages, config);
     if (!result.ok) {
-      const fallback: PlanResult = GoalPlanService.localTemplate(goal, bundle, result.error);
+      const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
+        result.error);
       await GoalPlanService.persist(fallback);
       return fallback;
     }
     if (result.content.trim().length === 0) {
-      const fallback: PlanResult = GoalPlanService.localTemplate(goal, bundle, '云端返回内容为空');
+      const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
+        '云端返回内容为空');
       await GoalPlanService.persist(fallback);
       return fallback;
     }
@@ -78,42 +95,317 @@ export class GoalPlanService {
       (goal.note.length > 0 ? '；补充要求：' + goal.note : '');
   }
 
-  // 端侧规则降级：确定性模板，明确非 AI 生成
-  private static localTemplate(goal: StudyGoal, bundle: PromptBundle,
-                               reason: string): PlanResult {
+  // 与目标科目匹配的会话；未填科目或无匹配时使用全部会话
+  private static matchedSessions(goal: StudyGoal, sessions: StudySession[]): StudySession[] {
+    const course: string = goal.course.trim();
+    if (course.length === 0) {
+      return sessions;
+    }
+    const matched: StudySession[] = [];
+    for (const s of sessions) {
+      if (s.course.trim() === course) {
+        matched.push(s);
+      }
+    }
+    return matched.length > 0 ? matched : sessions;
+  }
+
+  // 按权重把总分钟数分配到各任务（至少 1 分钟；预算充足时优先 5 分钟保底）
+  private static allocate(weights: number[], total: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < weights.length; i++) {
+      out.push(0);
+    }
+    let weightSum: number = 0;
+    let activeCount: number = 0;
+    for (const w of weights) {
+      weightSum += w;
+      if (w > 0) {
+        activeCount++;
+      }
+    }
+    if (weightSum <= 0 || total <= 0) {
+      return out;
+    }
+    const minEach: number = total >= activeCount * 5 ? 5 : 1;
+    let used: number = 0;
+    let largestIndex: number = -1;
+    let largestWeight: number = -1;
+    for (let i = 0; i < weights.length; i++) {
+      const w: number = weights[i];
+      if (w <= 0) {
+        continue;
+      }
+      let m: number = Math.round(total * w / weightSum);
+      if (m < minEach) {
+        m = minEach;
+      }
+      out[i] = m;
+      used += m;
+      if (w > largestWeight) {
+        largestWeight = w;
+        largestIndex = i;
+      }
+    }
+    // 把误差补到权重最大的任务上，保证各任务分钟数之和等于预算
+    if (largestIndex >= 0 && used !== total) {
+      const adjusted: number = out[largestIndex] + (total - used);
+      if (adjusted >= minEach) {
+        out[largestIndex] = adjusted;
+      }
+    }
+    return out;
+  }
+
+  // 读取画像薄弱维度（低置信度 / 曾被标疑 / 曾修正）与掌握度中需巩固的数量
+  private static weakSummary(profile: LearnerProfile): string {
+    const parts: string[] = [];
+    for (const d of profile.dimensions) {
+      if (d.key === ProfileDim.WEAK) {
+        for (const s of d.slices) {
+          if (s.label !== '直接确认' && s.count > 0 && parts.length < 2) {
+            parts.push(s.label + ' ' + s.count.toString() + ' 条');
+          }
+        }
+      }
+    }
+    return parts.join('、');
+  }
+
+  private static masteryPending(profile: LearnerProfile): string {
+    for (const d of profile.dimensions) {
+      if (d.key === ProfileDim.MASTERY) {
+        const parts: string[] = [];
+        for (const s of d.slices) {
+          if ((s.label.indexOf('未掌握') >= 0 || s.label.indexOf('需巩固') >= 0) && s.count > 0) {
+            parts.push(s.label + ' ' + s.count.toString() + ' 张');
+          }
+        }
+        return parts.join('、');
+      }
+    }
+    return '';
+  }
+
+  // 确定性本地排期算法（无生成式模型参与）
+  private static async localSchedule(goal: StudyGoal, sessions: StudySession[],
+                                     profile: LearnerProfile,
+                                     reason: string): Promise<PlanResult> {
+    const now: number = Date.now();
+    const scoped: StudySession[] = GoalPlanService.matchedSessions(goal, sessions);
+
+    // 1) ReviewScheduler：今日到期卡 + 高 lapses / 低 ease 遗忘卡
+    const schedules: Record<string, ReviewSchedule> = await ReviewScheduler.loadAll();
+    let dueCount: number = 0;
+    let lapseCardCount: number = 0;
+    let lapseTotal: number = 0;
+    let lowEaseCount: number = 0;
+    for (const s of scoped) {
+      const cards: ReviewCard[] = AIService.generateReviewCards(s.notes);
+      for (const card of cards) {
+        const sch: ReviewSchedule | undefined = schedules[card.id];
+        const dueAt: number = sch !== undefined && sch !== null ? sch.dueAt : 0;
+        if (ReviewScheduler.isDue(dueAt, now)) {
+          dueCount++;
+        }
+        if (sch !== undefined && sch !== null) {
+          if (sch.lapses > 0) {
+            lapseCardCount++;
+            lapseTotal += sch.lapses;
+          }
+          if (sch.ease < 2.2) {
+            lowEaseCount++;
+          }
+        }
+      }
+    }
+
+    // 2) 未确认入库的笔记数
+    let unconfirmedCount: number = 0;
+    for (const s of scoped) {
+      for (const note of s.notes) {
+        if (note.verify !== VerifyState.CONFIRMED && note.verify !== VerifyState.CORRECTED) {
+          unconfirmedCount++;
+        }
+      }
+    }
+
+    // 3) 近 7 天新增资料数（新资料阅读）
+    const materials: MaterialItem[] = await MaterialStore.all();
+    const weekAgo: number = now - 7 * 24 * 60 * 60 * 1000;
+    let freshMaterials: number = 0;
+    for (const m of materials) {
+      if (m.createdAt >= weekAgo) {
+        freshMaterials++;
+      }
+    }
+
+    // 4) 时间预算拆分：强制同时给出【课堂内】与【课下】
+    const totalMinutes: number = Math.max(10, goal.minutesPerPeriod);
+    let inRatio: number = 0.4;
+    if (goal.scene === StudyScene.IN_CLASS) {
+      inRatio = 0.6;
+    } else if (goal.scene === StudyScene.AFTER_CLASS) {
+      inRatio = 0.3;
+    }
+    let inMinutes: number = Math.round(totalMinutes * inRatio);
+    if (inMinutes < 5) {
+      inMinutes = 5;
+    }
+    if (totalMinutes - inMinutes < 5) {
+      inMinutes = totalMinutes - 5;
+    }
+    if (inMinutes < 5) {
+      inMinutes = 5;
+    }
+    const afterMinutes: number = totalMinutes - inMinutes;
+
+    // 课堂内：轻量采集 + 存疑标记
+    const inWeights: number[] = [3, 2];
+    const inAlloc: number[] = GoalPlanService.allocate(inWeights, inMinutes);
+    const inTasks: PlanTask[] = [
+      {
+        title: '轻量采集',
+        minutes: inAlloc[0],
+        detail: '课上只做低负担采集：拍照识别板书或开启语音转写，不逐字整理。'
+      },
+      {
+        title: '标记存疑',
+        minutes: inAlloc[1],
+        detail: '没听懂的地方随手记下或标为存疑，留到课下复核，不打断听课节奏。'
+      }
+    ];
+
+    // 课下固定顺序：到期复习 → 遗忘疑点 → 未确认入库 → 新资料阅读
+    const hasDue: boolean = dueCount > 0;
+    const hasLapse: boolean = lapseCardCount > 0 || lowEaseCount > 0;
+    const hasUnconfirmed: boolean = unconfirmedCount > 0;
+    const hasReading: boolean = freshMaterials > 0;
+    let afterTasks: PlanTask[] = [];
+
+    if (!hasDue && !hasLapse && !hasUnconfirmed && !hasReading) {
+      // 无数据时给出基础保底排期（仍为本地确定性规则）
+      const baseWeights: number[] = [1, 1];
+      const baseAlloc: number[] = GoalPlanService.allocate(baseWeights, afterMinutes);
+      afterTasks = [
+        {
+          title: '浏览已确认记录',
+          minutes: baseAlloc[0],
+          detail: '当前无到期卡、无遗忘记录与未确认笔记，先回看已确认入库内容。'
+        },
+        {
+          title: '预习或补充资料',
+          minutes: baseAlloc[1],
+          detail: '资料库暂无新增资料，可先阅读教材或导入新资料。'
+        }
+      ];
+    } else {
+      const weights: number[] = [
+        hasDue ? dueCount : 0,
+        hasLapse ? Math.max(lapseCardCount, lowEaseCount) : 0,
+        hasUnconfirmed ? unconfirmedCount : 0,
+        hasReading ? freshMaterials : 0
+      ];
+      const alloc: number[] = GoalPlanService.allocate(weights, afterMinutes);
+      if (hasDue) {
+        afterTasks.push({
+          title: '到期复习',
+          minutes: alloc[0],
+          detail: '按间隔重复排程完成今日到期的 ' + dueCount.toString() +
+            ' 张复习卡，优先处理已到期/新卡。'
+        });
+      }
+      if (hasLapse) {
+        let detail: string = '重点重做遗忘卡：';
+        if (lapseCardCount > 0) {
+          detail = detail + lapseCardCount.toString() + ' 张卡累计遗忘 ' +
+            lapseTotal.toString() + ' 次';
+        }
+        if (lowEaseCount > 0) {
+          detail = detail + (lapseCardCount > 0 ? '，' : '') + lowEaseCount.toString() +
+            ' 张卡难度因子低于 2.2';
+        }
+        detail = detail + '；逐张回看原文并口述答案。';
+        afterTasks.push({
+          title: '遗忘疑点',
+          minutes: alloc[1],
+          detail: detail
+        });
+      }
+      if (hasUnconfirmed) {
+        afterTasks.push({
+          title: '未确认入库',
+          minutes: alloc[2],
+          detail: '在笔记页逐条核对 ' + unconfirmedCount.toString() +
+            ' 条未确认/待确认记录，确认或修正后再入库。'
+        });
+      }
+      if (hasReading) {
+        afterTasks.push({
+          title: '新资料阅读',
+          minutes: alloc[3],
+          detail: '阅读近 7 天新增的 ' + freshMaterials.toString() +
+            ' 份资料，摘记要点后可加入资料库整理。'
+        });
+      }
+    }
+
     const period: string = GoalPeriod.label(goal.period);
     const course: string = goal.course.length > 0 ? goal.course : '当前课程';
-    const scene: string = goal.scene === 'all' ? '课堂内与课下' : SceneUtil.label(goal.scene);
-    const half: number = Math.max(10, Math.floor(goal.minutesPerPeriod / 2));
-    const lines: string[] = [];
-    lines.push('【端侧模板 · 降级结果，非 AI 生成】');
-    lines.push('原因：' + reason + '。以下为按目标参数生成的通用框架，不含个性化推理。');
-    lines.push('');
-    lines.push('【课堂内】');
-    lines.push('1. 课前用 5 分钟浏览「' + course + '」本次要点，带着问题听课（依据：课程分布）。');
-    lines.push('2. 课上对没听懂处即时标记存疑，课后在笔记页逐条确认（约 ' +
-      half.toString() + ' 分钟）。');
-    lines.push('');
-    lines.push('【课下】');
-    lines.push('1. ' + period + '安排 ' + half.toString() + ' 分钟复习已确认记录与错题卡（依据：薄弱环节）。');
-    lines.push('2. 用一次自测检验掌握度，把「需巩固」的项目留到下一周期（依据：掌握度）。');
-    lines.push('');
-    lines.push('说明：场景口径为「' + scene + '」。开启并配置云端大模型后可生成结合画像的个性化计划。');
+    const sceneText: string = goal.scene === 'all' ? '课堂内与课下'
+      : SceneUtil.label(goal.scene);
+    const weakText: string = GoalPlanService.weakSummary(profile);
+    const masteryText: string = GoalPlanService.masteryPending(profile);
 
+    const lines: string[] = [];
+    lines.push('【本地排期算法 · 端侧确定性排期，非云端大模型生成】');
+    lines.push('原因：' + reason + '。以下依据本机目标参数、复习排程与画像统计排期。');
+    lines.push('');
+    lines.push('目标：' + goal.title + '（' + course + ' · ' + period + ' · 场景：' + sceneText +
+      ' · 每周期 ' + totalMinutes.toString() + ' 分钟）');
+    lines.push('排期依据：今日到期卡 ' + dueCount.toString() + ' 张；遗忘卡 ' +
+      lapseCardCount.toString() + ' 张（累计遗忘 ' + lapseTotal.toString() + ' 次）；低难度因子卡 ' +
+      lowEaseCount.toString() + ' 张；未确认笔记 ' + unconfirmedCount.toString() +
+      ' 条；近 7 天新增资料 ' + freshMaterials.toString() + ' 份。');
+    lines.push('画像参考：薄弱环节 ' + (weakText.length > 0 ? weakText : '暂无统计') +
+      (masteryText.length > 0 ? '；掌握度待巩固 ' + masteryText : ''));
+
+    lines.push('');
+    lines.push('【课堂内】（约 ' + inMinutes.toString() + ' 分钟）');
+    for (let i = 0; i < inTasks.length; i++) {
+      const t: PlanTask = inTasks[i];
+      lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
+        ' 分钟）：' + t.detail);
+    }
+
+    lines.push('');
+    lines.push('【课下】（约 ' + afterMinutes.toString() + ' 分钟）');
+    for (let i = 0; i < afterTasks.length; i++) {
+      const t: PlanTask = afterTasks[i];
+      lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
+        ' 分钟）：' + t.detail);
+    }
+
+    lines.push('');
+    lines.push('说明：以上为可解释的确定性排期，所有任务均来自本机数据；开启并配置云端大模型后可生成结合画像的个性化计划。');
+
+    const source: string = '本地排期算法';
+    const localDims: string[] = [ProfileDim.COURSE, ProfileDim.SCENE,
+      ProfileDim.WEAK, ProfileDim.MASTERY];
     const plan: StudyPlan = {
       id: 'plan-local-' + Date.now().toString(),
       goalId: goal.id,
       goalTitle: goal.title,
       content: lines.join('\n'),
-      generatedAt: Date.now(),
-      source: '端侧模板（降级）',
+      generatedAt: now,
+      source: source,
       degraded: true,
-      citation: bundle.citation,
-      usedDimensions: bundle.usedDimensions,
+      citation: PromptBuilder.citation(localDims),
+      usedDimensions: localDims,
       webUsed: false
     };
     return {
-      ok: true, plan: plan, source: '端侧模板（降级）', degraded: true,
+      ok: true, plan: plan, source: source, degraded: true,
       error: '云端未参与：' + reason
     };
   }

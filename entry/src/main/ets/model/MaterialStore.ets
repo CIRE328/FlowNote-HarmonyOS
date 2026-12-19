@@ -75,7 +75,9 @@ export interface OrganizeResult {
   webUsed: boolean;       // 是否真的使用了联网检索
   webSources: string[];   // 检索结果标题/URL（若有）
   foreignNotes: string[]; // 外文资料的中文摘要 / 术语对照（需求 6）
-  source: string;         // '云端生成' / '端侧规则（降级）'
+  summaries: string[];    // 长文本端侧抽取式摘要（本地能力）
+  duplicateHints: string[]; // 疑似重复资料提示
+  source: string;         // '云端生成' / '端侧关键词聚簇/抽取式摘要'
   degraded: boolean;
   citation: string;
   usedDimensions: string[];
@@ -270,6 +272,8 @@ export function emptyOrganizeResult(): OrganizeResult {
     webUsed: false,
     webSources: [],
     foreignNotes: [],
+    summaries: [],
+    duplicateHints: [],
     source: '',
     degraded: false,
     citation: '',

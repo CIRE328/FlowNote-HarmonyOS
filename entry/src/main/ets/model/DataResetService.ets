@@ -8,6 +8,7 @@
 import { StorageService, KEY_RELAY_PACKAGE, KEY_RELAY_LOG } from './StorageService';
 import { ConfirmedNoteStore } from './ConfirmedNoteStore';
 import { ProfileSnapshotStore } from './ProfileSnapshotStore';
+import { SecretStore, SECRET_ALIAS_LLM_KEY, SECRET_ALIAS_SEARCH_KEY } from './SecretStore';
 
 // 复习页的掌握度与桌面卡片待复习数（键定义在 ReviewPage，此处集中清除）
 const KEY_REVIEW_MASTERY: string = 'review_mastery';
@@ -37,8 +38,10 @@ export class DataResetService {
     }
   }
 
-  // 清除本机全部信息（等价于清空整个 Preferences 文件）
+  // 清除本机全部信息（清空 Preferences 文件 + 删除系统安全存储中的 API 密钥）
   static async clearAllInformation(): Promise<boolean> {
+    await SecretStore.remove(SECRET_ALIAS_LLM_KEY);
+    await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
     return await StorageService.clearAll();
   }
 }

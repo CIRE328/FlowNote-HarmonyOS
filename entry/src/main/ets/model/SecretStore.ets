@@ -1,0 +1,89 @@
+// SecretStore.ets
+// 敏感凭据（API Key 等）安全存储：使用系统 @kit.AssetStoreKit（Asset Store）加密保存，
+// 不再以明文写入 Preferences。
+//  - 每条凭据以 alias 区分，仅在设备首次解锁后可读（DEVICE_FIRST_UNLOCKED）；
+//  - 读取失败/不存在时返回空串，不抛异常；
+//  - 旧版本残留在 Preferences 中的明文密钥由各业务服务在读取时迁移并清除。
+
+import { asset } from '@kit.AssetStoreKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
+
+// 业务凭据别名统一在此定义，避免各模块重复硬编码
+export const SECRET_ALIAS_LLM_KEY: string = 'flownote_llm_api_key';
+export const SECRET_ALIAS_SEARCH_KEY: string = 'flownote_search_api_key';
+
+export class SecretStore {
+
+  private static encode(text: string): Uint8Array {
+    const encoder: util.TextEncoder = new util.TextEncoder();
+    return encoder.encodeInto(text);
+  }
+
+  private static decode(bytes: Uint8Array): string {
+    const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+    return decoder.decodeToString(bytes);
+  }
+
+  private static aliasAttr(alias: string): asset.AssetMap {
+    const attr: asset.AssetMap = new Map();
+    attr.set(asset.Tag.ALIAS, SecretStore.encode(alias));
+    return attr;
+  }
+
+  // 保存（覆盖）一条凭据；secret 为空时视为删除
+  static async put(alias: string, secret: string): Promise<boolean> {
+    if (secret.length === 0) {
+      await SecretStore.remove(alias);
+      return true;
+    }
+    await SecretStore.remove(alias);
+    try {
+      const attr: asset.AssetMap = SecretStore.aliasAttr(alias);
+      attr.set(asset.Tag.SECRET, SecretStore.encode(secret));
+      attr.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
+      await asset.add(attr);
+      return true;
+    } catch (error) {
+      const err = error as BusinessError;
+      console.error(`[FlowNote] SecretStore.put failed: ${err.code} ${err.message}`);
+      return false;
+    }
+  }
+
+  // 读取一条凭据；不存在或读取失败返回空串
+  static async get(alias: string): Promise<string> {
+    try {
+      const query: asset.AssetMap = SecretStore.aliasAttr(alias);
+      query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
+      const results: Array<asset.AssetMap> = await asset.query(query);
+      if (results === undefined || results === null || results.length === 0) {
+        return '';
+      }
+      const value: asset.Value | undefined = results[0].get(asset.Tag.SECRET);
+      if (value === undefined || !(value instanceof Uint8Array)) {
+        return '';
+      }
+      return SecretStore.decode(value);
+    } catch (error) {
+      const err = error as BusinessError;
+      // NOT_FOUND 属于正常情况，不打印错误
+      if (err.code !== asset.ErrorCode.NOT_FOUND) {
+        console.error(`[FlowNote] SecretStore.get failed: ${err.code} ${err.message}`);
+      }
+      return '';
+    }
+  }
+
+  // 删除一条凭据（不存在时静默成功）
+  static async remove(alias: string): Promise<void> {
+    try {
+      await asset.remove(SecretStore.aliasAttr(alias));
+    } catch (error) {
+      const err = error as BusinessError;
+      if (err.code !== asset.ErrorCode.NOT_FOUND) {
+        console.error(`[FlowNote] SecretStore.remove failed: ${err.code} ${err.message}`);
+      }
+    }
+  }
+}

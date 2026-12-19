@@ -7,11 +7,13 @@ import { DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride } from
 import { StorageService, KEY_DEVICE_OVERRIDE } from '../model/StorageService';
 import { DataResetService } from '../model/DataResetService';
 import { StudySession } from '../model/DataModels';
+import { ThemeModeService } from '../model/ThemeModeService';
 import { Theme } from './Theme';
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
 
-const APP_VERSION: string = '1.5.0';
+const APP_VERSION: string = '1.6.0';
 
 // ============ 提示：三句话上手 ============
 @Component
@@ -31,7 +33,7 @@ export struct TipsPanel {
         this.step('3', '复习', '在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。')
         this.step('4', '画像', '在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。')
         this.step('5', '资料与目标', '在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。')
-        this.step('6', '接入', '左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名；「资料」页可另配检索端点。随时可关闭。')
+        this.step('6', '接入', '左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名，其下方可另配检索端点。随时可关闭。')
 
         Text('提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；' +
           '云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。' +
@@ -90,9 +92,12 @@ export struct SettingsPanel {
   @StorageLink('flownote_device_override') override: string = DeviceOverride.AUTO;
   @StorageLink('flownote_device_category') effectiveCategory: string = DeviceCategory.PHONE;
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
+  // 外观模式：system（默认跟随系统）/ light / dark
+  @StorageLink('flownote_theme_mode') themeMode: string = ThemeModeService.SYSTEM;
 
   @State profile: DeviceProfile = new DeviceProfile();
   @State foldLive: string = '';
+  @State llmDetailOpen: boolean = false;
 
   private cancelFold: (() => void) | null = null;
 
@@ -143,9 +148,11 @@ export struct SettingsPanel {
       }
       const ok = await DataResetService.clearAllInformation();
       if (ok) {
-        // 设备校正本身已被清除，运行时状态同步回到「跟随自动」
+        // 设备校正与外观设置本身已被清除，运行时状态同步回到默认值
         this.override = DeviceOverride.AUTO;
         this.applyCategory();
+        this.themeMode = ThemeModeService.SYSTEM;
+        ThemeModeService.apply(ThemeModeService.SYSTEM, getContext(this) as common.UIAbilityContext);
         this.resetRuntimeState();
         promptAction.showToast({ message: '已清除本机所有信息', duration: 2200 });
       } else {
@@ -202,6 +209,9 @@ export struct SettingsPanel {
     // 规范化持久化值（非法值回落为「跟随自动」）
     this.override = DeviceTypeService.parseOverride(this.override);
     this.applyCategory();
+    ThemeModeService.load().then((mode: string) => {
+      this.themeMode = mode;
+    });
     this.cancelFold = DeviceTypeService.registerFoldListener((status: number) => {
       this.foldLive = DeviceTypeService.foldLabel(status, true);
     });
@@ -228,19 +238,55 @@ export struct SettingsPanel {
     await StorageService.putString(KEY_DEVICE_OVERRIDE, v);
   }
 
+  // 切换外观模式：立即应用到全局颜色资源并持久化
+  private async chooseTheme(mode: string): Promise<void> {
+    const normalized: string = ThemeModeService.parse(mode);
+    this.themeMode = normalized;
+    ThemeModeService.apply(normalized, getContext(this) as common.UIAbilityContext);
+    await ThemeModeService.save(normalized);
+  }
+
   build() {
     Scroll() {
       Column() {
-        // 与其他菜单一致：第一行显示面板标题
-        Text('设置')
+        // 与其他菜单一致：第一行显示面板标题；二级页展开时隐藏
+        if (!this.llmDetailOpen) {
+          Text('设置')
+            .fontSize(Theme.FS_H2)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Theme.TEXT)
+            .width('100%')
+            .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 在线大模型（原「大模型」独立菜单，现合入设置）
+        LLMSettingsPanel({
+          onDetailChange: (open: boolean) => { this.llmDetailOpen = open; }
+        })
+
+        if (!this.llmDetailOpen) {
+        Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+
+        Text('外观')
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
+          .margin({ bottom: 4 })
+        Text('默认跟随系统，也可手动指定浅色或深色。')
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
-        // 在线大模型（原「大模型」独立菜单，现合入设置）
-        LLMSettingsPanel()
+        Row() {
+          this.themeOption('跟随系统', ThemeModeService.SYSTEM)
+          Blank().width(8)
+          this.themeOption('浅色', ThemeModeService.LIGHT)
+          Blank().width(8)
+          this.themeOption('深色', ThemeModeService.DARK)
+        }
+        .width('100%')
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
@@ -378,6 +424,7 @@ export struct SettingsPanel {
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ top: 6 })
+        }
       }
       .width('100%')
       .padding(Theme.SP_LG)
@@ -399,6 +446,19 @@ export struct SettingsPanel {
       .border({ width: 1, color: this.override === value ? Theme.PRIMARY : Theme.DIVIDER })
       .borderRadius(Theme.RADIUS_MD)
       .onClick(() => { this.choose(value); })
+  }
+
+  @Builder
+  themeOption(label: string, value: string) {
+    Button(label)
+      .fontSize(Theme.FS_SMALL)
+      .layoutWeight(1)
+      .height(38)
+      .backgroundColor(this.themeMode === value ? Theme.PRIMARY : Theme.CARD)
+      .fontColor(this.themeMode === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .border({ width: 1, color: this.themeMode === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .borderRadius(Theme.RADIUS_MD)
+      .onClick(() => { this.chooseTheme(value); })
   }
 
   @Builder
@@ -509,7 +569,8 @@ export struct HelpPanel {
           '每条都必须引用笔记原文片段并通过逐字校验，通不过的会被丢弃。\n\n' +
           '采纳后该笔记标为「待确认」并留下修正痕迹，复习页据此生成错题卡；' +
           '忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，' +
-          '自动降级为端侧规则标记，界面如实标注「端侧规则 · 降级结果」。'
+          '自动改用端侧多信号加权（疑问/转折词、低置信度与存疑标记、术语低频/未确认、复习遗忘记录），' +
+          '保留原文定位校验、去重与 Top N 排序，界面如实标注「端侧规则与学习统计」。'
       },
       {
         key: 'material',
@@ -518,16 +579,20 @@ export struct HelpPanel {
           '扫描件与图片内文字无法直接提取（PDF 会自动 OCR，仍失败会弹窗提示）。\n\n' +
           '点「按画像整理资料」后，云端结合画像（可选联网检索）输出分类结果，并逐条校验资料 id，' +
           '禁止编造条目；分类名可改、条目可移出，须点「保存分类到资料库」才写回。\n\n' +
-          '联网检索默认使用内置必应 RSS（无需 Key），可自配 GET ?q= 端点并优先使用；' +
-          '均失败时如实标注「未联网检索」。外文资料的中文摘要与术语对照由云端生成，' +
-          '仅供参考、未经事实核验。'
+          '联网检索默认使用内置必应 RSS（无需 Key），可在「设置 → 在线大模型」下方自配 GET ?q= 端点并优先使用，' +
+          '自定义端点不可用时提示并自动回退内置必应搜索；均失败时如实标注「未联网检索」。外文资料的中文摘要与术语对照由云端生成，' +
+          '仅供参考、未经事实核验。云端不可用时改用端侧 NlpService 分词（失败回退正则+停用词）' +
+          '做 TF-IDF 关键词权重与余弦/Jaccard 聚簇归类，并为长文本生成抽取式摘要（2~3 句）、' +
+          '提示疑似重复资料，标注「端侧关键词聚簇/抽取式摘要」；分类仍需用户确认后写回。'
       },
       {
         key: 'goal',
         title: '目标与计划',
         body: '在「资料」页的「目标与计划」中设置周期、科目、课堂/课下场景与每次时长；' +
           '云端按画像生成计划并强制分为【课堂内】与【课下】两段，计划落盘可回看。' +
-          '云端不可用时降级为端侧通用模板并明确标注「非 AI 生成」。'
+          '云端不可用时改用确定性「本地排期算法」：结合目标周期/时长/科目/场景、' +
+          'ReviewScheduler 到期卡与高 lapses 遗忘卡、画像薄弱维度，按时间预算拆分' +
+          '课堂内（轻量采集/存疑）与课下（到期复习→遗忘疑点→未确认入库→新资料阅读）任务。'
       },
       {
         key: 'llm',
@@ -535,7 +600,7 @@ export struct HelpPanel {
         body: '主推理采用云端 API 大模型，在「设置 → 在线大模型」中填写兼容 OpenAI /chat/completions ' +
           '协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、分词等辅助感知。' +
           '开关关闭或配置不全时不会发出任何网络请求；无网、鉴权失败、限流等都会返回可读错误，不填充假数据。\n\n' +
-          '密钥明文保存在本机 Preferences 且未加密，请勿在公共设备填写，可随时清除。\n\n' +
+          '密钥通过系统安全存储（Asset Store）加密保存在本机，不写入 Preferences，可随时清除。\n\n' +
           '端侧技能采用 Registry + 两阶段编排：把 OCR、分词实体抽取、TTS 朗读、本机笔记统计登记为技能，' +
           '由云端模型决定是否调用，App 在本地执行后回传结果，再由云端生成回答；' +
           '模型不支持工具调用时自动降级为纯文本回答。'
@@ -546,7 +611,8 @@ export struct HelpPanel {
         body: '端侧模型（由 HarmonyOS 提供，离线运行、数据不出设备）：Core Vision Kit 文字识别 OCR、' +
           'Core Speech Kit 语音识别与朗读、Natural Language Kit 中文分词与实体抽取。\n\n' +
           '端侧规则代码（非模型）：来源引用补齐、置信度判定、错题卡分类、复习卡固定句式出题、' +
-          '八维画像与紧凑上下文统计、资料分类 id 校验、计划端侧模板。\n\n' +
+          '八维画像与紧凑上下文统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、' +
+          '资料 TF-IDF 聚簇与抽取式摘要、导入音频端侧离线转写（writeAudio 喂流）。\n\n' +
           '云端大模型（用户自行配置）：学习规划问答、疑点推理、资料整理、目标计划与外文摘要，' +
           '所有云端输出均标注「云端生成」。\n\n' +
           '首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），' +
@@ -675,7 +741,7 @@ export struct AboutPanel {
           '在两阶段编排中作为可被云端调用的端侧技能。' +
           '端侧统计：八维学习者画像只由已确认入库记录、上传资料与本机复习反馈确定性统计生成，' +
           '以 JSON 快照落盘并附版本签名，云端只读取 300~500 字紧凑上下文，非模型推理。' +
-          '规则代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划端侧模板；' +
+          '规则与统计代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、资料 TF-IDF 聚簇与抽取式摘要、音频离线转写切片；' +
           '笔记页「端侧整理」与「核对提示」已移除。' +
           '云端大模型：由用户自行接入兼容 OpenAI 协议的 API，负责学习规划问答、结合画像的疑难点发现、' +
           '资料整理、目标计划与外文摘要；所有云端输出在界面标注「云端生成」，' +

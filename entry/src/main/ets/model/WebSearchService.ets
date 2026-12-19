@@ -11,7 +11,9 @@
 
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { promptAction } from '@kit.ArkUI';
 import { StorageService } from './StorageService';
+import { SecretStore, SECRET_ALIAS_SEARCH_KEY } from './SecretStore';
 
 export interface WebSearchHit {
   title: string;
@@ -54,17 +56,29 @@ export class WebSearchService {
   }
 
   static async apiKey(): Promise<string> {
-    return (await StorageService.getString(KEY_APIKEY, '')).trim();
+    const secureKey: string = (await SecretStore.get(SECRET_ALIAS_SEARCH_KEY)).trim();
+    if (secureKey.length > 0) {
+      return secureKey;
+    }
+    // 旧版本明文密钥迁移：转存系统安全存储并清除 Preferences 中的明文
+    const legacyKey: string = (await StorageService.getString(KEY_APIKEY, '')).trim();
+    if (legacyKey.length > 0) {
+      await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, legacyKey);
+      await StorageService.putString(KEY_APIKEY, '');
+    }
+    return legacyKey;
   }
 
   static async configure(endpoint: string, apiKey: string): Promise<void> {
     await StorageService.putString(KEY_ENDPOINT, endpoint.trim());
-    await StorageService.putString(KEY_APIKEY, apiKey.trim());
+    await StorageService.putString(KEY_APIKEY, '');
+    await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, apiKey.trim());
   }
 
   static async clear(): Promise<void> {
     await StorageService.putString(KEY_ENDPOINT, '');
     await StorageService.putString(KEY_APIKEY, '');
+    await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
   }
 
   // 把命中结果拼成给大模型看的「公开资料摘录」，并明确标注来源
@@ -96,7 +110,33 @@ export class WebSearchService {
       return await WebSearchService.builtinSearch(q);
     }
     const key: string = await WebSearchService.apiKey();
+    const custom: WebSearchOutcome = await WebSearchService.customSearch(q, endpoint, key);
+    if (custom.ok) {
+      return custom;
+    }
+    // 自定义端点不可用：提示用户并自动回退内置必应 RSS
+    const fallback: WebSearchOutcome = await WebSearchService.builtinSearch(q);
+    if (fallback.ok) {
+      promptAction.showToast({
+        message: '自定义检索端点不可用，已自动回退内置必应搜索',
+        duration: 2400
+      });
+      return {
+        ok: true,
+        hits: fallback.hits,
+        reason: '自定义端点不可用（' + custom.reason + '），已自动回退' + fallback.reason,
+        endpoint: fallback.endpoint
+      };
+    }
+    return {
+      ok: false, hits: [],
+      reason: '自定义端点不可用（' + custom.reason + '）；' + fallback.reason,
+      endpoint: endpoint
+    };
+  }
 
+  // 自定义检索端点：GET ?q=关键词，兼容 results/data/items/organic 四种 JSON 结构
+  private static async customSearch(q: string, endpoint: string, key: string): Promise<WebSearchOutcome> {
     const separator: string = endpoint.indexOf('?') >= 0 ? '&' : '?';
     const url: string = endpoint + separator + 'q=' + encodeURIComponent(q);
     const request: http.HttpRequest = http.createHttp();
@@ -115,7 +155,7 @@ export class WebSearchService {
       if (response.responseCode !== 200) {
         return {
           ok: false, hits: [],
-          reason: '检索端点返回 ' + response.responseCode.toString() + '，本次不联网',
+          reason: '检索端点返回 ' + response.responseCode.toString(),
           endpoint: endpoint
         };
       }

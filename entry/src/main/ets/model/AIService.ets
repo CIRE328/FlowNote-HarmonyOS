@@ -19,7 +19,7 @@ export class AIService {
 
   // 静默补齐术语标签：只处理还没有标签的笔记，最多 30 条。
   // 现在仅由笔记页在「确认/修正并入库」时调用，不再作为页面级「端侧整理」功能。
-  static async enrichTags(notes: NoteItem[]): Promise<number> {
+  static async enrichTags(notes: NoteItem[], referenceTimestamp?: number): Promise<number> {
     let filled: number = 0;
     let attempted: number = 0;
     for (const note of notes) {
@@ -30,9 +30,14 @@ export class AIService {
         break;
       }
       attempted++;
-      const analysis: NlpAnalysis = await NlpService.analyze(note.text);
+      const analysis: NlpAnalysis = await NlpService.analyze(note.text, referenceTimestamp);
       if (!analysis.ok) {
-        break;
+        // 仅在端侧 NLP 永久不可用时才中止后续笔记；
+        // 文本过短或单次调用失败只跳过本条，不阻断其余笔记
+        if (!NlpService.isAvailable()) {
+          break;
+        }
+        continue;
       }
       if (analysis.tags.length > 0) {
         note.tags = analysis.tags.join(TAG_SEP);
@@ -69,16 +74,23 @@ export class AIService {
     return cards;
   }
 
-  // 从分词结果的术语里出题；无术语时退回首句复述
+  // 从分词结果的术语里出题：单术语释义 / 多术语挖空或对比 / 无术语首句复述
   private static makeQuestion(note: NoteItem): string {
     const tags: string[] = note.tagList();
     const terms: string[] = [];
     for (const tag of tags) {
-      if (tag.indexOf('·') < 0) {
+      if (tag.indexOf('·') < 0 && terms.indexOf(tag) < 0 && terms.length < 3) {
         terms.push(tag);
       }
     }
-    if (terms.length > 0) {
+    if (terms.length >= 2) {
+      const cloze: string = AIService.makeCloze(note.text, terms);
+      if (cloze.length > 0) {
+        return cloze;
+      }
+      return '请对比「' + terms[0] + '」与「' + terms[1] + '」的含义、作用与联系。';
+    }
+    if (terms.length === 1) {
       const term: string = terms[0];
       if (note.text.indexOf('是指') >= 0 || note.text.indexOf('定义') >= 0) {
         return `请解释「${term}」的含义`;
@@ -86,6 +98,34 @@ export class AIService {
       return `请说明「${term}」在这条笔记中的作用`;
     }
     return AIService.fallbackQuestion(note.text);
+  }
+
+  // 多术语挖空：将原文中前两个术语替换为「____」；无法替换两个或文本过长时返回空串（走对比提问）
+  private static makeCloze(text: string, terms: string[]): string {
+    const ordered: string[] = [];
+    for (const t of terms) {
+      ordered.push(t);
+    }
+    ordered.sort((a: string, b: string) => b.length - a.length);
+    let blanked: string = text;
+    let replaced: number = 0;
+    for (const term of ordered) {
+      const pos: number = blanked.indexOf(term);
+      if (pos >= 0) {
+        blanked = blanked.substring(0, pos) + '「____」' + blanked.substring(pos + term.length);
+        replaced++;
+        if (replaced >= 2) {
+          break;
+        }
+      }
+    }
+    if (replaced < 2) {
+      return '';
+    }
+    if (blanked.length > 120) {
+      blanked = blanked.substring(0, 120) + '…';
+    }
+    return '请补全下列笔记中的空缺术语：' + blanked;
   }
 
   // 规则：取第一句作为考点提问（无术语时的降级方案）

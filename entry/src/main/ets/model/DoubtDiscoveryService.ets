@@ -8,9 +8,11 @@
 //   2) 界面必须标注「云端生成 · AI 推断」以及引用了哪些画像维度；
 //   3) 采纳/忽略都要回流校准画像权重（LearnerProfileStore.recordFeedback）。
 //
-// 【冷启动 / 降级】云端未开启、配置不全或调用失败时，
-//   降级为端侧规则（不确定词 + 低置信度 + 术语标签），并如实标注来源，
-//   绝不假装是云端生成。画像样本不足只影响提示文案，不再阻断云端调用。
+// 【冷启动 / 端侧本地能力】云端未开启、配置不全或调用失败时，
+//   使用「端侧规则与学习统计」多信号加权打分：
+//   文本疑问/转折词 + OCR/ASR 低置信度与存疑标记 + textProcessing 术语在
+//   ConfirmedNoteStore 中频次低/未确认 + ReviewScheduler 中 lapses>0 或 ease<2.2
+//   的关联知识点；保留原文定位校验、去重与 Top N 排序，如实标注来源。
 
 import { StudySession, NoteItem, VerifyState } from './DataModels';
 import { CloudLLMService, LLMResult } from './CloudLLMService';
@@ -18,6 +20,9 @@ import { LLMConfig, LLMConfigService } from './LLMConfigService';
 import { LearnerProfile, ProfileDim, LearnerProfileStore } from './LearnerProfile';
 import { ProfileSnapshotStore } from './ProfileSnapshotStore';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
+import { NlpService, NlpAnalysis } from './NlpService';
+import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
+import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
 
 // 单条疑点建议
 export interface DoubtItem {
@@ -34,7 +39,7 @@ export interface DoubtItem {
 export interface DoubtResult {
   ok: boolean;
   items: DoubtItem[];
-  source: string;         // '云端生成' / '端侧规则（降级）'
+  source: string;         // '云端生成' / '端侧规则与学习统计'
   citation: string;
   usedDimensions: string[];
   degraded: boolean;
@@ -53,7 +58,31 @@ interface RawDoubtPayload {
   items?: RawDoubtItem[];
 }
 
+interface SentenceSpan {
+  text: string;
+  start: number;
+  end: number;
+}
+
+interface ScoredCandidate {
+  quote: string;
+  start: number;
+  score: number;
+  reasons: string[];
+  hasTerm: boolean;
+  hasWeak: boolean;
+}
+
+interface WeakTerm {
+  term: string;
+  lapses: number;
+  lowEase: boolean;
+}
+
 const UNCERTAIN_WORDS: string[] = ['好像', '大概', '可能', '似乎', '不确定', '??', '？', '约', '或许'];
+const QUESTION_WORDS: string[] = ['为什么', '怎么', '如何', '是否', '难道', '吗', '？', '?', '什么', '哪'];
+const CONTRAST_WORDS: string[] = ['但是', '然而', '不过', '可是', '其实', '实际上', '相反', '反而', '却', '只是', '问题是', '容易混淆', '注意'];
+const TOP_N: number = 5;
 
 export class DoubtDiscoveryService {
 
@@ -64,15 +93,20 @@ export class DoubtDiscoveryService {
     const profile: LearnerProfile = await ProfileSnapshotStore.resolve(sessions);
     const bundle: PromptBundle = PromptBuilder.doubt(note.text, profile);
 
-    const canCloud: boolean = config.enabled && LLMConfigService.ready(config);
+    const canCloud: boolean = LLMConfigService.isFeatureEnabled(config, 'doubtDiscovery');
     if (!canCloud) {
-      const reason: string = !config.enabled ? '云端大模型已关闭' : '云端配置不完整';
-      return DoubtDiscoveryService.localFallback(note, profile, bundle, reason);
+      let reason: string = '疑点发现的云端调用已在详细功能设置中关闭';
+      if (!config.enabled) {
+        reason = '云端大模型已关闭';
+      } else if (!LLMConfigService.ready(config)) {
+        reason = '云端配置不完整';
+      }
+      return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, reason);
     }
 
     const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, true);
     if (!result.ok) {
-      return DoubtDiscoveryService.localFallback(note, profile, bundle, result.error);
+      return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, result.error);
     }
 
     const items: DoubtItem[] = DoubtDiscoveryService.parse(result.content, note);
@@ -157,84 +191,354 @@ export class DoubtDiscoveryService {
     return text.trim();
   }
 
-  // 端侧规则降级：只用确定性关键词与既有字段，标注为规则生成
-  private static localFallback(note: NoteItem, profile: LearnerProfile,
-                               bundle: PromptBundle, reason: string): DoubtResult {
+  // 按句切分，保留原文起止位置，保证 quote 可被 indexOf 校验
+  private static splitSentences(text: string): SentenceSpan[] {
+    const spans: SentenceSpan[] = [];
+    const boundaries: string = '。！？；!?;\n';
+    let start: number = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch: string = text.charAt(i);
+      if (boundaries.indexOf(ch) >= 0) {
+        DoubtDiscoveryService.pushSpan(spans, text, start, i + 1);
+        start = i + 1;
+      }
+    }
+    if (start < text.length) {
+      DoubtDiscoveryService.pushSpan(spans, text, start, text.length);
+    }
+    return spans;
+  }
+
+  private static pushSpan(spans: SentenceSpan[], text: string, from: number, to: number): void {
+    let s: number = from;
+    let e: number = to;
+    while (s < e && text.charAt(s).trim().length === 0) {
+      s++;
+    }
+    while (e > s && text.charAt(e - 1).trim().length === 0) {
+      e--;
+    }
+    if (e - s < 2) {
+      return;
+    }
+    spans.push({ text: text.substring(s, e), start: s, end: e });
+  }
+
+  private static containsAny(text: string, words: string[]): string[] {
+    const hits: string[] = [];
+    for (const w of words) {
+      if (text.indexOf(w) >= 0 && hits.indexOf(w) < 0) {
+        hits.push(w);
+      }
+    }
+    return hits;
+  }
+
+  // 从 textProcessing 抽取术语；不可用时回退到既有标签与正则候选
+  private static async extractTerms(note: NoteItem): Promise<string[]> {
+    const terms: string[] = [];
+    const analysis: NlpAnalysis = await NlpService.analyze(note.text);
+    if (analysis.ok) {
+      for (const t of analysis.terms) {
+        if (terms.indexOf(t) < 0) {
+          terms.push(t);
+        }
+      }
+    }
+    for (const t of note.tagList()) {
+      if (t.indexOf('·') >= 0) {
+        continue;
+      }
+      if (terms.indexOf(t) < 0) {
+        terms.push(t);
+      }
+    }
+    if (terms.length === 0) {
+      // 回退：抽取长度 2~6 的中文/英文连续片段作为候选术语
+      const matches: RegExpMatchArray | null =
+        note.text.match(/[\u4e00-\u9fff]{2,6}|[A-Za-z][A-Za-z0-9_-]{2,}/g);
+      if (matches !== null) {
+        for (const m of matches) {
+          if (terms.indexOf(m) < 0 && terms.length < 8) {
+            terms.push(m);
+          }
+        }
+      }
+    }
+    return terms;
+  }
+
+  // 端侧规则与学习统计：多信号加权打分（确定性，无云端模型参与）
+  private static async localFallback(note: NoteItem, sessions: StudySession[],
+                                     profile: LearnerProfile, bundle: PromptBundle,
+                                     reason: string): Promise<DoubtResult> {
+    // 信号 1：术语在已确认库中的频次 / 本条是否已入库
+    const records: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+    const termFreq: Record<string, number> = {};
+    let noteConfirmed: boolean = false;
+    for (const r of records) {
+      if (r.noteId === note.id) {
+        noteConfirmed = true;
+      }
+      if (r.tags.length === 0) {
+        continue;
+      }
+      for (const raw of r.tags.split(';')) {
+        const t: string = raw.trim();
+        if (t.length === 0 || t.indexOf('·') >= 0) {
+          continue;
+        }
+        const prev: number = termFreq[t] !== undefined ? termFreq[t] : 0;
+        termFreq[t] = prev + 1;
+      }
+    }
+
+    // 信号 2：ReviewScheduler 中 lapses>0 或 ease<2.2 的关联知识点
+    const schedules: Record<string, ReviewSchedule> = await ReviewScheduler.loadAll();
+    const weakTerms: WeakTerm[] = [];
+    for (const s of sessions) {
+      for (const n of s.notes) {
+        const cardId: string = 'card-' + n.id;
+        const sch: ReviewSchedule | undefined = schedules[cardId];
+        if (sch === undefined || sch === null) {
+          continue;
+        }
+        if (sch.lapses <= 0 && sch.ease >= 2.2) {
+          continue;
+        }
+        for (const tag of n.tagList()) {
+          if (tag.indexOf('·') >= 0) {
+            continue;
+          }
+          let exists: boolean = false;
+          for (const w of weakTerms) {
+            if (w.term === tag) {
+              w.lapses += sch.lapses;
+              w.lowEase = w.lowEase || sch.ease < 2.2;
+              exists = true;
+              break;
+            }
+          }
+          if (!exists) {
+            weakTerms.push({ term: tag, lapses: sch.lapses, lowEase: sch.ease < 2.2 });
+          }
+        }
+      }
+    }
+
+    const terms: string[] = await DoubtDiscoveryService.extractTerms(note);
+    const spans: SentenceSpan[] = DoubtDiscoveryService.splitSentences(note.text);
+    const candidates: ScoredCandidate[] = [];
+
+    // 笔记级信号：OCR/ASR 低置信度 + 存疑标记 + 修正留痕
+    const lowConfidence: boolean = note.confidence < 0.75;
+    const doubtMarked: boolean = note.verify === VerifyState.DOUBT;
+    const corrected: boolean = note.hasHistory();
+    const noteLevelReasons: string[] = [];
+    let noteLevelScore: number = 0;
+    if (lowConfidence) {
+      noteLevelScore += 0.5;
+      noteLevelReasons.push('识别置信度 ' + note.confidencePercent().toString() +
+        '% 低于 75%（+0.50）');
+    }
+    if (doubtMarked) {
+      noteLevelScore += 0.45;
+      noteLevelReasons.push('该条已标记为存疑/待确认（+0.45）');
+    }
+    if (corrected) {
+      noteLevelScore += 0.15;
+      noteLevelReasons.push('该条存在人工修正留痕（+0.15）');
+    }
+
+    let bestSpanIndex: number = -1;
+    let bestSpanScore: number = -1;
+
+    for (let i = 0; i < spans.length; i++) {
+      const span: SentenceSpan = spans[i];
+      const reasons: string[] = [];
+      let score: number = 0;
+      let hasTerm: boolean = false;
+      let hasWeak: boolean = false;
+
+      // 文本疑问/转折/不确定词
+      const qHits: string[] = DoubtDiscoveryService.containsAny(span.text, QUESTION_WORDS);
+      if (qHits.length > 0) {
+        score += 0.45;
+        reasons.push('疑问词「' + qHits[0] + '」（+0.45）');
+      }
+      const cHits: string[] = DoubtDiscoveryService.containsAny(span.text, CONTRAST_WORDS);
+      if (cHits.length > 0) {
+        score += 0.35;
+        reasons.push('转折/提示词「' + cHits[0] + '」（+0.35）');
+      }
+      const uHits: string[] = DoubtDiscoveryService.containsAny(span.text, UNCERTAIN_WORDS);
+      if (uHits.length > 0) {
+        score += 0.30;
+        reasons.push('不确定表述「' + uHits[0] + '」（+0.30）');
+      }
+      // 术语信号：textProcessing 抽出但已确认库频次低 / 本条未确认
+      for (const term of terms) {
+        if (span.text.indexOf(term) < 0) {
+          continue;
+        }
+        const freq: number = termFreq[term] !== undefined ? termFreq[term] : 0;
+        if (!noteConfirmed || freq <= 1) {
+          let add: number = 0.30;
+          let why: string = '术语「' + term + '」在已确认库出现 ' + freq.toString() + ' 次';
+          if (!noteConfirmed) {
+            why = why + '且本条尚未确认入库';
+            add += 0.10;
+          }
+          score += add;
+          reasons.push(why + '（+' + add.toFixed(2) + '）');
+          hasTerm = true;
+        }
+      }
+
+      // 复习排程信号：关联知识点曾遗忘或难度因子偏低
+      for (const wt of weakTerms) {
+        if (span.text.indexOf(wt.term) < 0) {
+          continue;
+        }
+        let add: number = 0.30;
+        let why: string = '关联知识点「' + wt.term + '」';
+        if (wt.lapses > 0) {
+          why = why + '复习遗忘 ' + wt.lapses.toString() + ' 次';
+          if (wt.lapses > 1) {
+            add += 0.10;
+          }
+        } else {
+          why = why + '难度因子低于 2.2';
+        }
+        score += add;
+        reasons.push(why + '（+' + add.toFixed(2) + '）');
+        hasWeak = true;
+      }
+
+      if (score > bestSpanScore) {
+        bestSpanScore = score;
+        bestSpanIndex = i;
+      }
+      if (score > 0) {
+        candidates.push({
+          quote: span.text,
+          start: span.start,
+          score: score,
+          reasons: reasons,
+          hasTerm: hasTerm,
+          hasWeak: hasWeak
+        });
+      }
+    }
+
+    // 笔记级信号只加在文本信号最高的句子上，避免低置信度导致整篇泛化
+    if (noteLevelScore > 0) {
+      if (candidates.length > 0 && bestSpanIndex >= 0) {
+        const bestQuote: string = spans[bestSpanIndex].text;
+        for (const c of candidates) {
+          if (c.quote === bestQuote) {
+            c.score += noteLevelScore;
+            for (const r of noteLevelReasons) {
+              c.reasons.push(r);
+            }
+            break;
+          }
+        }
+      } else if (spans.length > 0) {
+        const span: SentenceSpan = spans[0];
+        candidates.push({
+          quote: span.text,
+          start: span.start,
+          score: noteLevelScore,
+          reasons: noteLevelReasons,
+          hasTerm: false,
+          hasWeak: false
+        });
+      }
+    }
+
+    // 去重（同一 quote 合并分数与原因）并按分数降序取 Top N
+    const deduped: ScoredCandidate[] = [];
+    for (const c of candidates) {
+      let merged: boolean = false;
+      for (const d of deduped) {
+        if (d.quote === c.quote) {
+          d.score += c.score;
+          for (const r of c.reasons) {
+            if (d.reasons.indexOf(r) < 0) {
+              d.reasons.push(r);
+            }
+          }
+          d.hasTerm = d.hasTerm || c.hasTerm;
+          d.hasWeak = d.hasWeak || c.hasWeak;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) {
+        deduped.push(c);
+      }
+    }
+    deduped.sort((a: ScoredCandidate, b: ScoredCandidate) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      return a.start - b.start;
+    });
+
     const items: DoubtItem[] = [];
     let index: number = 0;
-
-    // 1) 不确定表述：命中则把包含它的短句作为 quote
-    for (const word of UNCERTAIN_WORDS) {
-      const pos: number = note.text.indexOf(word);
-      if (pos >= 0) {
-        const from: number = Math.max(0, pos - 8);
-        const to: number = Math.min(note.text.length, pos + word.length + 8);
-        const quote: string = note.text.substring(from, to);
-        index++;
-        items.push({
-          id: 'local-' + index.toString(),
-          noteId: note.id,
-          quote: quote,
-          reason: '原文含不确定表述「' + word + '」，端侧规则据此标记；' +
-            (profile.sampleEnough ? '结合画像「薄弱环节」维度，这类表述通常需要复核。'
-              : '当前画像样本不足，仅按规则标记。'),
-          dimension: ProfileDim.WEAK,
-          suggestion: '结合教材或回放录音确认该处表述是否准确。',
-          accepted: false,
-          adopted: false
-        });
+    for (const c of deduped) {
+      if (items.length >= TOP_N) {
         break;
       }
-    }
-
-    // 2) 低置信度识别结果
-    if (note.confidence < 0.75 && items.length < 3) {
-      const quote: string = note.text.length > 24 ? note.text.substring(0, 24) : note.text;
-      if (quote.length >= 2) {
-        index++;
-        items.push({
-          id: 'local-' + index.toString(),
-          noteId: note.id,
-          quote: quote,
-          reason: '该条识别置信度 ' + note.confidencePercent().toString() +
-            '%，低于 75%，端侧规则建议核对。',
-          dimension: ProfileDim.WEAK,
-          suggestion: '查看原始板书/录音，确认转写是否有误。',
-          accepted: false,
-          adopted: false
-        });
+      // 原文定位校验：quote 必须能在原文中找到
+      const pos: number = note.text.indexOf(c.quote);
+      if (c.quote.length < 2 || pos < 0) {
+        continue;
       }
-    }
-
-    // 3) 术语标签：提示逐一确认（仅当已有标签且还有余量）
-    const tags: string[] = note.tagList();
-    if (tags.length > 0 && items.length < 3) {
-      const term: string = tags[0];
-      const quote: string = note.text.indexOf(term) >= 0
-        ? term : (note.text.length > 16 ? note.text.substring(0, 16) : note.text);
-      if (quote.length >= 2) {
-        index++;
-        items.push({
-          id: 'local-' + index.toString(),
-          noteId: note.id,
-          quote: quote,
-          reason: '端侧分词抽出的术语「' + term + '」建议确认是否听准、写对。',
-          dimension: ProfileDim.TERM,
-          suggestion: '核对术语写法，必要时在笔记页修正并留痕。',
-          accepted: false,
-          adopted: false
-        });
+      index++;
+      let dim: string = ProfileDim.WEAK;
+      if (c.hasWeak) {
+        dim = ProfileDim.MASTERY;
+      } else if (c.hasTerm) {
+        dim = ProfileDim.TERM;
       }
+      let suggestion: string = '回到原文标注位置，结合教材/回放录音逐句核对。';
+      if (c.hasWeak) {
+        suggestion = '该知识点在复习中反复遗忘，建议回看原文后重做对应复习卡。';
+      } else if (c.hasTerm) {
+        suggestion = '核对术语写法与含义，确认无误后再入库，避免错误进入画像。';
+      }
+      items.push({
+        id: 'local-' + Date.now().toString() + '-' + index.toString(),
+        noteId: note.id,
+        quote: c.quote,
+        reason: '命中信号：' + c.reasons.join('；') + '；综合得分 ' +
+          c.score.toFixed(2) + '（端侧规则与学习统计）',
+        dimension: dim,
+        suggestion: suggestion,
+        accepted: false,
+        adopted: false
+      });
     }
 
+    const localDims: string[] = [];
+    for (const d of bundle.usedDimensions) {
+      localDims.push(d);
+    }
+    if (localDims.indexOf(ProfileDim.MASTERY) < 0) {
+      localDims.push(ProfileDim.MASTERY);
+    }
     return {
       ok: true,
       items: items,
-      source: '端侧规则（降级）',
-      citation: bundle.citation,
-      usedDimensions: bundle.usedDimensions,
+      source: '端侧规则与学习统计',
+      citation: PromptBuilder.citation(localDims),
+      usedDimensions: localDims,
       degraded: true,
-      error: '云端未参与：' + reason + '。以下为端侧规则标记，非 AI 语义推断。'
+      error: '云端未参与：' + reason + '。以下为端侧多信号加权结果（非 AI 语义推断），' +
+        (items.length === 0 ? '未命中可定位的疑点信号。' : '请核对后逐条采纳或忽略。')
     };
   }
 

@@ -12,41 +12,98 @@
 // 【轮次上限】最多 3 轮工具调用，避免模型反复调用造成成本与延迟失控。
 
 import { CloudLLMService, LLMMessage, LLMToolCall, LLMResult } from './CloudLLMService';
-import { LLMConfig } from './LLMConfigService';
+import { LLMConfig, LLMConfigService } from './LLMConfigService';
 import { EdgeSkillRegistry, SkillExecutor, SkillContext, SkillRunResult, SkillCall } from './EdgeSkill';
 
 const MAX_TOOL_ROUNDS: number = 3;
+// 仅当 400 报错与 tool/function 能力不支持相关时才自动降级重试
+const TOOL_UNSUPPORTED_HINTS: string[] = [
+  'tool', 'function', 'function_call', 'tool_choice', 'tool_calls', '工具', '函数'
+];
+
+export interface SkillRunOptions {
+  onProgress?: (stage: string) => void;
+  // 有副作用技能执行前的可控校验：返回 false 时跳过执行并如实回传
+  confirmSideEffect?: (skillName: string, title: string) => boolean;
+  // 取消键：传入后可通过 CloudLLMService.cancel(key) 立即中断本轮编排
+  cancelKey?: string;
+}
 
 export class SkillOrchestrator {
+
+  // 判断 400 错误是否与 tools/function 不支持相关
+  static isToolUnsupportedError(error: string): boolean {
+    const lower: string = error.toLowerCase();
+    for (const hint of TOOL_UNSUPPORTED_HINTS) {
+      if (lower.indexOf(hint) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // systemPrompt：业务层（如 PromptBuilder）组织好的系统提示词，可含用户画像
   // userText：用户本轮输入
   // ctx：端侧执行上下文（当前会话数据）
+  // options：可选阶段进度回调与副作用技能执行前校验
   static async run(systemPrompt: string, userText: string, config: LLMConfig,
-                   ctx: SkillContext): Promise<SkillRunResult> {
+                   ctx: SkillContext, options?: SkillRunOptions): Promise<SkillRunResult> {
     if (!config.enabled) {
       return SkillOrchestrator.failed('云端大模型已关闭，可在「大模型」设置中开启', true);
     }
+    if (!LLMConfigService.isFeatureEnabled(config, 'profileQA')) {
+      const reason: string = !LLMConfigService.ready(config)
+        ? '云端配置不完整，请在「大模型」设置中补全'
+        : '画像问答与技能编排已在「详细功能设置」中关闭';
+      return SkillOrchestrator.failed(reason, true);
+    }
+
+    const progress = (stage: string): void => {
+      if (options !== undefined && options.onProgress !== undefined) {
+        options.onProgress(stage);
+      }
+    };
 
     const tools = EdgeSkillRegistry.tools();
+    // 正常传入 tools 参数时不再重复拼接技能清单（tools schema 已包含描述），节省 Token
+    let systemWithSkills: boolean = false;
     const messages: LLMMessage[] = [
-      { role: 'system', content: systemPrompt + '\n\n' + EdgeSkillRegistry.describe() },
+      { role: 'system', content: systemPrompt },
       { role: 'user', content: userText }
     ];
+    const withSkills = (): void => {
+      if (!systemWithSkills) {
+        messages[0] = { role: 'system', content: systemPrompt + '\n\n' + EdgeSkillRegistry.describe() };
+        systemWithSkills = true;
+      }
+    };
     const calledSkills: string[] = [];
     const skillNotes: string[] = [];
     let degraded: boolean = false;
 
+    const cancelKey: string = (options !== undefined && options.cancelKey !== undefined)
+      ? options.cancelKey : '';
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return SkillOrchestrator.failed('请求已取消', degraded);
+      }
       const isLast: boolean = round === MAX_TOOL_ROUNDS;
+      if (isLast) {
+        // 最后一轮不再传 tools，保留技能清单供模型理解已执行技能
+        withSkills();
+      }
+      progress('正在请求云端决策（第 ' + (round + 1).toString() + ' 轮）…');
       let result: LLMResult = await CloudLLMService.chat(
-        messages, config, false, isLast ? [] : tools
+        messages, config, false, isLast ? [] : tools, cancelKey
       );
 
-      // 服务端不支持 tools：去掉工具声明重试一次（仅在第 0 轮）
-      if (!result.ok && result.statusCode === 400 && round === 0) {
+      // 服务端不支持 tools：仅在 400 且报错与 tool/function 相关时去掉工具声明重试一次
+      if (!result.ok && result.statusCode === 400 && round === 0 &&
+        SkillOrchestrator.isToolUnsupportedError(result.error)) {
         degraded = true;
-        result = await CloudLLMService.chat(messages, config, false, []);
+        withSkills();
+        progress('模型不支持工具调用，正在降级为纯文本回答…');
+        result = await CloudLLMService.chat(messages, config, false, [], cancelKey);
       }
       if (!result.ok) {
         return SkillOrchestrator.failed(result.error, degraded);
@@ -81,6 +138,25 @@ export class SkillOrchestrator {
       // 逐个在端侧执行，并把结果作为 tool message 回传
       for (const toolCall of result.toolCalls) {
         const call: SkillCall = SkillOrchestrator.toCall(toolCall);
+        const spec = EdgeSkillRegistry.find(call.name);
+        const title: string = spec !== null ? spec.title : call.name;
+        // 有副作用的技能（如设备朗读）先经调用方校验
+        if (spec !== null && spec.sideEffect === true && options !== undefined &&
+          options.confirmSideEffect !== undefined) {
+          const allowed: boolean = options.confirmSideEffect(call.name, title);
+          if (!allowed) {
+            skillNotes.push('用户未允许执行「' + title + '」');
+            const denied: LLMMessage = {
+              role: 'tool',
+              content: '用户已拒绝执行该有副作用的端侧技能：' + call.name + '，请勿假设已执行。',
+              tool_call_id: call.id,
+              name: call.name
+            };
+            messages.push(denied);
+            continue;
+          }
+        }
+        progress('正在调用' + title + '…');
         const exec = await SkillExecutor.execute(call, ctx);
         calledSkills.push(call.name);
         skillNotes.push(exec.note);

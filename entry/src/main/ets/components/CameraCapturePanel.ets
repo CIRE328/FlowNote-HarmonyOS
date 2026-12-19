@@ -1,0 +1,144 @@
+// CameraCapturePanel.ets
+// 拍照识别取景面板：先显示实时相机预览，用户点击「确定拍照」后再真正拍照并返回 URI。
+// 真机走标准 JPEG 拍照；模拟器虚拟相机无 JPEG 规格时由 DeviceService 自动降级抓取预览帧。
+
+import { Theme } from './Theme';
+import { CaptureResult, DeviceService } from '../model/DeviceService';
+import { promptAction } from '@kit.ArkUI';
+
+@Component
+export struct CameraCapturePanel {
+  onCapture: (result: CaptureResult) => void = () => {};
+  onCancel: () => void = () => {};
+  // 全屏内容覆盖层需自行避开状态栏与底部手势条
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
+
+  @State previewReady: boolean = false;
+  @State errorText: string = '';
+  @State capturing: boolean = false;
+  private xController: XComponentController = new XComponentController();
+
+  aboutToDisappear(): void {
+    DeviceService.closeCameraPreview();
+  }
+
+  private async startPreview(): Promise<void> {
+    this.errorText = '';
+    this.previewReady = false;
+    const surfaceId: string = this.xController.getXComponentSurfaceId();
+    if (surfaceId.length === 0) {
+      this.errorText = '相机预览初始化失败';
+      return;
+    }
+    const res = await DeviceService.startCameraPreview(getContext(this), surfaceId);
+    if (!res.success) {
+      this.errorText = res.message;
+      return;
+    }
+    this.previewReady = true;
+  }
+
+  private async confirmCapture(): Promise<void> {
+    if (!this.previewReady || this.capturing) {
+      return;
+    }
+    this.capturing = true;
+    const result: CaptureResult = await DeviceService.captureCameraPreview(getContext(this));
+    this.capturing = false;
+    if (!result.success) {
+      promptAction.showToast({ message: result.message, duration: 2200 });
+      return;
+    }
+    await DeviceService.closeCameraPreview();
+    this.previewReady = false;
+    this.onCapture(result);
+  }
+
+  private cancel(): void {
+    DeviceService.closeCameraPreview();
+    this.onCancel();
+  }
+
+  build() {
+    Column() {
+      // 顶部操作栏
+      Row() {
+        Text('拍照识别')
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+        Blank()
+        Text('取消')
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .onClick(() => { this.cancel(); })
+      }
+      .width('100%')
+      .margin({ bottom: Theme.SP_SM })
+
+      // 实时预览取景框
+      Stack({ alignContent: Alignment.Center }) {
+        XComponent({
+          id: 'cameraPreview',
+          type: XComponentType.SURFACE,
+          controller: this.xController
+        })
+          .width('100%')
+          .height('100%')
+          .onLoad(() => { this.startPreview(); })
+
+        if (!this.previewReady) {
+          Column() {
+            if (this.errorText.length > 0) {
+              Text(this.errorText)
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Color.White)
+                .textAlign(TextAlign.Center)
+                .padding(Theme.SP_MD)
+            } else {
+              LoadingProgress()
+                .width(32)
+                .height(32)
+                .color(Color.White)
+              Text('正在打开相机…')
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Color.White)
+                .margin({ top: Theme.SP_SM })
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .backgroundColor(Color.Black)
+      .borderRadius(Theme.RADIUS_MD)
+      .clip(true)
+
+      Button(this.capturing ? '拍照中…' : '确定拍照')
+        .width('100%')
+        .height(46)
+        .fontSize(Theme.FS_BODY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.ON_PRIMARY)
+        .backgroundColor(this.previewReady && !this.capturing ? Theme.PRIMARY : Theme.TEXT_HINT)
+        .borderRadius(Theme.RADIUS_MD)
+        .enabled(this.previewReady && !this.capturing)
+        .onClick(() => { this.confirmCapture(); })
+        .margin({ top: Theme.SP_MD })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({
+      left: Theme.SP_LG,
+      right: Theme.SP_LG,
+      top: px2vp(this.avoidTopPx) + Theme.SP_LG,
+      bottom: px2vp(this.avoidBottomPx) + Theme.SP_LG
+    })
+    .backgroundColor(Theme.BG)
+  }
+}

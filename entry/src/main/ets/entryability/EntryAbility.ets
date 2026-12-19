@@ -26,6 +26,7 @@ import {
   DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride
 } from '../model/DeviceTypeService';
 import { RelayService, RelayPackage } from '../model/RelayService';
+import { ThemeModeService } from '../model/ThemeModeService';
 
 const DOMAIN: number = 0x5200;
 const TAG: string = 'FlowNoteEntry';
@@ -113,12 +114,32 @@ export default class EntryAbility extends UIAbility {
       // 使用沉浸式布局：由应用顶部品牌栏自行把蓝色背景绘制到状态栏区域，
       // 避免系统在下拉通知中心、进入多任务时把“系统状态栏底色”恢复为白色。
       this.setColorBar(windowStage);
+      this.applySavedThemeMode();
     });
+  }
+
+  // 应用上次保存的外观模式（跟随系统 / 浅色 / 深色）
+  private async applySavedThemeMode(): Promise<void> {
+    const mode: string = await ThemeModeService.load();
+    AppStorage.setOrCreate('flownote_theme_mode', mode);
+    ThemeModeService.apply(mode, this.context);
+    if (this.mainWindow !== null) {
+      // 手动模式不会等待系统回调，立即刷新状态栏与导航栏内容色
+      this.applySystemBarColors(this.mainWindow);
+    }
   }
 
   // 判断当前是否深色模式：优先使用配置变更回调传入的模式，
   // 其次从资源管理器读取实时配置（this.context.config 在部分场景下不会同步刷新）
   private isDarkMode(colorMode?: ConfigurationConstant.ColorMode): boolean {
+    // 手动指定外观模式时以用户选择为准；跟随系统时才看系统回调配置
+    const mode: string = AppStorage.get<string>('flownote_theme_mode') ?? ThemeModeService.SYSTEM;
+    if (mode === ThemeModeService.DARK) {
+      return true;
+    }
+    if (mode === ThemeModeService.LIGHT) {
+      return false;
+    }
     if (colorMode !== undefined) {
       return colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     }

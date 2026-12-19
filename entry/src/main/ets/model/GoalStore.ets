@@ -47,7 +47,7 @@ export interface StudyPlan {
   goalTitle: string;
   content: string;        // 云端生成的计划正文
   generatedAt: number;
-  source: string;         // '云端生成' / '端侧模板（降级）'
+  source: string;         // '云端生成' / '本地排期算法'
   degraded: boolean;
   citation: string;
   usedDimensions: string[];

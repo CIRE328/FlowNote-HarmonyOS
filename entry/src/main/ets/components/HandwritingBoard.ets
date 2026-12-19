@@ -13,6 +13,9 @@ import { promptAction } from '@kit.ArkUI';
 export struct HandwritingBoard {
   onSave?: (uri: string) => void;
   onCancel?: () => void;
+  // 全屏内容覆盖层需自行避开状态栏与底部手势条
+  @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
+  @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -131,7 +134,12 @@ export struct HandwritingBoard {
     }
     .width('100%')
     .height('100%')
-    .padding(Theme.SP_LG)
+    .padding({
+      left: Theme.SP_LG,
+      right: Theme.SP_LG,
+      top: px2vp(this.avoidTopPx) + Theme.SP_LG,
+      bottom: px2vp(this.avoidBottomPx) + Theme.SP_LG
+    })
     .backgroundColor(Theme.BG)
   }
 }

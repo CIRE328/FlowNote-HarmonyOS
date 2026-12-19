@@ -6,15 +6,17 @@ import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
          StudyScene, SceneUtil } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
-import { DeviceService } from '../model/DeviceService';
+import { CaptureResult, DeviceService } from '../model/DeviceService';
 import { DeviceTypeService } from '../model/DeviceTypeService';
-import { AICapabilityService, SpeechSession } from '../model/AICapabilityService';
+import { AICapabilityService, SpeechSession, OfflineTranscribeOptions,
+         OfflineTranscribeResult } from '../model/AICapabilityService';
 import { DocumentParseService } from '../model/DocumentParseService';
 import { MediaImportService } from '../model/MediaImportService';
 import { CloudLLMService } from '../model/CloudLLMService';
 import { LLMConfigService } from '../model/LLMConfigService';
 import { Theme } from '../components/Theme';
 import { HandwritingBoard } from '../components/HandwritingBoard';
+import { CameraCapturePanel } from '../components/CameraCapturePanel';
 import { formatTime } from '../model/DataModels';
 import { promptAction } from '@kit.ArkUI';
 
@@ -32,11 +34,15 @@ export struct CapturePage {
   @State lastImageUri: string = '';
   @State doubtText: string = '';
   @State elapsedMs: number = 0;
-  @State showHandwriting: boolean = false;
+  // 统一的全屏内容覆盖层：handwriting=手写批注，camera=拍照取景
+  @State showCover: boolean = false;
+  @State coverType: string = '';
   @State translateEnabled: boolean = false;   // 采集后自动翻译（走云端大模型）
   @State targetLang: string = 'en';           // 'en'=中→英, 'zh'=英→中
   @State importBusy: boolean = false;         // 文档/音视频解析中
   @State importBusyText: string = '';
+  @State offlineTranscribing: boolean = false; // 导入音频端侧离线转写中
+  private offlineCancel: boolean = false;      // 用户点击取消离线转写
   @State transcribeOpen: boolean = true;      // 当前所接大模型是否支持内容转写（不支持则暂不开放）
   @State transcribeHint: string = '';         // 不支持/未配置时的界面提示
   @State pressedTile: number = -1;            // 快捷入口按压反馈
@@ -62,7 +68,8 @@ export struct CapturePage {
       this.timerId = -1;
     }
     if (this.speech !== null) {
-      this.speech.stop();
+      // 页面离开属于取消放弃：直接 cancel 不等待 onComplete
+      this.speech.cancel();
       this.speech = null;
     }
   }
@@ -120,6 +127,13 @@ export struct CapturePage {
   private async translateText(text: string): Promise<void> {
     try {
       const config = await LLMConfigService.load();
+      if (!LLMConfigService.isFeatureEnabled(config, 'captureTranslate')) {
+        promptAction.showToast({
+          message: '采集后自动翻译未开启（总开关或详细功能设置关闭），未生成译文',
+          duration: 2400
+        });
+        return;
+      }
       const target: string = this.targetLang === 'en' ? '英语' : '中文';
       const result = await CloudLLMService.translate(text, target, config);
       if (result.ok && result.content.trim().length > 0) {
@@ -257,9 +271,86 @@ export struct CapturePage {
     note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
     this.commitNote(note);
 
+    // 音频优先走端侧离线转写（WAV 直读 → 16kHz 单声道 PCM → 56s 切片喂流）
+    let offlineReason: string = '';
+    if (isAudio) {
+      this.offlineCancel = false;
+      this.offlineTranscribing = true;
+      this.importBusyText = '端侧离线转写中…';
+      const options: OfflineTranscribeOptions = {
+        onProgress: (done: number, total: number): void => {
+          this.importBusyText = '端侧离线转写 ' + done.toString() + '/' + total.toString() + ' 段';
+        },
+        isCancelled: (): boolean => {
+          return this.offlineCancel;
+        }
+      };
+      let offline: OfflineTranscribeResult = {
+        ok: false, text: '', source: '导入音频 · 端侧离线转写', error: '',
+        slices: 0, durationMs: 0, cancelled: false
+      };
+      try {
+        offline = await MediaImportService.offlineTranscribe(sandboxPath, picked.fileName, options);
+      } catch (error) {
+        offline.error = '端侧离线转写异常，已保留媒体信息';
+      } finally {
+        this.offlineTranscribing = false;
+      }
+      if (offline.cancelled) {
+        this.importBusy = false;
+        this.importBusyText = '';
+        promptAction.showToast({ message: '已取消转写（已保留媒体信息）', duration: 2400 });
+        return;
+      }
+      if (offline.ok && offline.text.trim().length > 0) {
+        const text: string = offline.text.trim();
+        const offNote = new NoteItem(
+          'media-offline-' + Date.now().toString(),
+          text,
+          NoteSource.AUDIO,
+          offline.source + ' · ' + picked.fileName,
+          0,
+          0.85
+        );
+        offNote.mediaUri = picked.uri;
+        offNote.mediaType = MediaType.AUDIO;
+        offNote.verify = VerifyState.DOUBT;
+        this.commitNote(offNote);
+        this.importBusy = false;
+        this.importBusyText = '';
+        promptAction.showToast({
+          message: '端侧离线转写完成（' + offline.slices.toString() + ' 段）并加入笔记',
+          duration: 2200
+        });
+        return;
+      }
+      offlineReason = offline.error;
+    }
+
     // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
     this.importBusyText = '正在检测云端转写能力…';
     const config = await LLMConfigService.load();
+    if (!LLMConfigService.isFeatureEnabled(config, 'audioTranscribe')) {
+      this.importBusy = false;
+      this.importBusyText = '';
+      let featureReason: string = '已在「详细功能设置」中关闭';
+      if (!config.enabled) {
+        featureReason = '云端大模型总开关未开启';
+      } else if (!LLMConfigService.ready(config)) {
+        featureReason = '云端配置不完整';
+      }
+      let hint: string = '';
+      if (isAudio) {
+        hint = '云端转写' + featureReason + '，仅使用端侧离线转写';
+        if (offlineReason.length > 0) {
+          hint = hint + '（端侧离线转写不可用：' + offlineReason + '）';
+        }
+      } else {
+        hint = '云端视频内容转写' + featureReason + '，仅保留媒体信息';
+      }
+      promptAction.showToast({ message: hint, duration: 3000 });
+      return;
+    }
     const cap = await CloudLLMService.probeAudioSupport(config);
     if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
       this.importBusy = false;
@@ -269,8 +360,10 @@ export struct CapturePage {
       const reason: string = cap.status === 'unconfigured'
         ? '尚未开启或未完整配置云端大模型（' + cap.detail + '）。'
         : '当前接入的大模型服务不支持音频转写接口（' + cap.detail + '）。';
+      const localHint: string = offlineReason.length > 0
+        ? '端侧离线转写不可用：' + offlineReason + '。' : '';
       this.showTranscribeDialog('内容转写暂不开放',
-        reason + '暂不开放' + kindLabel + '内容转写，已仅保留媒体信息。');
+        localHint + reason + '暂不开放' + kindLabel + '内容转写，已仅保留媒体信息。');
       return;
     }
     if (cap.status === 'auth_error') {
@@ -321,6 +414,17 @@ export struct CapturePage {
   private async checkTranscribeCapability(): Promise<void> {
     try {
       const config = await LLMConfigService.load();
+      if (!LLMConfigService.isFeatureEnabled(config, 'audioTranscribe')) {
+        let reason: string = '云端转写已在「详细功能设置」中关闭';
+        if (!config.enabled) {
+          reason = '云端大模型总开关未开启';
+        } else if (!LLMConfigService.ready(config)) {
+          reason = '云端配置不完整';
+        }
+        this.transcribeOpen = false;
+        this.transcribeHint = '内容转写：' + reason + '，仅使用端侧离线转写';
+        return;
+      }
       const cap = await CloudLLMService.probeAudioSupport(config);
       if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
         this.markTranscribeClosed(cap.status);
@@ -354,9 +458,15 @@ export struct CapturePage {
     });
   }
 
-  // ===== 采集 1：拍照 + OCR =====
-  private async capturePhoto(): Promise<void> {
-    const result = await DeviceService.takePhoto(getContext(this));
+  // ===== 采集 1：拍照 + OCR（先进入取景预览，用户点「确定拍照」后再识别） =====
+  private capturePhoto(): void {
+    this.coverType = 'camera';
+    this.showCover = true;
+  }
+
+  private async onCameraCaptured(result: CaptureResult): Promise<void> {
+    this.showCover = false;
+    this.coverType = '';
     if (!result.success) {
       promptAction.showToast({ message: result.message, duration: 2200 });
       return;
@@ -418,6 +528,11 @@ export struct CapturePage {
       const session = new SpeechSession();
       const ok = await session.start((text: string) => {
         this.voiceText = text;
+      }, (message: string) => {
+        // 识别异常：重置录音状态并提示用户
+        this.speech = null;
+        this.voiceActive = false;
+        promptAction.showToast({ message: message, duration: 2600 });
       });
       if (!ok) {
         promptAction.showToast({ message: '当前设备不支持端侧语音识别，请用拍照或选图采集', duration: 2800 });
@@ -480,7 +595,8 @@ export struct CapturePage {
 
   // 保存手写批注为图片笔记
   private saveHandwriting(uri: string): void {
-    this.showHandwriting = false;
+    this.showCover = false;
+    this.coverType = '';
     this.lastImageUri = uri;
     const note = new NoteItem(
       'hw-' + Date.now().toString(),
@@ -529,7 +645,7 @@ export struct CapturePage {
       Column() {
         // 本节场景：原生风格分段切换
         Row() {
-          this.sceneSegment('课堂内', StudyScene.IN_CLASS)
+          this.sceneSegment('课堂', StudyScene.IN_CLASS)
           this.sceneSegment('课下', StudyScene.AFTER_CLASS)
         }
         .width('100%')
@@ -658,6 +774,13 @@ export struct CapturePage {
                 Text(this.importBusyText)
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.PRIMARY)
+              }
+              if (this.importBusy && this.offlineTranscribing) {
+                Text('取消转写')
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.DANGER)
+                  .padding({ left: 10, right: 2, top: 4, bottom: 4 })
+                  .onClick(() => { this.offlineCancel = true; })
               }
             }
             .width('100%')
@@ -807,15 +930,22 @@ export struct CapturePage {
     .backgroundColor(Theme.BG)
     // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-    .bindContentCover($$this.showHandwriting, this.handwritingCover())
+    .bindContentCover($$this.showCover, this.coverBuilder())
   }
 
   @Builder
-  handwritingCover() {
-    HandwritingBoard({
-      onSave: (uri: string) => { this.saveHandwriting(uri); },
-      onCancel: () => { this.showHandwriting = false; }
-    })
+  coverBuilder() {
+    if (this.coverType === 'handwriting') {
+      HandwritingBoard({
+        onSave: (uri: string) => { this.saveHandwriting(uri); },
+        onCancel: () => { this.showCover = false; this.coverType = ''; }
+      })
+    } else {
+      CameraCapturePanel({
+        onCapture: (result: CaptureResult) => { this.onCameraCaptured(result); },
+        onCancel: () => { this.showCover = false; this.coverType = ''; }
+      })
+    }
   }
 
   // 切换场景并持久化（需求 4）
@@ -895,7 +1025,8 @@ export struct CapturePage {
       } else if (index === 1) {
         this.toggleVoice();
       } else {
-        this.showHandwriting = true;
+        this.coverType = 'handwriting';
+        this.showCover = true;
       }
     })
   }

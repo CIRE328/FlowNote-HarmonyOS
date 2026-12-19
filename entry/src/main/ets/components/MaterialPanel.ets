@@ -3,8 +3,8 @@
 // 需求 6：外文资料的中文摘要与术语对照展示（云端生成，明确标注）。
 //
 // 【数据诚实】
-//   - 联网状态以本机检索结果为准，未配置端点如实显示「未联网」；
-//   - 云端不可用时显示「端侧规则（降级）」，不假装是 AI 分类；
+//   - 联网状态以本机检索结果为准，未检索到结果时如实显示「未联网」（检索端点在「设置 → 在线大模型」下方配置）；
+//   - 云端不可用时显示「端侧关键词聚簇/抽取式摘要」，不假装是云端 AI 分类；
 //   - 分类结果须用户点「保存到资料库」才生效，模型输出不自动覆盖用户数据。
 
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
@@ -16,11 +16,13 @@ import {
 import { MaterialOrganizeService } from '../model/MaterialOrganizeService';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
-import { WebSearchService } from '../model/WebSearchService';
+import { CloudLLMService } from '../model/CloudLLMService';
 import { DeviceService } from '../model/DeviceService';
 import { DocumentParseService } from '../model/DocumentParseService';
 import { fileIo } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
+
+const ORGANIZE_CANCEL_KEY: string = 'material_organize';
 
 @Component
 export struct MaterialPanel {
@@ -33,7 +35,6 @@ export struct MaterialPanel {
   @State libResult: OrganizeResult = emptyOrganizeResult();
   @State libBusy: boolean = false;
   @State libShowAdd: boolean = false;
-  @State libShowSearch: boolean = false;
   @State libTitle: string = '';
   @State libContent: string = '';
   @State libCourse: string = '';
@@ -41,28 +42,30 @@ export struct MaterialPanel {
   @State libScene: string = StudyScene.IN_CLASS;
   @State libEditId: string = '';
   @State libEditCategory: string = '';
-  @State libEndpoint: string = '';
-  @State libSearchKey: string = '';
   @State libImportBusy: boolean = false;
+  // 整理请求序号：仅最新一次发起的结果允许写回界面
+  private libRunSeq: number = 0;
 
   aboutToAppear(): void {
     this.loadItems();
-    this.loadSearchConfig();
   }
 
-  // 设置页清除数据后，重新读取资料库与检索配置
+  // 离开页面（切换 Tab）时中断仍在进行的整理请求
+  aboutToDisappear(): void {
+    if (this.libBusy) {
+      this.libRunSeq++;
+      CloudLLMService.cancel(ORGANIZE_CANCEL_KEY);
+      this.libBusy = false;
+    }
+  }
+
+  // 设置页清除数据后，重新读取资料库
   onDataReset(): void {
     this.loadItems();
-    this.loadSearchConfig();
   }
 
   private async loadItems(): Promise<void> {
     this.libItems = await MaterialStore.all();
-  }
-
-  private async loadSearchConfig(): Promise<void> {
-    this.libEndpoint = await WebSearchService.endpoint();
-    this.libSearchKey = await WebSearchService.apiKey();
   }
 
   private currentCourse(): string {
@@ -218,26 +221,49 @@ export struct MaterialPanel {
     await this.loadItems();
   }
 
-  // 【需求 2 主按钮】按画像整理
+  // 【需求 2 主按钮】按画像整理；整理中再次点击 = 取消当前请求
   private async organize(): Promise<void> {
     if (this.libBusy) {
+      this.cancelOrganize();
       return;
     }
+    CloudLLMService.resetCancel(ORGANIZE_CANCEL_KEY);
+    const seq: number = this.libRunSeq + 1;
+    this.libRunSeq = seq;
     this.libBusy = true;
     promptAction.showToast({ message: '正在结合画像整理资料…', duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
+      if (seq !== this.libRunSeq) {
+        return;
+      }
       const result: OrganizeResult = await MaterialOrganizeService.organize(
-        this.libItems, this.sessions, config
+        this.libItems, this.sessions, config, ORGANIZE_CANCEL_KEY
       );
+      if (seq !== this.libRunSeq) {
+        return;
+      }
       this.libResult = result;
     } catch (error) {
+      if (seq !== this.libRunSeq) {
+        return;
+      }
       const failed: OrganizeResult = emptyOrganizeResult();
       failed.error = '整理失败，请重试';
       this.libResult = failed;
     } finally {
-      this.libBusy = false;
+      if (seq === this.libRunSeq) {
+        this.libBusy = false;
+      }
     }
+  }
+
+  // 取消正在进行的整理：销毁底层请求，旧结果不再写回
+  private cancelOrganize(): void {
+    this.libRunSeq++;
+    CloudLLMService.cancel(ORGANIZE_CANCEL_KEY);
+    this.libBusy = false;
+    promptAction.showToast({ message: '已取消整理', duration: 1500 });
   }
 
   // 用户修改分类名（需求 2「允许用户修改」）
@@ -257,6 +283,8 @@ export struct MaterialPanel {
       webUsed: this.libResult.webUsed,
       webSources: this.libResult.webSources,
       foreignNotes: this.libResult.foreignNotes,
+      summaries: this.libResult.summaries,
+      duplicateHints: this.libResult.duplicateHints,
       source: this.libResult.source,
       degraded: this.libResult.degraded,
       citation: this.libResult.citation,
@@ -313,6 +341,8 @@ export struct MaterialPanel {
       webUsed: this.libResult.webUsed,
       webSources: this.libResult.webSources,
       foreignNotes: this.libResult.foreignNotes,
+      summaries: this.libResult.summaries,
+      duplicateHints: this.libResult.duplicateHints,
       source: this.libResult.source,
       degraded: this.libResult.degraded,
       citation: this.libResult.citation,
@@ -353,18 +383,6 @@ export struct MaterialPanel {
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
     promptAction.showToast({ message: '资料分类已修改', duration: 1800 });
-  }
-
-  private async saveSearchConfig(): Promise<void> {
-    await WebSearchService.configure(this.libEndpoint, this.libSearchKey);
-    this.libShowSearch = false;
-    promptAction.showToast({ message: '检索端点已保存', duration: 1800 });
-  }
-
-  private async clearSearchConfig(): Promise<void> {
-    await WebSearchService.clear();
-    this.libEndpoint = '';
-    this.libSearchKey = '';
   }
 
   private titleOf(id: string): string {
@@ -498,62 +516,23 @@ export struct MaterialPanel {
         .margin({ bottom: Theme.SP_MD })
       }, (m: MaterialItem) => m.id)
 
-      // ===== 需求 2 主按钮 =====
-      Button(this.libBusy ? '整理中…' : '按画像整理资料')
+      // ===== 需求 2 主按钮（整理中再次点击可取消请求） =====
+      Button(this.libBusy ? '取消整理' : '按画像整理资料')
         .width('100%').height(46).fontSize(Theme.FS_BODY)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Theme.ON_PRIMARY)
-        .backgroundColor(this.libBusy ? Theme.TEXT_HINT : Theme.PRIMARY)
+        .fontColor(this.libBusy ? Theme.DANGER : Theme.ON_PRIMARY)
+        .backgroundColor(this.libBusy ? Theme.DANGER_LIGHT : Theme.PRIMARY)
         .borderRadius(Theme.RADIUS_MD)
-        .enabled(!this.libBusy && this.libItems.length > 0)
+        .enabled(this.libBusy || this.libItems.length > 0)
         .onClick(() => { this.organize(); })
         .margin({ top: Theme.SP_SM, bottom: Theme.SP_MD })
-
-      Text(this.libShowSearch ? '收起检索端点设置' : '检索端点设置')
-        .fontSize(Theme.FS_SMALL).fontColor(Theme.PRIMARY)
-        .padding({ top: 4, bottom: 4 })
-        .onClick(() => { this.libShowSearch = !this.libShowSearch; })
-        .margin({ bottom: Theme.SP_SM })
-
-      if (this.libShowSearch) {
-        Column() {
-          Text('默认使用内置搜索（必应 RSS，无需配置）。下方可填写自定义检索端点（支持 GET ?q=关键词，返回 {results:[{title,url,snippet}]}），填写后优先使用自定义端点；' +
-            '两者都失败时会如实标注「未联网检索」，不会假称搜索过。')
-            .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY).width('100%')
-          TextInput({ placeholder: 'https://your-search-endpoint/search', text: this.libEndpoint })
-            .width('100%').height(38).fontSize(Theme.FS_TINY)
-            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
-            .margin({ top: 6 })
-            .onChange((v: string) => { this.libEndpoint = v; })
-          TextInput({ placeholder: 'Bearer Key（可选）', text: this.libSearchKey })
-            .width('100%').height(38).fontSize(Theme.FS_TINY)
-            .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
-            .margin({ top: 6 })
-            .onChange((v: string) => { this.libSearchKey = v; })
-          Row() {
-            Button('保存')
-              .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
-              .backgroundColor(Theme.PRIMARY)
-              .onClick(() => { this.saveSearchConfig(); })
-            Blank().width(8)
-            Button('清除')
-              .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
-              .backgroundColor(Theme.CARD).fontColor(Theme.DANGER)
-              .border({ width: 1, color: Theme.DANGER })
-              .onClick(() => { this.clearSearchConfig(); })
-          }
-          .width('100%').margin({ top: 6 })
-        }
-        .width('100%').padding(Theme.SP_MD)
-        .backgroundColor(Theme.PRIMARY_LIGHT).borderRadius(Theme.RADIUS_MD)
-        .margin({ bottom: Theme.SP_MD })
-      }
 
       // ===== 整理结果 =====
       if (this.libResult.source.length > 0) {
         Column() {
           Row() {
-            Text(this.libResult.degraded ? '端侧规则 · 降级结果' : '云端生成 · 按画像整理')
+            Text(this.libResult.source.length > 0 ? this.libResult.source
+              : (this.libResult.degraded ? '端侧关键词聚簇/抽取式摘要' : '云端生成 · 按画像整理'))
               .fontSize(Theme.FS_TINY)
               .fontColor(this.libResult.degraded ? Theme.WARNING : Theme.PRIMARY)
               .fontWeight(FontWeight.Bold).layoutWeight(1)
@@ -613,10 +592,44 @@ export struct MaterialPanel {
           .margin({ bottom: Theme.SP_SM })
         }, (c: MaterialCategory) => c.name + '-' + c.itemIds.length.toString())
 
+        // 长文本端侧抽取式摘要
+        if (this.libResult.summaries.length > 0) {
+          Column() {
+            Text(this.libResult.degraded ? '长文本摘要 · 端侧抽取式' : '长文本摘要')
+              .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
+              .fontWeight(FontWeight.Bold).width('100%')
+            ForEach(this.libResult.summaries, (line: string) => {
+              Text(line)
+                .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
+                .width('100%').margin({ top: 6 })
+            }, (line: string) => line)
+          }
+          .width('100%').padding(Theme.SP_MD)
+          .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
+        // 疑似重复资料提示
+        if (this.libResult.duplicateHints.length > 0) {
+          Column() {
+            Text('疑似重复资料')
+              .fontSize(Theme.FS_TINY).fontColor(Theme.WARNING)
+              .fontWeight(FontWeight.Bold).width('100%')
+            ForEach(this.libResult.duplicateHints, (line: string) => {
+              Text(line)
+                .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
+                .width('100%').margin({ top: 6 })
+            }, (line: string) => line)
+          }
+          .width('100%').padding(Theme.SP_MD)
+          .backgroundColor(Theme.WARNING_LIGHT).borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
         // 需求 6：外文摘要与术语对照
         if (this.libResult.foreignNotes.length > 0) {
           Column() {
-            Text('外文资料 · 中文摘要与术语对照（云端生成）')
+            Text(this.libResult.degraded ? '外文资料提示（端侧未翻译）' : '外文资料 · 中文摘要与术语对照（云端生成）')
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .fontWeight(FontWeight.Bold).width('100%')
             ForEach(this.libResult.foreignNotes, (line: string) => {

@@ -13,6 +13,8 @@
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { OfflineAudioTranscriber, OfflineTranscribeOptions,
+         OfflineTranscribeResult } from './AICapabilityService';
 
 export interface MediaMetadataResult {
   success: boolean;
@@ -64,6 +66,29 @@ export class MediaImportService {
         try { fileIo.closeSync(file); } catch (e) { /* 忽略 */ }
       }
     }
+  }
+
+  // 导入音频 · 端侧离线转写：
+  //   - .wav：直读 PCM 16-bit，转 16kHz 单声道后 56s 切片 writeAudio 喂流并拼接
+  //   - 其他格式：如实提示不支持直接解码，可改为 WAV 或使用云端转写
+  static async offlineTranscribe(sandboxPath: string, fileName: string,
+                                 options?: OfflineTranscribeOptions): Promise<OfflineTranscribeResult> {
+    const started: number = Date.now();
+    const dot: number = fileName.lastIndexOf('.');
+    const suffix: string = dot >= 0 ? fileName.substring(dot + 1).toLowerCase() : '';
+    if (suffix !== 'wav') {
+      return {
+        ok: false,
+        text: '',
+        source: '导入音频 · 端侧离线转写',
+        error: '端侧离线转写目前仅直接支持 WAV（PCM 16-bit）；.' + suffix +
+          ' 需先转为 WAV，或开启云端转写',
+        slices: 0,
+        durationMs: Date.now() - started,
+        cancelled: false
+      };
+    }
+    return await OfflineAudioTranscriber.transcribeFile(sandboxPath, options);
   }
 
   // 把元数据拼成一段可读摘要，作为音视频笔记的正文

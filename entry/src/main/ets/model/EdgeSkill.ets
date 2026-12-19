@@ -31,6 +31,7 @@ export interface EdgeSkillSpec {
   description: string;
   engine: string;
   params: SkillParamSpec[];
+  sideEffect?: boolean;   // 有副作用（如设备朗读）的技能，执行前可经调用方校验
 }
 
 // 云端模型返回的一次工具调用
@@ -92,6 +93,7 @@ export class EdgeSkillRegistry {
         title: '端侧语音朗读（TTS）',
         description: '把一段文本用设备端语音引擎朗读出来，适合听觉型学习者。返回是否成功，不产生文本。',
         engine: 'Core Speech Kit · textToSpeech（端侧离线）',
+        sideEffect: true,
         params: [
           { name: 'text', type: 'string', description: '要朗读的文本', required: true }
         ]
@@ -176,6 +178,16 @@ export class SkillExecutor {
       args = {};
     }
 
+    // 执行前可控校验：必填参数缺失直接失败，避免无效调用端侧能力
+    for (const p of spec.params) {
+      if (p.required) {
+        const value: string | undefined = args[p.name];
+        if (value === undefined || value.trim().length === 0) {
+          return SkillExecutor.fail(call, spec, '缺少必填参数：' + p.name);
+        }
+      }
+    }
+
     if (call.name === 'edge_ocr') {
       return await SkillExecutor.runOcr(call, spec, args);
     }
@@ -236,14 +248,17 @@ export class SkillExecutor {
     if (text.length === 0) {
       return SkillExecutor.fail(call, spec, '缺少 text 参数');
     }
+    if (text.length > 2000) {
+      return SkillExecutor.fail(call, spec, '朗读文本过长（最多 2000 字）');
+    }
     const reader: TtsReader = new TtsReader();
-    const ok: boolean = await reader.speak(text);
+    const ok: boolean = await reader.speakAll(text);
     await reader.shutdown();
     return {
       callId: call.id,
       name: call.name,
       ok: true,
-      content: ok ? '已在设备端开始朗读该文本' : '当前设备不支持端侧朗读',
+      content: ok ? '已在设备端完成朗读该文本' : '端侧朗读未完成（设备不支持或被打断）',
       note: spec.engine
     };
   }

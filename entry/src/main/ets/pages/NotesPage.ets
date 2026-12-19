@@ -7,7 +7,7 @@ import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
-import { TtsReader } from '../model/AICapabilityService';
+import { TtsReader, TtsState } from '../model/AICapabilityService';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { DoubtDiscoveryService, DoubtItem, DoubtResult } from '../model/DoubtDiscoveryService';
 import { Theme } from '../components/Theme';
@@ -107,7 +107,7 @@ export struct NotesPage {
       const session: StudySession = this.currentSession();
       // 静默补齐术语标签（仅在入库时做，服务画像的知识点维度）
       if (!note.hasTags()) {
-        await AIService.enrichTags([note]);
+        await AIService.enrichTags([note], session.createdAt + note.timestamp);
       }
       note.verify = VerifyState.CONFIRMED;
       await ConfirmedNoteStore.put(note, session.id, session.course,
@@ -143,7 +143,7 @@ export struct NotesPage {
         note.applyCorrection(this.correctionText.trim());
         note.confidence = 1;
         if (!note.hasTags()) {
-          await AIService.enrichTags([note]);
+          await AIService.enrichTags([note], session.createdAt + note.timestamp);
         }
         await ConfirmedNoteStore.put(note, session.id, session.course,
           session.scene, session.createdAt);
@@ -233,11 +233,20 @@ export struct NotesPage {
   }
 
   private async speakNote(note: NoteItem): Promise<void> {
-    const ok = await this.tts.speak(note.text);
-    promptAction.showToast({
-      message: ok ? '正在朗读这条笔记' : '当前设备不支持语音朗读',
-      duration: 1800
+    const ok = await this.tts.speak(note.text, (state: string, message: string) => {
+      if (state === TtsState.COMPLETED) {
+        promptAction.showToast({ message: '朗读完成', duration: 1500 });
+      } else if (state === TtsState.ERROR) {
+        promptAction.showToast({ message: message.length > 0 ? message : '语音朗读失败', duration: 2400 });
+      } else if (state === TtsState.STOPPED) {
+        promptAction.showToast({ message: '已停止朗读', duration: 1500 });
+      }
     });
+    if (ok) {
+      promptAction.showToast({ message: '正在朗读这条笔记', duration: 1600 });
+    } else {
+      promptAction.showToast({ message: '当前设备不支持语音朗读', duration: 1800 });
+    }
   }
 
   build() {

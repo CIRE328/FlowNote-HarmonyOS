@@ -2,8 +2,8 @@
 // 需求 3：设置定期目标 → 云端大模型结合本地画像生成符合个人的学习计划。
 // 需求 4：目标自带场景（课堂 / 课下 / 全部），计划正文明确分课堂内与课下两段。
 //
-// 【数据诚实】计划标注「云端生成 / 端侧模板（降级）」与引用维度；
-//   降级模板不含个性化推理，界面明确告知原因。
+// 【数据诚实】计划标注「云端生成 / 本地排期算法」与引用维度；
+//   本地排期算法为确定性规则，界面明确告知原因。
 // 【用户可控】目标可新增、标记完成、删除；计划可回看历史。
 
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
@@ -277,7 +277,7 @@ export struct GoalPanel {
               ForEach(this.plansOf(goal.id), (p: StudyPlan) => {
                 Column() {
                   Row() {
-                    Text(p.degraded ? '端侧模板 · 降级' : '云端生成 · AI 计划')
+                    Text(p.source.length > 0 ? p.source : (p.degraded ? '本地排期算法' : '云端生成'))
                       .fontSize(Theme.FS_TINY)
                       .fontColor(p.degraded ? Theme.WARNING : Theme.PRIMARY)
                       .fontWeight(FontWeight.Bold).layoutWeight(1)

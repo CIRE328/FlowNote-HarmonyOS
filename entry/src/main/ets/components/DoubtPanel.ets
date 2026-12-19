@@ -71,7 +71,8 @@ export struct DoubtPanel {
       // 来源标注（数据诚实）
       Column() {
         Row() {
-          Text(this.result.degraded ? '端侧规则 · 降级结果' : '云端生成 · AI 推断')
+          Text(this.result.source.length > 0 ? this.result.source
+            : (this.result.degraded ? '端侧规则与学习统计' : '云端生成 · AI 推断'))
             .fontSize(Theme.FS_TINY)
             .fontColor(this.result.degraded ? Theme.WARNING : Theme.PRIMARY)
             .fontWeight(FontWeight.Bold)

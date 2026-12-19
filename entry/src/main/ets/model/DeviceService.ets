@@ -36,7 +36,171 @@ export interface DocumentPickResult {
   message: string;
 }
 
+// 相机预览启动结果
+export interface CameraPreviewResult {
+  success: boolean;
+  message: string;
+}
+
+// 进行中的相机预览会话句柄
+interface CameraPreviewState {
+  cameraInput: camera.CameraInput;
+  previewOutput: camera.PreviewOutput;
+  photoOutput: camera.PhotoOutput | null;
+  receiver: image.ImageReceiver | null;
+  session: camera.PhotoSession;
+}
+
 export class DeviceService {
+
+  // ===== 带预览的拍照：先起实时预览（XComponent Surface），用户确认后再真正拍照 =====
+  private static previewState: CameraPreviewState | null = null;
+
+  // 启动相机实时预览：预览流输出到 XComponent Surface；若相机提供 JPEG 拍照规格则同时挂拍照输出
+  static async startCameraPreview(context: common.Context,
+                                  surfaceId: string): Promise<CameraPreviewResult> {
+    await DeviceService.closeCameraPreview();
+    const granted: boolean = await DeviceService.ensureCameraPermission(context);
+    if (!granted) {
+      return { success: false, message: '未获得相机权限' };
+    }
+    let cameraInput: camera.CameraInput | null = null;
+    let previewOutput: camera.PreviewOutput | null = null;
+    let photoOutput: camera.PhotoOutput | null = null;
+    let receiver: image.ImageReceiver | null = null;
+    let session: camera.PhotoSession | null = null;
+    try {
+      const cameraManager: camera.CameraManager = camera.getCameraManager(context);
+      const devices: camera.CameraDevice[] = cameraManager.getSupportedCameras();
+      if (devices.length === 0) {
+        return { success: false, message: '未检测到可用相机' };
+      }
+      const device: camera.CameraDevice = DeviceService.pickCameraDevice(devices);
+      const capability: camera.CameraOutputCapability =
+        cameraManager.getSupportedOutputCapability(device, camera.SceneMode.NORMAL_PHOTO);
+      const previewProfile: camera.Profile | null =
+        DeviceService.pickPreviewProfile(capability.previewProfiles);
+      if (previewProfile === null) {
+        return { success: false, message: '当前相机不支持预览' };
+      }
+      const photoProfile: camera.Profile | null =
+        DeviceService.pickJpegPhotoProfile(capability.photoProfiles);
+
+      cameraInput = cameraManager.createCameraInput(device);
+      await cameraInput.open();
+      previewOutput = cameraManager.createPreviewOutput(previewProfile, surfaceId);
+
+      if (photoProfile !== null) {
+        const size: image.Size = { width: photoProfile.size.width, height: photoProfile.size.height };
+        receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
+        const photoSurfaceId: string = await receiver.getReceivingSurfaceId();
+        photoOutput = cameraManager.createPhotoOutput(photoProfile, photoSurfaceId);
+      }
+
+      session = cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
+      session.beginConfig();
+      session.addInput(cameraInput);
+      session.addOutput(previewOutput);
+      if (photoOutput !== null) {
+        session.addOutput(photoOutput);
+      }
+      await session.commitConfig();
+      await session.start();
+
+      DeviceService.previewState = {
+        cameraInput: cameraInput,
+        previewOutput: previewOutput,
+        photoOutput: photoOutput,
+        receiver: receiver,
+        session: session
+      };
+      return { success: true, message: '' };
+    } catch (error) {
+      const err = error as BusinessError;
+      console.error(`[FlowNote] startCameraPreview failed: ${err.code} ${err.message}`);
+      // 失败时释放已创建的局部资源
+      if (receiver !== null) {
+        try { receiver.off('imageArrival'); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (session !== null) {
+        try { await session.stop(); } catch (e) { /* 忽略释放异常 */ }
+        try { await session.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (photoOutput !== null) {
+        try { await photoOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (previewOutput !== null) {
+        try { await previewOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (cameraInput !== null) {
+        try { await cameraInput.close(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      if (receiver !== null) {
+        try { await receiver.release(); } catch (e) { /* 忽略释放异常 */ }
+      }
+      return { success: false, message: '打开相机失败：' + err.message };
+    }
+  }
+
+  // 用户确认后拍照：真机走标准 JPEG 拍照；虚拟相机无 JPEG 规格时释放预览并降级抓取预览帧
+  static async captureCameraPreview(context: common.Context): Promise<CaptureResult> {
+    const state: CameraPreviewState | null = DeviceService.previewState;
+    if (state === null) {
+      return { success: false, uri: '', mediaType: 'image', message: '相机预览未就绪' };
+    }
+    if (state.photoOutput !== null && state.receiver !== null) {
+      const jpeg: ArrayBuffer | null =
+        await DeviceService.waitPhotoJpeg(state.receiver, state.photoOutput);
+      if (jpeg === null || jpeg.byteLength === 0) {
+        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未获取到照片数据' };
+      }
+      return await DeviceService.writeJpeg(context, jpeg);
+    }
+    // 虚拟相机：先释放预览会话，再复用无预览的预览帧抓取流程
+    await DeviceService.closeCameraPreview();
+    return await DeviceService.takePhoto(context);
+  }
+
+  // 关闭预览并释放全部相机资源（幂等）
+  static async closeCameraPreview(): Promise<void> {
+    const state: CameraPreviewState | null = DeviceService.previewState;
+    DeviceService.previewState = null;
+    if (state === null) {
+      return;
+    }
+    if (state.receiver !== null) {
+      try { state.receiver.off('imageArrival'); } catch (e) { /* 忽略释放异常 */ }
+    }
+    try { await state.session.stop(); } catch (e) { /* 忽略释放异常 */ }
+    try { await state.session.release(); } catch (e) { /* 忽略释放异常 */ }
+    if (state.photoOutput !== null) {
+      try { await state.photoOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+    }
+    try { await state.previewOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+    try { await state.cameraInput.close(); } catch (e) { /* 忽略释放异常 */ }
+    if (state.receiver !== null) {
+      try { await state.receiver.release(); } catch (e) { /* 忽略释放异常 */ }
+    }
+  }
+
+  // 把 JPEG 字节写入沙箱文件并返回 uri
+  private static async writeJpeg(context: common.Context,
+                                 jpeg: ArrayBuffer): Promise<CaptureResult> {
+    try {
+      const path: string = context.filesDir + '/photo_' + Date.now().toString() + '.jpg';
+      const file: fileIo.File = fileIo.openSync(
+        path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+      try {
+        fileIo.writeSync(file.fd, jpeg);
+      } finally {
+        fileIo.closeSync(file);
+      }
+      return { success: true, uri: 'file://' + path, mediaType: 'image', message: '拍照成功' };
+    } catch (error) {
+      const err = error as BusinessError;
+      return { success: false, uri: '', mediaType: 'image', message: '保存照片失败：' + err.message };
+    }
+  }
 
   // ------------------------------------------------------------------
   // 能力 1：调用 Camera Kit 底层接口拍照（真机与模拟器虚拟相机均可用）
@@ -112,16 +276,7 @@ export class DeviceService {
       if (jpeg === null || jpeg.byteLength === 0) {
         return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未获取到照片数据' };
       }
-
-      const path: string = context.filesDir + '/photo_' + Date.now().toString() + '.jpg';
-      const file: fileIo.File = fileIo.openSync(
-        path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
-      try {
-        fileIo.writeSync(file.fd, jpeg);
-      } finally {
-        fileIo.closeSync(file);
-      }
-      return { success: true, uri: 'file://' + path, mediaType: 'image', message: '拍照成功' };
+      return await DeviceService.writeJpeg(context, jpeg);
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] takePhoto failed: ${err.code} ${err.message}`);

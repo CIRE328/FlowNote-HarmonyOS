@@ -12,9 +12,11 @@ import {
 import { PromptBuilder, PromptBundle } from '../model/PromptBuilder';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { CloudLLMService, LLMResult } from '../model/CloudLLMService';
-import { SkillOrchestrator } from '../model/SkillOrchestrator';
+import { SkillOrchestrator, SkillRunOptions } from '../model/SkillOrchestrator';
 import { SkillContext, SkillRunResult } from '../model/EdgeSkill';
 import { promptAction } from '@kit.ArkUI';
+
+const QA_CANCEL_KEY: string = 'profile_qa';
 
 @Component
 export struct ProfilePage {
@@ -37,9 +39,12 @@ export struct ProfilePage {
   @State answerSkills: string = '';
   @State answerError: string = '';
   @State answering: boolean = false;
+  @State answerStage: string = '';
   @State feedbackText: string = '';
   @State lastDims: string[] = [];
   @State useSkills: boolean = true;
+  // 问答请求序号：仅最新一次发起的结果允许写回界面
+  private qaSeq: number = 0;
   // 需求 1：画像快照状态（是否命中本机缓存、生成时间、紧凑上下文长度）
   @State snapshotInfo: SnapshotInfo = {
     exists: false, generatedAt: 0, signature: '', compactLength: 0
@@ -63,6 +68,12 @@ export struct ProfilePage {
 
   aboutToAppear(): void {
     this.reload();
+  }
+
+  // 离开页面时中断仍在进行的问答请求，不在后台继续跑完
+  aboutToDisappear(): void {
+    this.qaSeq++;
+    CloudLLMService.cancel(QA_CANCEL_KEY);
   }
 
   // 设置页清除数据后，按剩余数据重新统计画像
@@ -132,6 +143,7 @@ export struct ProfilePage {
   }
 
   // 学习规划问答：PromptBuilder 注入画像 → 云端生成；可选走 SkillOrchestrator 让云端调用端侧技能
+  // 【取消/重发】再次发起会中断上一轮仍在进行的请求，旧结果不再写回界面
   private async ask(): Promise<void> {
     const q: string = this.question.trim();
     if (q.length === 0) {
@@ -139,9 +151,13 @@ export struct ProfilePage {
       return;
     }
     if (this.answering) {
-      return;
+      CloudLLMService.cancel(QA_CANCEL_KEY);
     }
+    CloudLLMService.resetCancel(QA_CANCEL_KEY);
+    const seq: number = this.qaSeq + 1;
+    this.qaSeq = seq;
     this.answering = true;
+    this.answerStage = '';
     this.answer = '';
     this.answerError = '';
     this.answerCitation = '';
@@ -150,8 +166,23 @@ export struct ProfilePage {
 
     try {
       const config: LLMConfig = await LLMConfigService.load();
+      if (seq !== this.qaSeq) {
+        return;
+      }
+      if (!LLMConfigService.isFeatureEnabled(config, 'profileQA')) {
+        const reason: string = !config.enabled
+          ? '云端大模型已关闭'
+          : (!LLMConfigService.ready(config)
+            ? '云端配置不完整'
+            : '画像问答与技能编排已在「详细功能设置」中关闭');
+        promptAction.showToast({ message: reason + '，无法发起问答', duration: 2400 });
+        return;
+      }
       // 需求 1：每次调用前都读取本地画像快照（签名变化会自动重算）
       const profile: LearnerProfile = await ProfileSnapshotStore.resolve(this.sessions);
+      if (seq !== this.qaSeq) {
+        return;
+      }
       this.profile = profile;
       const bundle: PromptBundle = PromptBuilder.plan(q, profile);
       this.lastDims = bundle.usedDimensions;
@@ -159,9 +190,20 @@ export struct ProfilePage {
 
       if (this.useSkills) {
         const ctx: SkillContext = { sessions: this.sessions, activeId: this.activeId };
+        const options: SkillRunOptions = {
+          onProgress: (stage: string): void => {
+            if (seq === this.qaSeq) {
+              this.answerStage = stage;
+            }
+          },
+          cancelKey: QA_CANCEL_KEY
+        };
         const run: SkillRunResult = await SkillOrchestrator.run(
-          PromptBuilder.planSystem(profile, bundle.usedDimensions), q, config, ctx
+          PromptBuilder.planSystem(profile, bundle.usedDimensions), q, config, ctx, options
         );
+        if (seq !== this.qaSeq) {
+          return;
+        }
         if (run.ok) {
           this.answer = run.answer;
           this.answerSkills = run.calledSkills.length > 0
@@ -172,7 +214,12 @@ export struct ProfilePage {
           this.answerError = run.error;
         }
       } else {
-        const result: LLMResult = await CloudLLMService.chat(bundle.messages, config);
+        const result: LLMResult = await CloudLLMService.chat(
+          bundle.messages, config, false, [], QA_CANCEL_KEY
+        );
+        if (seq !== this.qaSeq) {
+          return;
+        }
         if (result.ok) {
           this.answer = result.content;
           this.answerSkills = '本次未启用端侧技能编排';
@@ -181,9 +228,14 @@ export struct ProfilePage {
         }
       }
     } catch (error) {
-      this.answerError = '请求异常，请稍后重试';
+      if (seq === this.qaSeq) {
+        this.answerError = '请求异常，请稍后重试';
+      }
     } finally {
-      this.answering = false;
+      if (seq === this.qaSeq) {
+        this.answering = false;
+        this.answerStage = '';
+      }
     }
   }
 
@@ -463,16 +515,29 @@ export struct ProfilePage {
           .onChange((value: string) => { this.question = value; })
           .margin({ bottom: Theme.SP_SM })
 
-        Button(this.answering ? '生成中…' : '生成规划建议')
+        Button(this.answering ? '重新生成（中断当前请求）' : '生成规划建议')
           .width('100%')
           .height(44)
           .fontSize(Theme.FS_BODY)
           .fontWeight(FontWeight.Medium)
-          .backgroundColor(this.answering ? Theme.TEXT_HINT : Theme.PRIMARY)
+          .backgroundColor(this.answering ? Theme.PRIMARY_LIGHT : Theme.PRIMARY)
+          .fontColor(this.answering ? Theme.PRIMARY : Theme.ON_PRIMARY)
           .borderRadius(Theme.RADIUS_MD)
-          .enabled(!this.answering)
           .onClick(() => { this.ask(); })
           .margin({ bottom: Theme.SP_MD })
+
+        if (this.answering && this.answerStage.length > 0) {
+          Row() {
+            LoadingProgress().width(14).height(14).color(Theme.PRIMARY)
+            Text(this.answerStage)
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_SECONDARY)
+              .margin({ left: 6 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ bottom: Theme.SP_SM })
+        }
 
         if (this.answerCitation.length > 0) {
           Text(this.answerCitation)

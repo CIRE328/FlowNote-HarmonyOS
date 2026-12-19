@@ -1,13 +1,54 @@
 // LLMSettingsPanel.ets
 // 「大模型」设置面板：用户自行接入云端 API 服务商。
 //
-// 【数据诚实】密钥仅保存在本机且未加密，面板内明确提示风险。
+// 【数据安全】密钥通过系统安全存储（Asset Store）加密保存在本机，不落明文。
 // 【用户可控】开关关闭后 CloudLLMService 会短路所有请求；提供「清除配置」。
+//            二级视图「详细功能设置」可精细控制 6 个功能是否调用在线大模型。
 
-import { LLMConfig, LLMConfigService } from '../model/LLMConfigService';
+import { LLMConfig, LLMConfigService, LLMFeatureFlags, LLMFeatureKey } from '../model/LLMConfigService';
 import { CloudLLMService } from '../model/CloudLLMService';
+import { WebSearchService } from '../model/WebSearchService';
 import { Theme } from './Theme';
 import { promptAction } from '@kit.ArkUI';
+
+interface FeatureItem {
+  key: LLMFeatureKey;
+  title: string;
+  desc: string;
+}
+
+const FEATURE_ITEMS: FeatureItem[] = [
+  {
+    key: 'captureTranslate',
+    title: '采集后自动翻译',
+    desc: '关闭后不再自动生成译文笔记（无本地翻译替代）'
+  },
+  {
+    key: 'audioTranscribe',
+    title: '音频云端转写',
+    desc: '关闭后仅使用端侧离线转写（仅中文、单段 ≤56s）'
+  },
+  {
+    key: 'doubtDiscovery',
+    title: '疑点发现',
+    desc: '关闭后改用端侧规则与学习统计（无深层语义追问）'
+  },
+  {
+    key: 'materialOrganize',
+    title: '资料整理与摘要',
+    desc: '关闭后改用端侧关键词聚簇与抽取式摘要（无外文摘要）'
+  },
+  {
+    key: 'goalPlan',
+    title: '目标与学习计划',
+    desc: '关闭后改用本地排期算法（按时长、复习与画像分配）'
+  },
+  {
+    key: 'profileQA',
+    title: '画像问答与技能编排',
+    desc: '关闭后无法发起自由问答与端云工具调用'
+  }
+];
 
 @Component
 export struct LLMSettingsPanel {
@@ -18,6 +59,17 @@ export struct LLMSettingsPanel {
   @State testing: boolean = false;
   @State resultText: string = '';
   @State resultOk: boolean = false;
+  @State showDetail: boolean = false;
+  @State features: LLMFeatureFlags = LLMConfigService.defaultFeatures();
+  @State searchEndpoint: string = '';
+  @State searchKey: string = '';
+  // 二级视图展开/收起时通知父面板，便于隐藏其他设置区块
+  onDetailChange: (open: boolean) => void = () => {};
+
+  private setDetailOpen(open: boolean): void {
+    this.showDetail = open;
+    this.onDetailChange(open);
+  }
 
   aboutToAppear(): void {
     // ArkUI 生命周期签名保持 void，异步读取拆到独立方法（与 ReviewPage 一致）
@@ -30,6 +82,23 @@ export struct LLMSettingsPanel {
     this.baseUrl = config.baseUrl;
     this.apiKey = config.apiKey;
     this.model = config.model;
+    this.features = config.features;
+    this.searchEndpoint = await WebSearchService.endpoint();
+    this.searchKey = await WebSearchService.apiKey();
+  }
+
+  private async saveSearchConfig(): Promise<void> {
+    await WebSearchService.configure(this.searchEndpoint, this.searchKey);
+    this.searchEndpoint = this.searchEndpoint.trim();
+    this.searchKey = this.searchKey.trim();
+    promptAction.showToast({ message: '检索端点已保存', duration: 1800 });
+  }
+
+  private async clearSearchConfig(): Promise<void> {
+    await WebSearchService.clear();
+    this.searchEndpoint = '';
+    this.searchKey = '';
+    promptAction.showToast({ message: '已清除检索端点配置', duration: 1600 });
   }
 
   private current(): LLMConfig {
@@ -40,17 +109,102 @@ export struct LLMSettingsPanel {
       apiKey: this.apiKey.trim(),
       model: this.model.trim(),
       temperature: base.temperature,
-      maxTokens: base.maxTokens
+      maxTokens: base.maxTokens,
+      features: this.features
     };
   }
 
+  private async showHttpsDialog(): Promise<void> {
+    try {
+      await promptAction.showDialog({
+        title: '服务地址协议不安全',
+        message: '为了你的数据安全请配置服务地址为以https://开头',
+        buttons: [{ text: '我知道了', color: Theme.PRIMARY }]
+      });
+    } catch (error) {
+      // 用户关闭弹窗
+    }
+  }
+
   private async saveConfig(): Promise<void> {
+    const url: string = this.baseUrl.trim();
+    if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
+      this.resultOk = false;
+      this.resultText = '为了你的数据安全请配置服务地址为以https://开头';
+      await this.showHttpsDialog();
+      return;
+    }
     await LLMConfigService.save(this.current());
     promptAction.showToast({ message: '配置已保存到本机', duration: 1600 });
   }
 
+  private async autoSave(): Promise<void> {
+    const url: string = this.baseUrl.trim();
+    if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
+      return;
+    }
+    await LLMConfigService.save(this.current());
+  }
+
+  private enabledFeatureCount(): number {
+    let count: number = 0;
+    for (const item of FEATURE_ITEMS) {
+      if (LLMConfigService.featureValue(this.features, item.key)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private setFeature(key: LLMFeatureKey, value: boolean): void {
+    const next: LLMFeatureFlags = {
+      captureTranslate: this.features.captureTranslate,
+      audioTranscribe: this.features.audioTranscribe,
+      doubtDiscovery: this.features.doubtDiscovery,
+      materialOrganize: this.features.materialOrganize,
+      goalPlan: this.features.goalPlan,
+      profileQA: this.features.profileQA
+    };
+    switch (key) {
+      case 'captureTranslate':
+        next.captureTranslate = value;
+        break;
+      case 'audioTranscribe':
+        next.audioTranscribe = value;
+        break;
+      case 'doubtDiscovery':
+        next.doubtDiscovery = value;
+        break;
+      case 'materialOrganize':
+        next.materialOrganize = value;
+        break;
+      case 'goalPlan':
+        next.goalPlan = value;
+        break;
+      case 'profileQA':
+        next.profileQA = value;
+        break;
+      default:
+        return;
+    }
+    this.features = next;
+    this.autoSave();
+  }
+
+  private restoreAllFeatures(): void {
+    this.features = LLMConfigService.defaultFeatures();
+    this.autoSave();
+    promptAction.showToast({ message: '已恢复全部功能为开启', duration: 1600 });
+  }
+
   private async testConnection(): Promise<void> {
     const config: LLMConfig = this.current();
+    if (config.baseUrl.length > 0 && !LLMConfigService.isHttpsBaseUrl(config.baseUrl)) {
+      this.resultOk = false;
+      this.resultText = '为了你的数据安全请配置服务地址为以https://开头';
+      await this.showHttpsDialog();
+      return;
+    }
     if (!LLMConfigService.ready(config)) {
       this.resultOk = false;
       this.resultText = '请先开启，并填写服务地址、API Key 与模型名';
@@ -58,6 +212,7 @@ export struct LLMSettingsPanel {
     }
     this.testing = true;
     this.resultText = '正在连接…';
+    // 「测试连接」只校验总配置，不受任何子功能开关影响
     const result = await CloudLLMService.testConnection(config);
     this.testing = false;
     this.resultOk = result.ok;
@@ -77,12 +232,14 @@ export struct LLMSettingsPanel {
     this.baseUrl = base.baseUrl;
     this.apiKey = '';
     this.model = base.model;
+    this.features = base.features;
     this.resultOk = false;
     this.resultText = '已清除本机 API 配置';
     promptAction.showToast({ message: '已清除 API 配置', duration: 1600 });
   }
 
-  build() {
+  @Builder
+  mainView() {
     Column() {
         Text('在线大模型')
           .fontSize(Theme.FS_H2)
@@ -113,7 +270,33 @@ export struct LLMSettingsPanel {
             .onChange((isOn: boolean) => { this.llmEnabled = isOn; })
         }
         .width('100%')
+        .margin({ bottom: Theme.SP_MD })
+
+        // 二级菜单入口：详细功能设置
+        Row() {
+          Column() {
+            Text('详细功能设置')
+              .fontSize(Theme.FS_BODY)
+              .fontColor(Theme.TEXT)
+            Text('精细控制 6 个调用在线大模型的功能')
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+              .margin({ top: 2 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Text(this.llmEnabled
+            ? '已开启 ' + this.enabledFeatureCount().toString() + '/6 项 >'
+            : '总开关未开启 >')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(this.llmEnabled ? Theme.PRIMARY : Theme.TEXT_HINT)
+        }
+        .width('100%')
+        .padding(Theme.SP_MD)
+        .backgroundColor(Theme.CARD)
+        .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_LG })
+        .onClick(() => { this.setDetailOpen(true); })
 
         Column() {
           Text('服务地址 Base URL')
@@ -129,7 +312,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onChange((value: string) => { this.baseUrl = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：https://api.deepseek.com/v1')
+          Text('示例：https://api.deepseek.com')
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -194,7 +377,7 @@ export struct LLMSettingsPanel {
           .width('100%')
           .margin({ bottom: Theme.SP_SM })
 
-        Text('密钥仅保存在本机、未加密；请勿在公共设备填写，可随时清除。')
+        Text('密钥通过系统安全存储加密保存在本机，可随时清除。')
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.WARNING)
           .width('100%')
@@ -239,6 +422,186 @@ export struct LLMSettingsPanel {
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.clearConfig(); })
           .margin({ top: Theme.SP_LG })
+
+        Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+
+        Text('联网检索')
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_SM })
+
+        Text('默认内置必应搜索，自定义端点不可用时自动回退。')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
+        Column() {
+          Text('自定义端点（可选）')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.TEXT_SECONDARY)
+            .width('100%')
+            .margin({ bottom: 4 })
+          TextInput({ placeholder: 'https://your-search-endpoint/search', text: this.searchEndpoint })
+            .width('100%')
+            .height(40)
+            .fontSize(Theme.FS_BODY)
+            .backgroundColor(Theme.INPUT_BG)
+            .borderRadius(Theme.RADIUS_MD)
+            .onChange((value: string) => { this.searchEndpoint = value; })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ bottom: Theme.SP_MD })
+
+        Column() {
+          Text('API Key（可选）')
+            .fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.TEXT_SECONDARY)
+            .width('100%')
+            .margin({ bottom: 4 })
+          TextInput({ placeholder: 'Bearer Key（可选）', text: this.searchKey })
+            .width('100%')
+            .height(40)
+            .fontSize(Theme.FS_BODY)
+            .backgroundColor(Theme.INPUT_BG)
+            .borderRadius(Theme.RADIUS_MD)
+            .type(InputType.Password)
+            .onChange((value: string) => { this.searchKey = value; })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ bottom: Theme.SP_MD })
+
+        Row() {
+          Button('保存检索配置')
+            .layoutWeight(1)
+            .height(38)
+            .fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.PRIMARY)
+            .fontColor(Theme.ON_PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.saveSearchConfig(); })
+          Blank().width(8)
+          Button('清除检索配置')
+            .layoutWeight(1)
+            .height(38)
+            .fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.DANGER_LIGHT)
+            .fontColor(Theme.DANGER)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.clearSearchConfig(); })
+        }
+        .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  detailView() {
+    Column() {
+        Row() {
+          Button('返回')
+            .height(32)
+            .fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .fontColor(Theme.PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.setDetailOpen(false); })
+          Text('详细功能设置')
+            .fontSize(Theme.FS_H2)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Theme.TEXT)
+            .margin({ left: Theme.SP_MD })
+          Blank()
+          Button('恢复全开')
+            .height(32)
+            .fontSize(Theme.FS_SMALL)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .fontColor(Theme.PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .enabled(this.llmEnabled)
+            .onClick(() => { this.restoreAllFeatures(); })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ bottom: Theme.SP_MD })
+
+        Text('按需关闭个别云端能力；关闭后对应功能会自动改用端侧能力，或跳过云端请求并提示。')
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
+        if (!this.llmEnabled) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(14)
+              .fontColor([Theme.WARNING])
+            Text('总开关未开启')
+              .fontSize(Theme.FS_SMALL)
+              .fontColor(Theme.WARNING)
+              .margin({ left: 6 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding(Theme.SP_MD)
+          .backgroundColor(Theme.WARNING_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_MD })
+        }
+
+        ForEach(FEATURE_ITEMS, (item: FeatureItem) => {
+          Column() {
+            Row() {
+              Text(item.title)
+                .fontSize(Theme.FS_BODY)
+                .fontColor(this.llmEnabled ? Theme.TEXT : Theme.TEXT_HINT)
+              Blank()
+              Toggle({ type: ToggleType.Switch,
+                isOn: LLMConfigService.featureValue(this.features, item.key) })
+                .enabled(this.llmEnabled)
+                .onChange((isOn: boolean) => {
+                  if (isOn !== LLMConfigService.featureValue(this.features, item.key)) {
+                    this.setFeature(item.key, isOn);
+                  }
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Text(item.desc)
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+              .width('100%')
+              .margin({ top: 4 })
+          }
+          .width('100%')
+          .padding(Theme.SP_MD)
+          .backgroundColor(Theme.CARD)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_SM })
+        }, (item: FeatureItem) => item.key)
+
+        Text('子开关变更后自动保存到本机；「测试连接」不受子开关影响。')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .width('100%')
+          .margin({ top: Theme.SP_SM })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  build() {
+    Column() {
+      if (this.showDetail) {
+        this.detailView()
+      } else {
+        this.mainView()
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

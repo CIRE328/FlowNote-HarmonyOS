@@ -15,6 +15,8 @@ const KEY_SESSIONS: string = 'sessions_json';
 export const KEY_DEVICE_OVERRIDE: string = 'device_override';
 export const KEY_RELAY_PACKAGE: string = 'relay_package_json';
 export const KEY_RELAY_LOG: string = 'relay_log_json';
+// 外观模式：system / light / dark
+export const KEY_THEME_MODE: string = 'theme_mode';
 
 interface RawNote {
   id: string;

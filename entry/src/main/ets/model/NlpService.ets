@@ -30,6 +30,13 @@ export interface NlpAnalysis {
   reason: string;       // 处理说明（数据诚实）
 }
 
+// 全量切词结果（TF-IDF 等端侧统计用）
+export interface TokenResult {
+  ok: boolean;          // textProcessing 是否真实参与；false 表示已回退正则切词
+  tokens: string[];     // 保留重复词的词序列
+  reason: string;
+}
+
 // 词条打分用的中间结构
 interface TermCandidate {
   word: string;
@@ -95,7 +102,8 @@ export class NlpService {
   }
 
   // 分析一段文本：分词抽取术语 + 实体抽取
-  static async analyze(text: string): Promise<NlpAnalysis> {
+  // referenceTimestamp 可选：笔记采集时间（毫秒时间戳），用于解析「明天/昨天」等相对时间实体
+  static async analyze(text: string, referenceTimestamp?: number): Promise<NlpAnalysis> {
     const empty: NlpAnalysis = {
       ok: false, terms: [], tags: [], entityCount: 0, wordCount: 0,
       reason: '端侧语言模型不可用'
@@ -120,8 +128,9 @@ export class NlpService {
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] wordSegment failed: ${e.code}, ${e.message}`);
-      NlpService.available = false;
-      empty.reason = `分词失败（${e.code}），已降级为规则整理`;
+      // 单次调用失败仅本次降级，不把 NlpService.available 永久置为 false；
+      // 只有系统不支持或 init 失败才永久降级（见 doInit）。
+      empty.reason = `分词失败（${e.code}），本次已降级为规则整理`;
       return empty;
     }
 
@@ -132,6 +141,10 @@ export class NlpService {
       const config: textProcessing.EntityConfig = {
         entityTypes: [EntityType.DATETIME, EntityType.LOCATION, EntityType.NAME, EntityType.URL]
       };
+      // API 26.0.0 新增：传入参考时间戳，准确解析相对时间实体
+      if (referenceTimestamp !== undefined && referenceTimestamp > 0) {
+        config.timestamp = referenceTimestamp;
+      }
       const entities: textProcessing.Entity[] = await textProcessing.getEntity(trimmed, config);
       entityCount = entities.length;
       for (const entity of entities) {
@@ -273,6 +286,93 @@ export class NlpService {
       return '链接';
     }
     return '';
+  }
+
+  // 全量切词（供 TF-IDF 等端侧统计使用）：保留重复词以统计词频。
+  // textProcessing 不可用时回退正则切词 + 停用词过滤，ok=false 表示已回退。
+  static async tokens(text: string): Promise<TokenResult> {
+    const trimmed: string = text.trim();
+    if (trimmed.length < 2) {
+      return { ok: false, tokens: [], reason: '文本过短' };
+    }
+    const ready: boolean = await NlpService.ensureInit();
+    if (ready) {
+      try {
+        const segments: textProcessing.WordSegment[] = await textProcessing.getWordSegment(trimmed);
+        const tokens: string[] = [];
+        for (const seg of segments) {
+          const word: string = seg.word.trim();
+          if (!NlpService.isMeaningfulWord(word)) {
+            continue;
+          }
+          if (STOP_WORDS.indexOf(word) >= 0) {
+            continue;
+          }
+          if (NlpService.posWeight(seg.wordTag) <= 0) {
+            continue;
+          }
+          tokens.push(word);
+        }
+        if (tokens.length > 0) {
+          return { ok: true, tokens: tokens, reason: '端侧 textProcessing 分词 ' + tokens.length.toString() + ' 词' };
+        }
+      } catch (error) {
+        const e = error as BusinessError;
+        console.warn(`[FlowNote] wordSegment(tokens) failed: ${e.code}, ${e.message}`);
+      }
+    }
+    return {
+      ok: false,
+      tokens: NlpService.fallbackTokens(trimmed),
+      reason: '端侧分词不可用，回退正则切词 + 停用词'
+    };
+  }
+
+  // 回退切词：英文单词直接保留；中文连续串按 2 字滑窗切成 bigram
+  private static fallbackTokens(text: string): string[] {
+    const tokens: string[] = [];
+    const parts: string[] = text.split(/[\s,，。；;、！!？?：:（）()\[\]【】"'“”‘’]+/);
+    for (const part of parts) {
+      if (part.length === 0) {
+        continue;
+      }
+      let i: number = 0;
+      while (i < part.length) {
+        const code: number = part.charCodeAt(i);
+        const isChinese: boolean = code >= 0x4E00 && code <= 0x9FFF;
+        if (isChinese) {
+          let j: number = i;
+          while (j < part.length && part.charCodeAt(j) >= 0x4E00 && part.charCodeAt(j) <= 0x9FFF) {
+            j++;
+          }
+          const run: string = part.substring(i, j);
+          if (run.length <= 2) {
+            if (run.length === 2 && STOP_WORDS.indexOf(run) < 0) {
+              tokens.push(run);
+            }
+          } else {
+            for (let k = 0; k + 2 <= run.length; k++) {
+              const gram: string = run.substring(k, k + 2);
+              if (STOP_WORDS.indexOf(gram) < 0) {
+                tokens.push(gram);
+              }
+            }
+          }
+          i = j;
+        } else {
+          let j: number = i;
+          while (j < part.length && part.charCodeAt(j) < 0x4E00) {
+            j++;
+          }
+          const word: string = part.substring(i, j).replace(/[^A-Za-z0-9_-]/g, '').toLowerCase();
+          if (word.length >= 2 && STOP_WORDS.indexOf(word) < 0) {
+            tokens.push(word);
+          }
+          i = j;
+        }
+      }
+    }
+    return tokens;
   }
 
   // 释放引擎（应用退出前调用，非必需）
