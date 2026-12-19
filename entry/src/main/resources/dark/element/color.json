@@ -1,0 +1,112 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#0F1115"
+    },
+    {
+      "name": "primary",
+      "value": "#4C8DFF"
+    },
+    {
+      "name": "primary_dark",
+      "value": "#3A78EB"
+    },
+    {
+      "name": "primary_light",
+      "value": "#1B2A45"
+    },
+    {
+      "name": "accent",
+      "value": "#3FCBC2"
+    },
+    {
+      "name": "accent_light",
+      "value": "#143330"
+    },
+    {
+      "name": "warning",
+      "value": "#FF9F4A"
+    },
+    {
+      "name": "warning_light",
+      "value": "#3A2A18"
+    },
+    {
+      "name": "danger",
+      "value": "#FF6B5E"
+    },
+    {
+      "name": "danger_light",
+      "value": "#3A1F1D"
+    },
+    {
+      "name": "success",
+      "value": "#6FD066"
+    },
+    {
+      "name": "success_light",
+      "value": "#1D331C"
+    },
+    {
+      "name": "text_primary",
+      "value": "#E6E8EB"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#A8B0B8"
+    },
+    {
+      "name": "text_hint",
+      "value": "#737B84"
+    },
+    {
+      "name": "divider",
+      "value": "#2A2E34"
+    },
+    {
+      "name": "bg",
+      "value": "#0F1115"
+    },
+    {
+      "name": "card",
+      "value": "#1A1D22"
+    },
+    {
+      "name": "input_bg",
+      "value": "#252A31"
+    },
+    {
+      "name": "header_bg",
+      "value": "#0C3D9E"
+    },
+    {
+      "name": "header_text",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "on_primary",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "mask",
+      "value": "#66000000"
+    },
+    {
+      "name": "overlay",
+      "value": "#B3000000"
+    },
+    {
+      "name": "tab_bg",
+      "value": "#1A1D22"
+    },
+    {
+      "name": "tab_bg_transparent",
+      "value": "#001A1D22"
+    },
+    {
+      "name": "tab_gradient_mask",
+      "value": "#660F1115"
+    }
+  ]
+}
