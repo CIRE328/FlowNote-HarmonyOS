@@ -231,6 +231,14 @@ export struct SettingsPanel {
   build() {
     Scroll() {
       Column() {
+        // 与其他菜单一致：第一行显示面板标题
+        Text('设置')
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
         // 在线大模型（原「大模型」独立菜单，现合入设置）
         LLMSettingsPanel()
 
@@ -631,12 +639,19 @@ export struct AboutPanel {
   build() {
     Scroll() {
       Column() {
+        // 与其他菜单一致：第一行显示面板标题
+        Text('关于')
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
         Text('接力式 AI 学习流')
           .fontSize(Theme.FS_TITLE)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.PRIMARY)
           .width('100%')
-          .margin({ top: Theme.SP_MD })
         Text('FlowNote · 让学习跨设备不中断')
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)

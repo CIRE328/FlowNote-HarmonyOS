@@ -18,6 +18,7 @@ import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want 
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { resourceManager } from '@kit.LocalizationKit';
 import { StorageService } from '../model/StorageService';
 import { AppStateKeys } from '../model/AppState';
 import { StudySession } from '../model/DataModels';
@@ -115,9 +116,24 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
+  // 判断当前是否深色模式：优先使用配置变更回调传入的模式，
+  // 其次从资源管理器读取实时配置（this.context.config 在部分场景下不会同步刷新）
+  private isDarkMode(colorMode?: ConfigurationConstant.ColorMode): boolean {
+    if (colorMode !== undefined) {
+      return colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    }
+    try {
+      const cfg = this.context.resourceManager.getConfigurationSync();
+      // 注意：resourceManager.ColorMode 中 DARK = 0，与 ConfigurationConstant.ColorMode 取值相反
+      return cfg.colorMode === resourceManager.ColorMode.DARK;
+    } catch (e) {
+      return this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    }
+  }
+
   // 跟随浅色 / 深色模式刷新状态栏与导航栏配色
-  private applySystemBarColors(mainWindow: window.Window): void {
-    const dark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  private applySystemBarColors(mainWindow: window.Window, colorMode?: ConfigurationConstant.ColorMode): void {
+    const dark: boolean = this.isDarkMode(colorMode);
     try {
       mainWindow.setWindowSystemBarProperties({
         // 顶栏与底部 Tab 同色（浅色为白底、深色为深底），状态栏图标随模式反色
@@ -128,6 +144,7 @@ export default class EntryAbility extends UIAbility {
       }).catch((err: BusinessError) => {
         hilog.warn(DOMAIN, TAG, 'setWindowSystemBarProperties failed: %{public}s', JSON.stringify(err));
       });
+      hilog.info(DOMAIN, TAG, 'system bar colorMode dark=%{public}s', dark ? 'true' : 'false');
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'applySystemBarColors exception');
     }
@@ -135,7 +152,8 @@ export default class EntryAbility extends UIAbility {
 
   onConfigurationUpdate(newConfig: Configuration): void {
     if (this.mainWindow !== null) {
-      this.applySystemBarColors(this.mainWindow);
+      // 直接采用回调中最新的 colorMode，避免读取到未刷新的旧配置
+      this.applySystemBarColors(this.mainWindow, newConfig.colorMode);
     }
   }
 

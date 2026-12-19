@@ -53,8 +53,8 @@ FlowNote/
 │   │   │   ├── MaterialOrganizeService.ets 资料整理：联网可选/分类校验/外文摘要
 │   │   │   └── GoalPlanService.ets   目标→计划：云端生成 + 端侧模板降级
 │   │   ├── components/
-│   │   │   ├── Theme.ets             统一视觉规范
-│   │   │   ├── AppPanels.ets         设置/快速上手/功能说明/关于 四个菜单面板
+│   │   │   ├── Theme.ets             统一视觉规范（浅色/深色语义色、圆角、间距、字号）
+│   │   │   ├── AppPanels.ets         设置/快速上手/功能说明/关于 四个菜单面板（统一标题、功能说明分组折叠）
 │   │   │   ├── LLMSettingsPanel.ets  大模型接入设置面板（自填 Key/测试连接/清除）
 │   │   │   ├── HandwritingBoard.ets  Canvas 手写批注画板
 │   │   │   ├── PieChart.ets          Canvas 自绘饼图（扇区点击 / 图例）
@@ -67,14 +67,14 @@ FlowNote/
 │   │   ├── widget/pages/
 │   │   │   └── WidgetCard.ets        桌面卡片（待复习数量，点击进入）
 │   │   └── pages/
-│   │       ├── Index.ets             主入口：左上角菜单 + 底部六 Tab
+│   │       ├── Index.ets             主入口：右上角菜单 + 顶部渐进模糊大标题栏 + HdsTabs 悬浮胶囊底部六 Tab
 │   │       ├── CapturePage.ets       ① 采集（OCR/语音/手写/存疑 + 文档/音视频导入 + 云端翻译 + 场景切换）
 │   │       ├── NotesPage.ets         ② 笔记（确认/修正并入库 + 疑点确认）
 │   │       ├── RelayPage.ets         ③ 跨设备接力（一行设备 + 方向可视化）
 │   │       ├── ReviewPage.ets        ④ 复习闭环（复习卡/错题卡/提醒/掌握度）
 │   │       ├── ProfilePage.ets       ⑤ 学习者画像 + 八维饼图 + 规划问答
 │   │       └── LibraryPage.ets       ⑥ 资料与目标（资料整理 / 目标计划 子切换）
-│   └── resources/base/              字符串/颜色/页面配置/图标
+│   └── resources/                   base/ 与 dark/（字符串/浅深色颜色/页面配置/图标）
 └── 各 json5 / hvigorfile.ts 工程配置
 ```
 
@@ -121,14 +121,14 @@ FlowNote/
 
 ### 导航与界面（1.5.0 UI 重构）
 
-- **顶部悬浮栏**：左对齐页面标题 + 最右侧鸿蒙原生圆形描边菜单按钮（系统 `dot_grid_2x2` 四点图标，展开时切换为系统返回图标 `chevron_left`）；内容从栏下滚过，通过 `linearGradientBlur` 实现自上而下的渐进模糊过渡，无硬分隔线。
-- **左上角菜单**：设置 / 快速上手 / 功能说明 / 关于 四项，以原生 `Menu` 弹出、半模态面板展示。
-- **底部悬浮胶囊 Tab**：采集 / 笔记 / 接力 / 复习 / 画像 / 资料，采用官方 UI Design Kit 的 `HdsTabs` + `barFloatingStyle` 悬浮胶囊样式（高度 56vp、默认底部间距 28vp、沉浸光感材质、底部渐变遮罩），页签使用自定义 `tabBar` 构建器 + Symbol 图标。
+- **顶部悬浮栏**：遵循官方强调型标题栏规范（Title_L 30vp Bold、标题区 72vp、顶部 8vp 内边距）；左侧显示当前页面大标题，最右侧为鸿蒙原生圆形描边菜单按钮（系统 `dot_grid_2x2` 四点图标，展开时切换为系统返回图标 `chevron_left`），具备原生点击回弹、按压后跟手拖动微位移/形变、松手弹簧回位与柔和光晕；顶部不设底色，由内容层 `linearGradientBlur` 实现自上而下逐渐加重的渐进模糊，无硬分隔线。
+- **菜单**：右上角菜单为 设置 / 快速上手 / 功能说明 / 关于 四项，以原生 `Menu` 弹出、`bindSheet` 半模态展示；四个面板首行统一显示标题；「功能说明」采用原生分组列表折叠样式（白色圆角卡片、行间内缩分割线、chevron 旋转展开），默认全部折叠，承接从主界面迁出的说明文字。
+- **底部悬浮胶囊 Tab**：采集 / 笔记 / 接力 / 复习 / 画像 / 资料，采用官方 UI Design Kit 的 `HdsTabs` + `barFloatingStyle` 悬浮胶囊样式（高度 56vp、底部间距 28vp、沉浸光感材质、底部渐变遮罩），页签使用自定义 `tabBar` 构建器 + 系统 Symbol 图标，均分胶囊宽度并居中，选中项品牌蓝高亮并带缩放弹簧动画。
 - **主界面精简**：各主页面只保留核心操作；说明性文字统一收进「功能说明」折叠分节。
-- **视觉体系**：HarmonyOS 原生浅色 + 品牌蓝（`#0A59F7`），通过 `resources/base/element/color.json` 与 `resources/dark/element/color.json` 自动适配深色模式；状态栏与导航栏配色随模式切换。
-- **原生弹窗与过渡**：修正与疑点使用半模态 `bindSheet`，图片预览使用 `bindContentCover`，危险操作使用原生对话框。
+- **视觉体系**：HarmonyOS 原生浅色 + 品牌蓝（`#0A59F7`），通过 `resources/base/element/color.json` 与 `resources/dark/element/color.json` 自动适配深色模式；全局统一圆角（卡片 16vp、按钮/输入框 12vp、标签 8vp）；状态栏与导航栏图标随浅/深色模式反色（通过 `resourceManager` 实时配置与 `onConfigurationUpdate` 刷新）。
+- **原生弹窗与过渡**：修正与疑点使用半模态 `bindSheet`，图片预览使用 `bindContentCover`，危险操作使用原生对话框；六个主页面与四个菜单面板统一启用 `EdgeEffect.Spring` 弹簧边缘拉伸回弹。
 - **设置面板**：承载在线大模型、设备自动识别与手动校正、数据管理（详见下节）。
-- **画像页**为 `Canvas` 自绘饼图，支持八维切换与扇区点击查看数据口径；**资料页**含「资料整理」与「目标与计划」两个子视图。
+- **画像页**为 `Canvas` 自绘饼图，支持八维切换与扇区点击查看数据口径；**资料页**含「资料整理」与「目标与计划」两个子视图，采用原生风格分段切换。
 
 ### 设备识别与接力
 
@@ -182,7 +182,7 @@ FlowNote/
 | **采集后翻译与对照阅读** | CloudLLMService.translate + CapturePage + NoteCard + NotesPage | 可选开关 + 目标语言（中→英/英→中），译文保留原文；笔记卡双栏显示，笔记页提供「原文-译文对照阅读」模式，并保留确认入库 / 修订译文操作 |
 | **间隔重复自动排程** | ReviewScheduler + ReviewPage | 简化 SM-2：已掌握按 1 天 → 3 天 → ×ease 递增，需巩固 1 小时后重排；提供今日到期统计、只看今日到期、到期排序，排程持久化 review_schedule_v1 |
 | **内置联网搜索** | WebSearchService + MaterialPanel | 默认内置必应 RSS（cn/www 双源、无需 Key），自定义 GET ?q= 端点可选且优先；均失败时如实标注「未联网检索」 |
-| **菜单与设置** | Index + AppPanels + LLMSettingsPanel | 菜单顺序 设置-快速上手-功能说明-关于；原「大模型」并入设置内「在线大模型」；沉浸式状态栏应用自绘蓝色并按避让高度避开摄像头 |
+| **菜单与设置** | Index + AppPanels + LLMSettingsPanel | 菜单顺序 设置-快速上手-功能说明-关于；原「大模型」并入设置内「在线大模型」；顶部为渐进模糊大标题栏（无底色、不设品牌栏），状态栏按避让高度避让并随浅/深色反色 |
 | **系统通知** | NotificationService | 复习提醒走系统通知，受「复习提醒」开关控制 |
 | **元服务桌面卡片** | EntryFormAbility + WidgetCard | 2×2 卡片展示待复习数，点击进入应用 |
 | **分布式数据对象** | DistributedSyncService | 接力时发布共享对象，目标端订阅同步（需双设备组网） |
@@ -312,7 +312,8 @@ FlowNote/
 
 ## 六、技术栈
 
-- ArkTS + ArkUI 声明式 UI（`bindMenu` 菜单 + `bindSheet` 半模态面板 + `Canvas` 自绘饼图/手写板）
+- ArkTS + ArkUI 声明式 UI（原生 `Menu` / `bindSheet` / `bindContentCover` + `Canvas` 自绘饼图/手写板）
+- **原生界面与动效**：UI Design Kit `HdsTabs` + `barFloatingStyle` 悬浮胶囊页签、`linearGradientBlur` 渐进模糊标题栏、原生点击回弹/弹簧跟手动画、`EdgeEffect.Spring` 边缘回弹；浅色/深色双套颜色资源
 - HarmonyOS NEXT Stage 模型（兼容 HarmonyOS 26.0.0 / API 26）
 - @ohos.data.preferences 本地持久化（含画像 JSON 快照 + 版本签名、已确认记录库、资料库、目标库）
 - AppStorage 跨页面状态共享（含 `@Watch` 驱动滚动恢复与饼图重绘）
