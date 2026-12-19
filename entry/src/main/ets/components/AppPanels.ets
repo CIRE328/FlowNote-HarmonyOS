@@ -97,7 +97,6 @@ export struct SettingsPanel {
 
   @State profile: DeviceProfile = new DeviceProfile();
   @State foldLive: string = '';
-  @State llmDetailOpen: boolean = false;
 
   private cancelFold: (() => void) | null = null;
 
@@ -249,22 +248,17 @@ export struct SettingsPanel {
   build() {
     Scroll() {
       Column() {
-        // 与其他菜单一致：第一行显示面板标题；二级页展开时隐藏
-        if (!this.llmDetailOpen) {
-          Text('设置')
-            .fontSize(Theme.FS_H2)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Theme.TEXT)
-            .width('100%')
-            .margin({ bottom: Theme.SP_MD })
-        }
+        // 与其他菜单一致：第一行显示面板标题
+        Text('设置')
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
 
         // 在线大模型（原「大模型」独立菜单，现合入设置）
-        LLMSettingsPanel({
-          onDetailChange: (open: boolean) => { this.llmDetailOpen = open; }
-        })
+        LLMSettingsPanel()
 
-        if (!this.llmDetailOpen) {
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
         Text('外观')
@@ -424,7 +418,6 @@ export struct SettingsPanel {
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ top: 6 })
-        }
       }
       .width('100%')
       .padding(Theme.SP_LG)
