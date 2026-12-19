@@ -317,12 +317,6 @@ export struct SettingsPanel {
         this.infoRow('deviceType', this.profile.rawType)
         this.infoRow('折叠状态', this.foldLive.length > 0 ? this.foldLive : this.profile.foldLabel)
 
-        Text('判定依据：' + this.profile.reason)
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .margin({ top: Theme.SP_SM })
-
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
         Text('手动校正')

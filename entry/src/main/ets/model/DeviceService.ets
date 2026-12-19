@@ -18,6 +18,7 @@ import { image } from '@kit.ImageKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
+import { display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 // 采集结果
@@ -55,6 +56,49 @@ export class DeviceService {
 
   // ===== 带预览的拍照：先起实时预览（XComponent Surface），用户确认后再真正拍照 =====
   private static previewState: CameraPreviewState | null = null;
+  // 屏幕旋转/折叠形态变化时同步更新预览旋转角度
+  private static displayChangeCallback: Callback<number> | null = null;
+
+  // 读取当前屏幕相对设备自然方向的顺时针旋转角度（0/90/180/270）
+  private static displayRotationDegree(): number {
+    try {
+      const d: display.Display = display.getDefaultDisplaySync();
+      const index: number = d.rotation;
+      if (index < 0 || index > 3) {
+        return 0;
+      }
+      return index * 90;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  // 按当前屏幕方向与相机镜头安装角度设置预览旋转，保证平板/折叠屏展开态预览不歪斜
+  private static applyPreviewRotation(previewOutput: camera.PreviewOutput | null): void {
+    if (previewOutput === null) {
+      return;
+    }
+    try {
+      const displayDegree: number = DeviceService.displayRotationDegree();
+      const previewRotation: camera.ImageRotation = previewOutput.getPreviewRotation(displayDegree);
+      // 与系统屏幕方向保持一致，不锁定 Surface 方向
+      previewOutput.setPreviewRotation(previewRotation, false);
+    } catch (error) {
+      const err = error as BusinessError;
+      console.warn(`[FlowNote] set preview rotation failed: ${err.code} ${err.message}`);
+    }
+  }
+
+  // 计算拍照旋转角度：系统根据设备重力方向与镜头安装角度给出，兼容平板与折叠屏各形态
+  private static photoRotation(photoOutput: camera.PhotoOutput): camera.ImageRotation {
+    try {
+      return photoOutput.getPhotoRotation();
+    } catch (error) {
+      const err = error as BusinessError;
+      console.warn(`[FlowNote] get photo rotation failed: ${err.code} ${err.message}`);
+      return camera.ImageRotation.ROTATION_0;
+    }
+  }
 
   // 启动相机实时预览：预览流输出到 XComponent Surface；若相机提供 JPEG 拍照规格则同时挂拍照输出
   static async startCameraPreview(context: common.Context,
@@ -105,6 +149,18 @@ export class DeviceService {
         session.addOutput(photoOutput);
       }
       await session.commitConfig();
+      // commitConfig 后、start 前设置预览旋转角度，适配平板与折叠屏展开态
+      DeviceService.applyPreviewRotation(previewOutput);
+      if (DeviceService.displayChangeCallback === null) {
+        const cb: Callback<number> = (): void => {
+          const state: CameraPreviewState | null = DeviceService.previewState;
+          DeviceService.applyPreviewRotation(state !== null ? state.previewOutput : null);
+        };
+        DeviceService.displayChangeCallback = cb;
+        try {
+          display.on('change', cb);
+        } catch (e) { /* 忽略监听注册异常 */ }
+      }
       await session.start();
 
       DeviceService.previewState = {
@@ -165,6 +221,12 @@ export class DeviceService {
   static async closeCameraPreview(): Promise<void> {
     const state: CameraPreviewState | null = DeviceService.previewState;
     DeviceService.previewState = null;
+    if (DeviceService.displayChangeCallback !== null) {
+      try {
+        display.off('change', DeviceService.displayChangeCallback);
+      } catch (e) { /* 忽略监听解绑异常 */ }
+      DeviceService.displayChangeCallback = null;
+    }
     if (state === null) {
       return;
     }
@@ -265,11 +327,14 @@ export class DeviceService {
         session.addInput(cameraInput);
         session.addOutput(previewOutput);
         await session.commitConfig();
-        await session.start();
-        // 预览帧为传感器原始方向，按相机安装角度旋转为正向（真机不经过该分支）
-        const rotation: number = device.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK
+        // 预览帧为传感器原始方向：按屏幕方向与镜头安装角度求出的预览旋转角度转正
+        let rotation: number = device.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK
           ? device.cameraOrientation % 360
           : (360 - device.cameraOrientation % 360) % 360;
+        try {
+          rotation = previewOutput.getPreviewRotation(DeviceService.displayRotationDegree());
+        } catch (e) { /* 获取失败时保留按镜头角度估算的旋转 */ }
+        await session.start();
         jpeg = await DeviceService.waitPreviewJpeg(receiver, previewProfile, rotation);
       }
 
@@ -392,7 +457,9 @@ export class DeviceService {
           finish(null);
         });
       });
-      photoOutput.capture().catch(() => {
+      // 写入当前设备方向对应的拍照旋转角度，避免平板/折叠屏拍到侧向照片
+      const rotation: camera.ImageRotation = DeviceService.photoRotation(photoOutput);
+      photoOutput.capture({ rotation: rotation }).catch(() => {
         finish(null);
       });
     });
