@@ -1,0 +1,64 @@
+# 构建产物
+/build/
+**/build/
+*.hap
+*.hsp
+*.app
+*.har
+*.so
+*.dll
+*.exe
+
+# Hvigor 构建缓存与日志
+.hvigor/
+**/.hvigor/
+.hvigor-cache/
+
+# 依赖目录
+oh_modules/
+**/oh_modules/
+.ohpm/
+**/.ohpm/
+node_modules/
+
+# 本地环境配置（可能包含本机路径与签名信息）
+local.properties
+**/local.properties
+
+# 签名与密钥文件
+*.p12
+*.p7b
+*.cer
+*.csr
+*.keystore
+*.jks
+signing/
+**/signing/
+
+# DevEco Studio / IDE 配置
+.idea/
+**/.idea/
+*.iml
+.vscode/
+**/.vscode/
+.history/
+
+# 预览与编译中间产物
+.preview/
+**/.preview/
+.cxx/
+**/.cxx/
+.test/
+**/.test/
+
+# 截图与临时文件
+.screenshots/
+*.tmp
+*.log
+
+# 系统与编辑器杂项
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~

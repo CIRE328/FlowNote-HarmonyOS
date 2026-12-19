@@ -1,9 +1,0 @@
-{
-  "entry\\src\\main\\ets\\widget\\pages\\WidgetCard.ets": [
-    "FormLink",
-    "Column",
-    "Row",
-    "Text",
-    "Blank"
-  ]
-}
