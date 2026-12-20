@@ -874,13 +874,7 @@ export function AboutPanel($$: PanelLocale) {
         .fontColor(Theme.TEXT_SECONDARY)
         .width('100%')
 
-      Text(panelText($$.language, "团队成员：孟科企、曹家齐"))
-        .fontSize(Theme.FS_SMALL)
-        .fontColor(Theme.TEXT_HINT)
-        .width('100%')
-        .margin({ top: Theme.SP_LG })
-
-      Text(panelText($$.language, "负责人邮箱：mengkeqi@mails.neu.edu.cn"))
+      Text(panelText($$.language, "开发团队负责人邮箱：mengkeqi@mails.neu.edu.cn"))
         .fontSize(Theme.FS_SMALL)
         .fontColor(Theme.TEXT_HINT)
         .width('100%')
