@@ -30,6 +30,8 @@ export struct MaterialPanel {
   @StorageLink('flownote_active_id') activeId: string = '';
   // 设置页执行清除后自增，触发资料库与检索配置重新读取
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
+  // 每次切换到资料页时由首页自增，重新读取最新资料
+  @StorageLink('flownote_library_enter_rev') @Watch('onLibraryEnter') libraryEnterRev: number = 0;
 
   @State libItems: MaterialItem[] = [];
   @State libResult: OrganizeResult = emptyOrganizeResult();
@@ -64,6 +66,13 @@ export struct MaterialPanel {
     this.loadItems();
   }
 
+  // 切换到资料页时重新读取资料库，确保新入库笔记立即可见
+  onLibraryEnter(): void {
+    this.libEditId = '';
+    this.libEditCategory = '';
+    this.loadItems();
+  }
+
   private async loadItems(): Promise<void> {
     this.libItems = await MaterialStore.all();
   }
@@ -93,6 +102,7 @@ export struct MaterialPanel {
       origin: MaterialOrigin.PASTE,
       category: '',
       summary: '',
+      mediaUri: '',
       createdAt: Date.now()
     };
     await MaterialStore.add(item);
@@ -186,6 +196,7 @@ export struct MaterialPanel {
       origin: MaterialOrigin.IMPORT,
       category: '',
       summary: '',
+      mediaUri: '',
       createdAt: Date.now()
     };
     await MaterialStore.add(item);
@@ -215,12 +226,6 @@ export struct MaterialPanel {
     return MaterialLang.ZH;
   }
 
-  private async removeItem(id: string): Promise<void> {
-    await MaterialStore.remove(id);
-    await ProfileSnapshotStore.refresh(this.sessions);
-    await this.loadItems();
-  }
-
   // 【需求 2 主按钮】按画像整理；整理中再次点击 = 取消当前请求
   private async organize(): Promise<void> {
     if (this.libBusy) {
@@ -231,7 +236,7 @@ export struct MaterialPanel {
     const seq: number = this.libRunSeq + 1;
     this.libRunSeq = seq;
     this.libBusy = true;
-    promptAction.showToast({ message: '正在结合画像整理资料…', duration: 1500 });
+    promptAction.showToast({ message: '正在一键分类资料…', duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       if (seq !== this.libRunSeq) {
@@ -263,7 +268,7 @@ export struct MaterialPanel {
     this.libRunSeq++;
     CloudLLMService.cancel(ORGANIZE_CANCEL_KEY);
     this.libBusy = false;
-    promptAction.showToast({ message: '已取消整理', duration: 1500 });
+    promptAction.showToast({ message: '已取消分类', duration: 1500 });
   }
 
   // 用户修改分类名（需求 2「允许用户修改」）
@@ -364,7 +369,7 @@ export struct MaterialPanel {
     promptAction.showToast({ message: '分类已保存到资料库，画像已更新', duration: 2000 });
   }
 
-  // 用户直接修改某条资料的分类（需求 2「允许用户修改」）
+  // 用户直接修改某条资料的分类
   private async saveItemCategory(): Promise<void> {
     for (const m of this.libItems) {
       if (m.id === this.libEditId) {
@@ -372,6 +377,7 @@ export struct MaterialPanel {
           id: m.id, title: m.title, content: m.content, course: m.course,
           scene: m.scene, lang: m.lang, origin: m.origin,
           category: this.libEditCategory.trim(), summary: m.summary,
+          mediaUri: m.mediaUri,
           createdAt: m.createdAt
         };
         await MaterialStore.update(updated);
@@ -482,6 +488,14 @@ export struct MaterialPanel {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(Theme.RADIUS_SM)
           }
           .width('100%')
+          if (m.mediaUri.length > 0) {
+            Image(m.mediaUri)
+              .width('100%').height(110)
+              .objectFit(ImageFit.Contain)
+              .backgroundColor(Color.White)
+              .borderRadius(Theme.RADIUS_MD)
+              .margin({ top: Theme.SP_SM })
+          }
           Row() {
             Text(SceneUtil.label(m.scene) + ' · ' +
               (m.category.length > 0 ? '分类：' + m.category : '未分类') +
@@ -491,9 +505,6 @@ export struct MaterialPanel {
             Text('改分类')
               .fontSize(Theme.FS_TINY).fontColor(Theme.PRIMARY)
               .onClick(() => { this.libEditId = m.id; this.libEditCategory = m.category; })
-            Text('  删除')
-              .fontSize(Theme.FS_TINY).fontColor(Theme.DANGER)
-              .onClick(() => { this.removeItem(m.id); })
           }
           .width('100%').margin({ top: 4 })
           if (this.libEditId === m.id) {
@@ -514,10 +525,10 @@ export struct MaterialPanel {
         .width('100%').padding(Theme.SP_LG)
         .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
         .margin({ bottom: Theme.SP_MD })
-      }, (m: MaterialItem) => m.id)
+      }, (m: MaterialItem) => m.id + '|' + m.title + '|' + m.content + '|' + m.category + '|' + m.mediaUri)
 
       // ===== 需求 2 主按钮（整理中再次点击可取消请求） =====
-      Button(this.libBusy ? '取消整理' : '按画像整理资料')
+      Button(this.libBusy ? '取消分类' : '一键分类资料')
         .width('100%').height(46).fontSize(Theme.FS_BODY)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.libBusy ? Theme.DANGER : Theme.ON_PRIMARY)
@@ -643,7 +654,7 @@ export struct MaterialPanel {
           .margin({ bottom: Theme.SP_MD })
         }
 
-        Button('保存分类到资料库')
+        Button('保存分类结果')
           .width('100%').height(42).fontSize(Theme.FS_SMALL)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.ON_PRIMARY)

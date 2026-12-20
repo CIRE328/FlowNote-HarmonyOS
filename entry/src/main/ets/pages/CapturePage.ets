@@ -5,6 +5,7 @@
 import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
          StudyScene, SceneUtil } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
+import { MaterialStore, MaterialOrigin, MaterialLang } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { CaptureResult, DeviceService } from '../model/DeviceService';
 import { DeviceTypeService } from '../model/DeviceTypeService';
@@ -117,9 +118,57 @@ export struct CapturePage {
     session.notes.push(note);
     this.sessions = [...this.sessions];   // 触发响应式刷新
     StorageService.saveSessions(this.sessions);
+    // 采集结果同步进入总资料库（手写图片笔记在 saveHandwriting 中单独写入）
+    this.mirrorNoteToMaterial(note, session, offset);
     // 开启翻译时，对非译文笔记异步生成译文（fire-and-forget，译文不会再次触发翻译）
     if (this.translateEnabled && note.source !== NoteSource.TRANSLATION && note.text.trim().length > 0) {
       this.translateText(note.text);
+    }
+  }
+
+  // 把采集得到的笔记同步为资料库条目，供资料库查看、整理与编辑
+  private materialOriginFor(note: NoteItem): string {
+    if (note.source === NoteSource.OCR) {
+      return MaterialOrigin.OCR;
+    }
+    if (note.source === NoteSource.AUDIO || note.source === NoteSource.RECORDING) {
+      return MaterialOrigin.ASR;
+    }
+    if (note.source === NoteSource.DOCUMENT || note.source === NoteSource.MEDIA) {
+      return MaterialOrigin.IMPORT;
+    }
+    return MaterialOrigin.PASTE;
+  }
+
+  private async mirrorNoteToMaterial(note: NoteItem, session: StudySession, offset: number): Promise<void> {
+    if (note.source === NoteSource.TRANSLATION) {
+      return;
+    }
+    // 手写图片笔记已在 saveHandwriting 中写入资料库，避免重复
+    if (note.source === NoteSource.HANDWRITING && note.mediaType === MediaType.IMAGE) {
+      return;
+    }
+    const content: string = note.text.trim();
+    if (content.length === 0) {
+      return;
+    }
+    try {
+      await MaterialStore.add({
+        id: note.id,
+        title: note.sourceLabel() + ' · ' + formatTime(offset),
+        content: content,
+        course: session.course,
+        scene: session.scene,
+        lang: MaterialLang.ZH,
+        origin: this.materialOriginFor(note),
+        category: '',
+        summary: '',
+        mediaUri: note.mediaType === MediaType.IMAGE ? note.mediaUri : '',
+        createdAt: Date.now()
+      });
+      await ProfileSnapshotStore.refresh(this.sessions);
+    } catch (error) {
+      console.warn('[FlowNote] mirror note to materials error: ' + JSON.stringify(error));
     }
   }
 
@@ -592,13 +641,17 @@ export struct CapturePage {
     promptAction.showToast({ message: '已标记存疑，将在笔记中高亮', duration: 1800 });
   }
 
-  // 保存手写批注为图片笔记
-  private saveHandwriting(uri: string): void {
+  // 保存手写批注为图片笔记，并同步进入总资料库
+  private async saveHandwriting(uri: string): Promise<void> {
     this.showCover = false;
     this.lastImageUri = uri;
+    const session: StudySession = this.ensureSession();
+    const offset: number = Math.max(0, Date.now() - session.createdAt);
+    const noteId: string = 'hw-' + Date.now().toString();
+    const timeText: string = formatTime(offset);
     const note = new NoteItem(
-      'hw-' + Date.now().toString(),
-      '手写批注',
+      noteId,
+      '手写笔记 ' + timeText,
       NoteSource.HANDWRITING,
       '手写批注',
       0,
@@ -607,7 +660,25 @@ export struct CapturePage {
     note.mediaUri = uri;
     note.mediaType = MediaType.IMAGE;
     this.commitNote(note);
-    promptAction.showToast({ message: '手写批注已加入笔记', duration: 1800 });
+    try {
+      await MaterialStore.add({
+        id: noteId,
+        title: '手写笔记 ' + timeText,
+        content: '手写批注',
+        course: session.course,
+        scene: session.scene,
+        lang: MaterialLang.ZH,
+        origin: MaterialOrigin.HANDWRITING,
+        category: '',
+        summary: '',
+        mediaUri: uri,
+        createdAt: Date.now()
+      });
+      await ProfileSnapshotStore.refresh(this.sessions);
+    } catch (error) {
+      console.warn('[FlowNote] save handwriting to materials error: ' + JSON.stringify(error));
+    }
+    promptAction.showToast({ message: '手写笔记已加入采集与资料库', duration: 1800 });
   }
 
   // 最近 3 条采集（倒序），用于即时回显

@@ -65,6 +65,7 @@ export struct NoteCard {
   onOpenImage?: () => void;   // 点击图片查看大图
   onSpeak?: () => void;       // 朗读这条笔记（TTS）
   onDoubt?: () => void;       // 结合画像主动发现疑难点（云端生成）
+  onDelete?: () => void;      // 删除这条笔记
   @State showHistory: boolean = false;
 
   build() {
@@ -311,6 +312,19 @@ export struct NoteCard {
         .borderRadius(Theme.RADIUS_MD)
         .onClick(() => { if (this.onDoubt) { this.onDoubt(); } })
         .margin({ top: Theme.SP_SM })
+
+      // 删除这条笔记（已入库时不可删除，需先撤销入库）
+      if (!this.inDb) {
+        Button('删除笔记')
+          .fontSize(Theme.FS_SMALL)
+          .height(34)
+          .width('100%')
+          .fontColor(Theme.DANGER)
+          .backgroundColor(Theme.DANGER_LIGHT)
+          .borderRadius(Theme.RADIUS_MD)
+          .onClick(() => { if (this.onDelete) { this.onDelete(); } })
+          .margin({ top: Theme.SP_SM })
+      }
     }
     .width('100%')
     .padding(Theme.SP_LG)

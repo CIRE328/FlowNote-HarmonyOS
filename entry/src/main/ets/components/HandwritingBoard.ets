@@ -1,5 +1,6 @@
 // HandwritingBoard.ets
-// 手写批注画板：手指/手写笔绘制，保存为 PNG 存入应用沙箱并生成笔记。
+// 手写批注画板：手指/手写笔绘制，支持多颜色画笔与橡皮擦，
+// 保存为 PNG 存入应用沙箱并生成笔记。
 // 对应赛题"触控手写"的移动端优势；保存的图片会作为一条手写笔记进入采集流。
 
 import { Theme } from './Theme';
@@ -20,15 +21,35 @@ export struct HandwritingBoard {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private drawing: boolean = false;
+  private penColors: string[] = ['#212121', '#E53935', '#1E88E5', '#43A047', '#FB8C00'];
 
   @State hasInk: boolean = false;
   @State saving: boolean = false;
+  @State penColor: string = '#212121';
+  @State eraserOn: boolean = false;
 
-  private setupPen(): void {
-    this.ctx.lineWidth = 3;
-    this.ctx.strokeStyle = '#212121';
+  private applyPenStyle(): void {
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
+    if (this.eraserOn) {
+      // 画布为白底，橡皮擦使用白色粗描边覆盖笔迹
+      this.ctx.strokeStyle = '#FFFFFF';
+      this.ctx.lineWidth = 20;
+    } else {
+      this.ctx.strokeStyle = this.penColor;
+      this.ctx.lineWidth = 3;
+    }
+  }
+
+  private selectPen(color: string): void {
+    this.penColor = color;
+    this.eraserOn = false;
+    this.applyPenStyle();
+  }
+
+  private toggleEraser(): void {
+    this.eraserOn = !this.eraserOn;
+    this.applyPenStyle();
   }
 
   private clearAll(): void {
@@ -43,6 +64,7 @@ export struct HandwritingBoard {
     const x: number = event.touches[0].x;
     const y: number = event.touches[0].y;
     if (event.type === TouchType.Down) {
+      this.applyPenStyle();
       this.ctx.beginPath();
       this.ctx.moveTo(x, y);
       this.drawing = true;
@@ -111,13 +133,46 @@ export struct HandwritingBoard {
       .width('100%')
       .margin({ bottom: Theme.SP_SM })
 
+      // 画笔颜色与橡皮擦工具栏
+      Row() {
+        Text('画笔')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .margin({ right: 6 })
+        ForEach(this.penColors, (color: string) => {
+          Row()
+            .width(24)
+            .height(24)
+            .backgroundColor(color)
+            .borderRadius(12)
+            .border({
+              width: this.penColor === color && !this.eraserOn ? 2 : 1,
+              color: this.penColor === color && !this.eraserOn ? Theme.PRIMARY : Theme.DIVIDER
+            })
+            .margin({ right: 8 })
+            .onClick(() => { this.selectPen(color); })
+        }, (color: string) => color)
+        Blank()
+        Text('橡皮')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(this.eraserOn ? Theme.WARNING : Theme.TEXT_SECONDARY)
+          .fontWeight(this.eraserOn ? FontWeight.Medium : FontWeight.Normal)
+          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+          .backgroundColor(this.eraserOn ? Theme.WARNING_LIGHT : Theme.CARD)
+          .borderRadius(Theme.RADIUS_SM)
+          .onClick(() => { this.toggleEraser(); })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .margin({ bottom: Theme.SP_SM })
+
       // 画布
       Canvas(this.ctx)
         .width('100%')
         .layoutWeight(1)
         .backgroundColor(Color.White)
         .borderRadius(Theme.RADIUS_MD)
-        .onReady(() => { this.setupPen(); })
+        .onReady(() => { this.applyPenStyle(); })
         .onTouch((event: TouchEvent) => { this.handleTouch(event); })
 
       Button(this.saving ? '保存中…' : '保存为笔记')

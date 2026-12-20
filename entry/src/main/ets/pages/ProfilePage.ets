@@ -27,6 +27,8 @@ export struct ProfilePage {
   @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   // 设置页执行清除后自增，触发画像按最新数据重算
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
+  // 每次切换到画像页时由首页自增，触发画像自动刷新
+  @StorageLink('flownote_profile_enter_rev') @Watch('onProfileEnter') profileEnterRev: number = 0;
 
   @State profile: LearnerProfile = ProfilePage.emptyProfile();
   @State dimIndex: number = 0;
@@ -79,6 +81,22 @@ export struct ProfilePage {
   // 设置页清除数据后，按剩余数据重新统计画像
   onDataReset(): void {
     this.reload();
+  }
+
+  // 切换到画像页时自动重算一次，无需手动点击刷新
+  onProfileEnter(): void {
+    if (this.profileEnterRev > 0) {
+      this.autoRefresh();
+    }
+  }
+
+  private async autoRefresh(): Promise<void> {
+    const p: LearnerProfile = await ProfileSnapshotStore.refresh(this.sessions);
+    this.profile = p;
+    this.snapshotInfo = await ProfileSnapshotStore.info();
+    this.selectedSlice = -1;
+    this.showEvidence = false;
+    this.refreshKey = this.refreshKey + 1;
   }
 
   // 需求 1：读取本地画像快照；数据变化时自动重算并落盘

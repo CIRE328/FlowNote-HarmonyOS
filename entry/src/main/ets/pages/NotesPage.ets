@@ -6,6 +6,7 @@ import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil } from '../m
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
+import { MaterialStore } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { TtsReader, TtsState } from '../model/AICapabilityService';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
@@ -112,6 +113,7 @@ export struct NotesPage {
       note.verify = VerifyState.CONFIRMED;
       await ConfirmedNoteStore.put(note, session.id, session.course,
         session.scene, session.createdAt);
+      await MaterialStore.ensureFromNote(note, session.course, session.scene);
       this.sessions = [...this.sessions];
       await StorageService.saveSessions(this.sessions);
       await this.loadConfirmed();
@@ -147,6 +149,7 @@ export struct NotesPage {
         }
         await ConfirmedNoteStore.put(note, session.id, session.course,
           session.scene, session.createdAt);
+        await MaterialStore.ensureFromNote(note, session.course, session.scene);
         break;
       }
     }
@@ -167,6 +170,47 @@ export struct NotesPage {
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
     promptAction.showToast({ message: '已撤销入库，画像已更新', duration: 1800 });
+  }
+
+  // 删除笔记（需用户确认），同步移除入库记录与资料库对应条目
+  private confirmDeleteNote(note: NoteItem): void {
+    if (this.isConfirmed(note.id)) {
+      promptAction.showToast({ message: '已入库笔记请先撤销入库后再删除', duration: 2000 });
+      return;
+    }
+    AlertDialog.show({
+      title: '删除笔记',
+      message: '删除后这条笔记及资料库中的对应记录将一并移除，确定删除吗？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: Theme.DANGER,
+        action: () => { this.deleteNote(note); }
+      }
+    });
+  }
+
+  private async deleteNote(note: NoteItem): Promise<void> {
+    const session: StudySession = this.currentSession();
+    const next: NoteItem[] = [];
+    for (const n of session.notes) {
+      if (n.id !== note.id) {
+        next.push(n);
+      }
+    }
+    session.notes = next;
+    await ConfirmedNoteStore.remove(note.id);
+    await MaterialStore.remove(note.id);
+    this.sessions = [...this.sessions];
+    await StorageService.saveSessions(this.sessions);
+    await this.loadConfirmed();
+    await ProfileSnapshotStore.refresh(this.sessions);
+    promptAction.showToast({ message: '笔记已删除', duration: 1800 });
   }
 
   // 疑难点主动发现：结合本地画像由云端提出疑点，用户确认
@@ -452,7 +496,8 @@ export struct NotesPage {
                 onRevoke: () => { this.revokeNote(note); },
                 onOpenImage: () => this.previewImage(note.mediaUri),
                 onSpeak: () => { this.speakNote(note); },
-                onDoubt: () => { this.discoverDoubts(note); }
+                onDoubt: () => { this.discoverDoubts(note); },
+                onDelete: () => { this.confirmDeleteNote(note); }
               })
             }, (note: NoteItem) => note.id)
           }
@@ -497,6 +542,11 @@ export struct NotesPage {
         preferType: SheetType.BOTTOM,
         backgroundColor: Theme.CARD
       })
+
+      // 全屏图片预览：直接用条件覆盖层，避免内容覆盖绑定不触发的问题
+      if (this.showPreview) {
+        this.previewCover()
+      }
     }
     .width('100%')
     .height('100%')
@@ -507,7 +557,6 @@ export struct NotesPage {
       preferType: SheetType.BOTTOM,
       backgroundColor: Theme.CARD
     })
-    .bindContentCover($$this.showPreview, this.previewCover())
   }
 
   // 修正弹层（原生半模态）
@@ -578,7 +627,7 @@ export struct NotesPage {
         .width(40)
         .height(40)
         .padding(8)
-        .margin({ top: 24, right: 16 })
+        .margin({ top: px2vp(this.avoidTopPx) + 16, right: 16 })
         .backgroundColor(Theme.OVERLAY)
         .borderRadius(20)
         .onClick(() => { this.showPreview = false; })

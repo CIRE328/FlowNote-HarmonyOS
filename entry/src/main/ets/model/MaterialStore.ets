@@ -9,7 +9,7 @@
 // 【画像参与】资料的分类与语言分布会作为画像维度与紧凑上下文的一部分，
 //   与「已确认笔记」共同推测用户画像（需求 1 的循环起点）。
 
-import { StudyScene } from './DataModels';
+import { StudyScene, NoteItem, NoteSource, MediaType } from './DataModels';
 import { StorageService } from './StorageService';
 
 // 资料语言（需求 6：跨越语言障碍的轻量支撑）
@@ -35,6 +35,7 @@ export class MaterialOrigin {
   static readonly OCR: string = 'ocr';
   static readonly ASR: string = 'asr';
   static readonly IMPORT: string = 'import';
+  static readonly HANDWRITING: string = 'handwriting';
 
   static label(v: string): string {
     if (v === MaterialOrigin.OCR) {
@@ -45,6 +46,9 @@ export class MaterialOrigin {
     }
     if (v === MaterialOrigin.IMPORT) {
       return '文件导入';
+    }
+    if (v === MaterialOrigin.HANDWRITING) {
+      return '手写笔记';
     }
     return '手动录入';
   }
@@ -60,6 +64,7 @@ export interface MaterialItem {
   origin: string;         // MaterialOrigin
   category: string;       // 整理后的分类，用户可修改；空串表示未分类
   summary: string;        // 云端生成的中文摘要/术语对照（需求 6），可为空
+  mediaUri: string;       // 手写笔记图片 uri，其他资料为空串
   createdAt: number;
 }
 
@@ -96,7 +101,24 @@ export class MaterialStore {
       return [];
     }
     try {
-      return JSON.parse(json) as MaterialItem[];
+      const raw: MaterialItem[] = JSON.parse(json) as MaterialItem[];
+      const result: MaterialItem[] = [];
+      for (const m of raw) {
+        result.push({
+          id: m.id,
+          title: m.title,
+          content: m.content,
+          course: m.course,
+          scene: m.scene,
+          lang: m.lang,
+          origin: m.origin,
+          category: m.category,
+          summary: m.summary,
+          mediaUri: m.mediaUri ?? '',
+          createdAt: m.createdAt
+        });
+      }
+      return result;
     } catch (error) {
       return [];
     }
@@ -107,6 +129,61 @@ export class MaterialStore {
     list.push(item);
     await StorageService.putString(KEY_ITEMS, JSON.stringify(list));
     await MaterialStore.bumpVersion();
+  }
+
+  // 笔记确认入库/修正时，确保资料库中存在对应条目；已存在则同步最新正文
+  static async ensureFromNote(note: NoteItem, course: string, scene: string): Promise<void> {
+    const list: MaterialItem[] = await MaterialStore.all();
+    for (const m of list) {
+      if (m.id === note.id) {
+        if (m.content !== note.text) {
+          await MaterialStore.update({
+            id: m.id,
+            title: m.title,
+            content: note.text,
+            course: m.course,
+            scene: m.scene,
+            lang: m.lang,
+            origin: m.origin,
+            category: m.category,
+            summary: m.summary,
+            mediaUri: m.mediaUri,
+            createdAt: m.createdAt
+          });
+        }
+        return;
+      }
+    }
+    const hasImage: boolean = note.mediaType === MediaType.IMAGE && note.mediaUri.length > 0;
+    await MaterialStore.add({
+      id: note.id,
+      title: note.sourceLabel() + ' · ' + note.timeText(),
+      content: note.text,
+      course: course.trim(),
+      scene: scene === StudyScene.AFTER_CLASS ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS,
+      lang: MaterialLang.ZH,
+      origin: MaterialStore.originForNoteSource(note.source),
+      category: '',
+      summary: '',
+      mediaUri: hasImage ? note.mediaUri : '',
+      createdAt: Date.now()
+    });
+  }
+
+  private static originForNoteSource(source: NoteSource): string {
+    if (source === NoteSource.OCR) {
+      return MaterialOrigin.OCR;
+    }
+    if (source === NoteSource.AUDIO || source === NoteSource.RECORDING) {
+      return MaterialOrigin.ASR;
+    }
+    if (source === NoteSource.DOCUMENT || source === NoteSource.MEDIA) {
+      return MaterialOrigin.IMPORT;
+    }
+    if (source === NoteSource.HANDWRITING) {
+      return MaterialOrigin.HANDWRITING;
+    }
+    return MaterialOrigin.PASTE;
   }
 
   // 用户修改标题/分类/课程/场景/语言后保存（需求 2「允许用户修改」）
@@ -147,6 +224,7 @@ export class MaterialStore {
         origin: m.origin,
         category: cat,
         summary: m.summary,
+        mediaUri: m.mediaUri ?? '',
         createdAt: m.createdAt
       });
     }

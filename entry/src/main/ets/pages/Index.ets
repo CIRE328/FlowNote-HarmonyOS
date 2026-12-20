@@ -192,7 +192,19 @@ struct Index {
           materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
         }
       })
-      .onChange((index: number) => { this.currentTab = index; })
+      .onChange((index: number) => {
+        this.currentTab = index;
+        // 每次切换到画像页（索引 4）时通知画像页自动刷新一次
+        if (index === 4) {
+          const rev: number = AppStorage.get<number>('flownote_profile_enter_rev') ?? 0;
+          AppStorage.setOrCreate('flownote_profile_enter_rev', rev + 1);
+        }
+        // 每次切换到资料页（索引 5）时刷新资料列表
+        if (index === 5) {
+          const libRev: number = AppStorage.get<number>('flownote_library_enter_rev') ?? 0;
+          AppStorage.setOrCreate('flownote_library_enter_rev', libRev + 1);
+        }
+      })
 
       this.topHeader()
     }

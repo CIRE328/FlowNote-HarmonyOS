@@ -21,7 +21,11 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { StorageService } from '../model/StorageService';
 import { AppStateKeys } from '../model/AppState';
-import { StudySession } from '../model/DataModels';
+import {
+  StudySession, NoteItem, NoteSource, MediaType, VerifyState, StudyScene
+} from '../model/DataModels';
+import { MaterialStore, MaterialItem, MaterialOrigin } from '../model/MaterialStore';
+import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import {
   DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride
 } from '../model/DeviceTypeService';
@@ -34,6 +38,7 @@ const TAG: string = 'FlowNoteEntry';
 export default class EntryAbility extends UIAbility {
 
   private mainWindow: window.Window | null = null;
+  private initTask: Promise<void> | null = null;
 
   // 应用启动：初始化数据 + 恢复可能的接续数据
   // 注意：生命周期方法签名必须保持 void，异步初始化放入独立方法
@@ -41,11 +46,158 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'onCreate, launchReason=%{public}d', launchParam.launchReason);
     // 恢复目标端状态（同步部分），再异步初始化存储
     this.restoreFromWant(want, launchParam);
-    this.initData();
+    this.initTask = this.initData();
   }
 
   private async initData(): Promise<void> {
     await StorageService.init(this.context);
+    // 接续恢复的数据优先，不用本地缓存覆盖
+    const continued: StudySession[] | undefined = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS);
+    if (continued != null && continued.length > 0) {
+      return;
+    }
+    const saved: StudySession[] = await StorageService.loadSessions();
+    const merged: StudySession[] = await this.restoreMissingNotes(saved);
+    if (merged.length > 0) {
+      AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
+      const active: string | undefined = AppStorage.get<string>(AppStateKeys.ACTIVE_ID);
+      if (active == null || active.length === 0) {
+        AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, merged[0].id);
+      }
+      await StorageService.saveSessions(merged);
+      await this.backfillConfirmedMaterials(merged);
+    }
+  }
+
+  // 已入库但资料库中缺失的笔记，启动时补写入资料库
+  private async backfillConfirmedMaterials(sessions: StudySession[]): Promise<void> {
+    const records = await ConfirmedNoteStore.all();
+    if (records.length === 0) {
+      return;
+    }
+    const materials: MaterialItem[] = await MaterialStore.all();
+    const materialIds: string[] = [];
+    for (const m of materials) {
+      materialIds.push(m.id);
+    }
+    for (const r of records) {
+      if (materialIds.indexOf(r.noteId) >= 0) {
+        continue;
+      }
+      for (const s of sessions) {
+        let found: NoteItem | null = null;
+        for (const n of s.notes) {
+          if (n.id === r.noteId) {
+            found = n;
+            break;
+          }
+        }
+        if (found !== null) {
+          await MaterialStore.ensureFromNote(found, r.course, r.scene);
+          materialIds.push(r.noteId);
+          break;
+        }
+      }
+    }
+  }
+
+  // 从资料库中找回缺失的内容（如覆盖安装后会话缓存丢失，但资料库仍保留记录）
+  // 所有出现在资料库但未出现在任何笔记会话中的内容，统一放入末尾的「已恢复内容」会话
+  private async restoreMissingNotes(sessions: StudySession[]): Promise<StudySession[]> {
+    // 兼容旧标题「已恢复笔记」，并始终将该会话调整到最后一个
+    let target: StudySession | null = null;
+    for (let i = 0; i < sessions.length; i++) {
+      const s: StudySession = sessions[i];
+      if (s.title === '已恢复笔记' || s.title === '已恢复内容') {
+        s.title = '已恢复内容';
+        target = s;
+        sessions.splice(i, 1);
+        sessions.push(target);
+        break;
+      }
+    }
+    const materials: MaterialItem[] = await MaterialStore.all();
+    if (materials.length === 0) {
+      return sessions;
+    }
+    const existingIds: string[] = [];
+    for (const s of sessions) {
+      for (const n of s.notes) {
+        existingIds.push(n.id);
+      }
+    }
+    const missing: MaterialItem[] = [];
+    for (const m of materials) {
+      if (existingIds.indexOf(m.id) < 0) {
+        missing.push(m);
+      }
+    }
+    if (missing.length === 0) {
+      return sessions;
+    }
+    if (target === null) {
+      target = new StudySession(
+        's-recovered-' + Date.now().toString(),
+        '已恢复内容',
+        missing[0].course,
+        missing[0].createdAt,
+        '本机'
+      );
+      target.scene = missing[0].scene === StudyScene.AFTER_CLASS
+        ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS;
+      sessions.push(target);
+    }
+    for (const m of missing) {
+      const source: NoteSource = this.noteSourceForMaterial(m);
+      const title: string = m.title.length > 0 ? m.title : MaterialOrigin.label(m.origin);
+      const note = new NoteItem(m.id, m.content.length > 0 ? m.content : title, source,
+        MaterialOrigin.label(m.origin), 0, 0.95);
+      note.mediaUri = m.mediaUri.length > 0 ? m.mediaUri : '';
+      if (source === NoteSource.OCR || (source === NoteSource.HANDWRITING && m.mediaUri.length > 0)) {
+        note.mediaType = MediaType.IMAGE;
+      } else if (source === NoteSource.AUDIO) {
+        note.mediaType = MediaType.AUDIO;
+      } else if (source === NoteSource.DOCUMENT) {
+        note.mediaType = MediaType.DOCUMENT;
+      } else {
+        note.mediaType = MediaType.NONE;
+      }
+      note.verify = VerifyState.UNCHECKED;
+      target.notes.push(note);
+    }
+    return sessions;
+  }
+
+  private noteSourceForMaterial(m: MaterialItem): NoteSource {
+    if (m.id.startsWith('hw-') || m.id.startsWith('doubt-')) {
+      return NoteSource.HANDWRITING;
+    }
+    if (m.id.startsWith('ocr-')) {
+      return NoteSource.OCR;
+    }
+    if (m.id.startsWith('asr-') || m.id.startsWith('media-offline-') ||
+      m.id.startsWith('media-asr-')) {
+      return NoteSource.AUDIO;
+    }
+    if (m.id.startsWith('doc-')) {
+      return NoteSource.DOCUMENT;
+    }
+    if (m.id.startsWith('media-')) {
+      return NoteSource.MEDIA;
+    }
+    if (m.origin === MaterialOrigin.HANDWRITING) {
+      return NoteSource.HANDWRITING;
+    }
+    if (m.origin === MaterialOrigin.OCR) {
+      return NoteSource.OCR;
+    }
+    if (m.origin === MaterialOrigin.ASR) {
+      return NoteSource.AUDIO;
+    }
+    if (m.origin === MaterialOrigin.IMPORT) {
+      return NoteSource.DOCUMENT;
+    }
+    return NoteSource.HANDWRITING;
   }
 
   // 从接续 Want 恢复学习任务
@@ -105,6 +257,14 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.loadMainContent(windowStage);
+  }
+
+  // 先等待本地存储与会话加载完成，再进入首页，避免页面误判为空数据并写入演示数据
+  private async loadMainContent(windowStage: window.WindowStage): Promise<void> {
+    if (this.initTask !== null) {
+      await this.initTask;
+    }
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'loadContent failed: %{public}s', JSON.stringify(err));
