@@ -23,6 +23,7 @@ export class DataResetService {
   // 仅删除笔记、接力记录与复习进度；保留资料库、目标与计划、画像校准、云端配置与设备设置
   static async clearLearningData(context?: common.Context): Promise<boolean> {
     try {
+      let allOk: boolean = true;
       // 笔记镜像进资料库的条目必须一并移除，否则「删除笔记」后资料库仍保留原文，
       // 跨设备接力时的资料找回还会把它们重新还原成笔记
       const sessions = await StorageService.loadSessions();
@@ -42,23 +43,43 @@ export class DataResetService {
           noteIds.push(record.noteId);
         }
       }
-      await MaterialStore.removeMany(noteIds);
+      await MaterialStore.removeMany(noteIds).then((removedOk: boolean) => {
+        if (!removedOk) {
+          allOk = false;
+        }
+      });
       if (context !== undefined && mediaUris.length > 0) {
         DeviceService.removeSandboxMediaList(mediaUris, context.filesDir);
       }
 
-      await StorageService.saveSessions([]);
+      if (!(await StorageService.saveSessionsChecked([]))) {
+        allOk = false;
+      }
       // 已确认入库记录单独落库，必须同步清空，否则笔记页仍显示「已入库」
-      await ConfirmedNoteStore.clear();
-      await StorageService.putString(KEY_RELAY_PACKAGE, '');
-      await StorageService.putString(KEY_RELAY_LOG, '');
-      await StorageService.putString(KEY_REVIEW_MASTERY, '');
-      await StorageService.putString(KEY_REVIEW_SCHEDULE, '');
-      await StorageService.putString(KEY_WIDGET_PENDING, '0');
+      if (!(await ConfirmedNoteStore.clear())) {
+        allOk = false;
+      }
+      if (!(await StorageService.putStringChecked(KEY_RELAY_PACKAGE, ''))) {
+        allOk = false;
+      }
+      if (!(await StorageService.putStringChecked(KEY_RELAY_LOG, ''))) {
+        allOk = false;
+      }
+      if (!(await StorageService.putStringChecked(KEY_REVIEW_MASTERY, ''))) {
+        allOk = false;
+      }
+      if (!(await StorageService.putStringChecked(KEY_REVIEW_SCHEDULE, ''))) {
+        allOk = false;
+      }
+      if (!(await StorageService.putStringChecked(KEY_WIDGET_PENDING, '0'))) {
+        allOk = false;
+      }
       // 画像快照由上述数据统计得出，笔记清空后必须作废，否则画像仍是旧值；
       // 下次进入画像页会按剩余数据（资料、校准）重新统计，用户校准本身保留。
-      await ProfileSnapshotStore.clear();
-      return true;
+      if (!(await ProfileSnapshotStore.clear())) {
+        allOk = false;
+      }
+      return allOk;
     } catch (error) {
       console.error('[FlowNote] clearLearningData failed');
       return false;
@@ -93,8 +114,7 @@ export class DataResetService {
     await SecretStore.remove(SECRET_ALIAS_LLM_KEY);
     await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
     const ok: boolean = await StorageService.clearAll();
-    // 标记演示数据已播种，避免清空后重启再次灌入演示会话
-    await StorageService.putString('flownote_demo_seeded', '1');
+    // 清空后由调用方重启应用：语言、外观等设置随存储清空，下次启动按默认值加载
     return ok;
   }
 }

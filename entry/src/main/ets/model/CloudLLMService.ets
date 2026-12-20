@@ -64,6 +64,7 @@ export interface LLMResult {
   error: string;
   statusCode: number;
   latencyMs: number;
+  cancelled?: boolean;
 }
 
 interface ResponseMessage {
@@ -124,23 +125,78 @@ export class CloudLLMService {
   }
 
   // ===== 请求取消 =====
-  private static activeRequests: Map<string, ActiveRequest> = new Map();
+  // 同一 cancelKey 可能对应多个并发请求（如探测与正式请求），用数组保存全部句柄
+  private static activeRequests: Map<string, ActiveRequest[]> = new Map();
   private static cancelledKeys: Set<string> = new Set();
+  // 取消标记的插入顺序，超过上限时淘汰最旧标记，避免长期运行后无限增长
+  private static cancelOrder: string[] = [];
+  private static readonly MAX_CANCELLED_KEYS: number = 128;
+
+  private static registerRequest(key: string, entry: ActiveRequest): void {
+    if (key.length === 0) {
+      return;
+    }
+    const list: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(key);
+    if (list === undefined) {
+      CloudLLMService.activeRequests.set(key, [entry]);
+    } else {
+      list.push(entry);
+    }
+  }
+
+  private static unregisterRequest(key: string, entry: ActiveRequest): void {
+    if (key.length === 0) {
+      return;
+    }
+    const list: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(key);
+    if (list === undefined) {
+      return;
+    }
+    const idx: number = list.indexOf(entry);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+    }
+    if (list.length === 0) {
+      CloudLLMService.activeRequests.delete(key);
+    }
+  }
+
+  private static failCancelled(started: number): LLMResult {
+    const result: LLMResult = CloudLLMService.fail(t('请求已取消'), 0, started);
+    result.cancelled = true;
+    return result;
+  }
 
   // 主动取消某个进行中的请求：销毁底层 HttpRequest，chat 立即返回「请求已取消」且不再重试
   static cancel(key: string): void {
     if (key.length === 0) {
       return;
     }
-    CloudLLMService.cancelledKeys.add(key);
-    const entry: ActiveRequest | undefined = CloudLLMService.activeRequests.get(key);
-    if (entry !== undefined) {
-      entry.cancelled = true;
-      if (entry.request !== undefined) {
-        try {
-          entry.request.destroy();
-        } catch (error) {
-          // 销毁失败不影响取消状态
+    if (!CloudLLMService.cancelledKeys.has(key)) {
+      CloudLLMService.cancelledKeys.add(key);
+      CloudLLMService.cancelOrder.push(key);
+      // 控制取消标记集合大小：淘汰最旧的非当前 key
+      while (CloudLLMService.cancelOrder.length > CloudLLMService.MAX_CANCELLED_KEYS) {
+        const oldest: string | undefined = CloudLLMService.cancelOrder.shift();
+        if (oldest === undefined) {
+          break;
+        }
+        const activeList: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(oldest);
+        if (activeList === undefined || activeList.length === 0) {
+          CloudLLMService.cancelledKeys.delete(oldest);
+        }
+      }
+    }
+    const list: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(key);
+    if (list !== undefined) {
+      for (const entry of list) {
+        entry.cancelled = true;
+        if (entry.request !== undefined) {
+          try {
+            entry.request.destroy();
+          } catch (error) {
+            // 销毁失败不影响取消状态
+          }
         }
       }
     }
@@ -155,6 +211,10 @@ export class CloudLLMService {
   static resetCancel(key: string): void {
     if (key.length > 0) {
       CloudLLMService.cancelledKeys.delete(key);
+      const idx: number = CloudLLMService.cancelOrder.indexOf(key);
+      if (idx >= 0) {
+        CloudLLMService.cancelOrder.splice(idx, 1);
+      }
     }
   }
 
@@ -260,15 +320,13 @@ export class CloudLLMService {
     }
 
     const entry: ActiveRequest = { request: undefined, cancelled: false };
-    if (cancelKey.length > 0) {
-      CloudLLMService.activeRequests.set(cancelKey, entry);
-    }
+    CloudLLMService.registerRequest(cancelKey, entry);
 
     let last: LLMResult = CloudLLMService.fail(t("请求未执行"), 0, started);
     try {
       for (let attempt = 0; attempt < CloudLLMService.MAX_ATTEMPTS; attempt++) {
         if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-          return CloudLLMService.fail('请求已取消', 0, started);
+          return CloudLLMService.failCancelled(started);
         }
         const isLast: boolean = attempt === CloudLLMService.MAX_ATTEMPTS - 1;
         const request: http.HttpRequest = http.createHttp();
@@ -287,7 +345,7 @@ export class CloudLLMService {
           };
           const response: http.HttpResponse = await request.request(endpoint, options);
           if (entry.cancelled) {
-            return CloudLLMService.fail('请求已取消', 0, started);
+            return CloudLLMService.failCancelled(started);
           }
           const code: number = response.responseCode;
 
@@ -348,7 +406,7 @@ export class CloudLLMService {
           }
         } catch (error) {
           if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-            return CloudLLMService.fail('请求已取消', 0, started);
+            return CloudLLMService.failCancelled(started);
           }
           const err: BusinessError = error as BusinessError;
           if (CloudLLMService.isTimeoutError(err)) {
@@ -369,21 +427,19 @@ export class CloudLLMService {
           entry.request = undefined;
         }
         if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-          return CloudLLMService.fail('请求已取消', 0, started);
+          return CloudLLMService.failCancelled(started);
         }
         if (!retryable || isLast) {
           return last;
         }
         await CloudLLMService.sleep(CloudLLMService.RETRY_DELAY_MS);
         if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-          return CloudLLMService.fail('请求已取消', 0, started);
+          return CloudLLMService.failCancelled(started);
         }
       }
       return last;
     } finally {
-      if (cancelKey.length > 0 && CloudLLMService.activeRequests.get(cancelKey) === entry) {
-        CloudLLMService.activeRequests.delete(cancelKey);
-      }
+      CloudLLMService.unregisterRequest(cancelKey, entry);
     }
   }
 
@@ -421,11 +477,9 @@ export class CloudLLMService {
     if (!LLMConfigService.ready(config)) {
       return CloudLLMService.fail(t('配置不完整：请填写服务地址、API Key 与模型名'), 0, started);
     }
-    const entry: ActiveRequest = { request: undefined, cancelled: false };
-    if (cancelKey.length > 0) {
-      CloudLLMService.activeRequests.set(cancelKey, entry);
+    if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+      return CloudLLMService.failCancelled(started);
     }
-
     const boundary: string = '----FlowNoteAudio' + Date.now().toString();
     let body: Uint8Array;
     try {
@@ -463,12 +517,15 @@ export class CloudLLMService {
       return CloudLLMService.fail(t("读取音频文件失败：") + e.message, 0, started);
     }
 
+    // 文件读取成功后再登记请求，避免早期 return 造成 activeRequests 泄漏
+    const entry: ActiveRequest = { request: undefined, cancelled: false };
+    CloudLLMService.registerRequest(cancelKey, entry);
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
     const request: http.HttpRequest = http.createHttp();
     entry.request = request;
     try {
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return CloudLLMService.fail('请求已取消', 0, started);
+        return CloudLLMService.failCancelled(started);
       }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
@@ -482,7 +539,7 @@ export class CloudLLMService {
       };
       const response: http.HttpResponse = await request.request(endpoint, options);
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return CloudLLMService.fail('请求已取消', 0, started);
+        return CloudLLMService.failCancelled(started);
       }
       const code: number = response.responseCode;
       let raw: string = '';
@@ -514,7 +571,7 @@ export class CloudLLMService {
       };
     } catch (error) {
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return CloudLLMService.fail('请求已取消', 0, started);
+        return CloudLLMService.failCancelled(started);
       }
       const err: BusinessError = error as BusinessError;
       return CloudLLMService.fail(CloudLLMService.explainException(err), 0, started);
@@ -525,9 +582,7 @@ export class CloudLLMService {
         // 销毁失败忽略
       }
       entry.request = undefined;
-      if (cancelKey.length > 0 && CloudLLMService.activeRequests.get(cancelKey) === entry) {
-        CloudLLMService.activeRequests.delete(cancelKey);
-      }
+      CloudLLMService.unregisterRequest(cancelKey, entry);
     }
   }
 
@@ -577,9 +632,7 @@ export class CloudLLMService {
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
     const request: http.HttpRequest = http.createHttp();
     const entry: ActiveRequest = { request: request, cancelled: false };
-    if (cancelKey.length > 0) {
-      CloudLLMService.activeRequests.set(cancelKey, entry);
-    }
+    CloudLLMService.registerRequest(cancelKey, entry);
     let cap: AudioCapability = { status: 'unknown', detail: t("无法判断服务是否支持转写"), statusCode: 0 };
     try {
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
@@ -617,11 +670,13 @@ export class CloudLLMService {
       const msg: string = e.message !== undefined ? e.message : t("未知错误");
       cap = { status: 'unknown', detail: t("能力探测网络异常：") + msg, statusCode: 0 };
     } finally {
-      request.destroy();
-      entry.request = undefined;
-      if (cancelKey.length > 0 && CloudLLMService.activeRequests.get(cancelKey) === entry) {
-        CloudLLMService.activeRequests.delete(cancelKey);
+      try {
+        request.destroy();
+      } catch (destroyError) {
+        // 销毁失败忽略
       }
+      entry.request = undefined;
+      CloudLLMService.unregisterRequest(cancelKey, entry);
     }
     if (cap.status === 'supported' || cap.status === 'unsupported' || cap.status === 'auth_error') {
       CloudLLMService.audioCapCache.set(key, cap);

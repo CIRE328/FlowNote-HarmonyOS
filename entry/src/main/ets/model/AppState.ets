@@ -9,7 +9,6 @@
 export class AppStateKeys {
   static readonly SESSIONS: string = 'flownote_sessions';
   static readonly ACTIVE_ID: string = 'flownote_active_id';
-  static readonly TAB: string = 'flownote_tab';
   static readonly CONTINUE_DEVICE: string = 'flownote_continue_device';
 
   // 设备识别与接力

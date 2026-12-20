@@ -33,6 +33,7 @@ interface RawNote {
   mediaType?: string;
   editHistory?: string;
   tags?: string;
+  doubtAdopted?: boolean;
 }
 
 interface RawSession {
@@ -138,6 +139,12 @@ export class StorageService {
 
   // 通用字符串 KV（设备覆盖设置、接力包、接力日志）
   static putString(key: string, value: string): Promise<void> {
+    return StorageService.putStringChecked(key, value).then(() => {});
+  }
+
+  // 与 putString 相同，但返回是否真正写入成功，供需要如实反馈保存结果的调用方判断
+  static putStringChecked(key: string, value: string): Promise<boolean> {
+    let ok: boolean = false;
     return StorageService.enqueueWrite(async () => {
       if (StorageService.dataStore === null) {
         return;
@@ -145,11 +152,12 @@ export class StorageService {
       try {
         await StorageService.dataStore.put(key, value);
         await StorageService.dataStore.flush();
+        ok = true;
       } catch (error) {
         const err = error as BusinessError;
         console.error(`[FlowNote] putString failed: ${err.code}, ${err.message}`);
       }
-    });
+    }).then(() => ok);
   }
 
   static async getString(key: string, defaultValue: string = ''): Promise<string> {
@@ -201,7 +209,8 @@ export class StorageService {
           mediaUri: note.mediaUri,
           mediaType: note.mediaType,
           editHistory: note.editHistory,
-          tags: note.tags
+          tags: note.tags,
+          doubtAdopted: note.doubtAdopted
         });
       }
       result.push({
@@ -227,34 +236,48 @@ export class StorageService {
         if (raw == null || typeof raw.id !== 'string') {
           continue;
         }
-        const session = new StudySession(raw.id, raw.title ?? '', raw.course ?? '',
-          raw.createdAt ?? 0, raw.device ?? '');
+        const session = new StudySession(
+          raw.id,
+          typeof raw.title === 'string' ? raw.title : '',
+          typeof raw.course === 'string' ? raw.course : '',
+          typeof raw.createdAt === 'number' && isFinite(raw.createdAt) ? raw.createdAt : 0,
+          typeof raw.device === 'string' ? raw.device : '');
         // 场景缺失/非法时统一归一化，避免下游读取 undefined
         session.scene = SceneUtil.normalize(typeof raw.scene === 'string' ? raw.scene : '');
         const rawNotes: RawNote[] = Array.isArray(raw.notes) ? raw.notes : [];
         for (const rawNote of rawNotes) {
-          if (rawNote == null || typeof rawNote.id !== 'string') {
+          if (rawNote == null || typeof rawNote !== 'object' || typeof rawNote.id !== 'string') {
             continue;
           }
-          const source: NoteSource = StorageService.parseSource(rawNote.source);
+          const source: NoteSource = StorageService.parseSource(
+            typeof rawNote.source === 'string' ? rawNote.source : undefined);
+          const timestamp: number = typeof rawNote.timestamp === 'number' &&
+            isFinite(rawNote.timestamp) && rawNote.timestamp >= 0 ? rawNote.timestamp : 0;
+          const confidence: number = typeof rawNote.confidence === 'number' &&
+            isFinite(rawNote.confidence) && rawNote.confidence >= 0 && rawNote.confidence <= 1
+            ? rawNote.confidence : 0.95;
           const note = new NoteItem(
             rawNote.id,
-            rawNote.text ?? '',
+            typeof rawNote.text === 'string' ? rawNote.text : '',
             source,
-            rawNote.sourceRef ?? '',
-            rawNote.timestamp ?? 0,
-            rawNote.confidence ?? 0.95
+            typeof rawNote.sourceRef === 'string' ? rawNote.sourceRef : '',
+            timestamp,
+            confidence
           );
-          note.originalText = rawNote.originalText ?? note.text;
+          note.originalText = typeof rawNote.originalText === 'string'
+            ? rawNote.originalText : note.text;
           // 校验状态缺失/非法时保留构造函数按置信度给出的默认值
-          const verify: VerifyState | null = StorageService.parseVerify(rawNote.verify);
+          const verify: VerifyState | null = StorageService.parseVerify(
+            typeof rawNote.verify === 'string' ? rawNote.verify : undefined);
           if (verify !== null) {
             note.verify = verify;
           }
-          note.mediaUri = rawNote.mediaUri ?? '';
-          note.mediaType = StorageService.parseMediaType(rawNote.mediaType);
-          note.editHistory = rawNote.editHistory ?? '';
-          note.tags = rawNote.tags ?? '';
+          note.mediaUri = typeof rawNote.mediaUri === 'string' ? rawNote.mediaUri : '';
+          note.mediaType = StorageService.parseMediaType(
+            typeof rawNote.mediaType === 'string' ? rawNote.mediaType : undefined);
+          note.editHistory = typeof rawNote.editHistory === 'string' ? rawNote.editHistory : '';
+          note.tags = typeof rawNote.tags === 'string' ? rawNote.tags : '';
+          note.doubtAdopted = rawNote.doubtAdopted === true;
           session.notes.push(note);
         }
         result.push(session);

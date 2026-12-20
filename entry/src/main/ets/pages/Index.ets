@@ -5,12 +5,12 @@
 import { t } from '../model/I18nService';
 import { StudySession } from '../model/DataModels';
 // AppStorage 键使用字符串字面量，避免常量表达式在装饰器中的兼容问题
-import { SeedData } from '../model/SeedData';
-import { StorageService } from '../model/StorageService';
-import { DeviceTypeService, DeviceOverride, DeviceCategory } from '../model/DeviceTypeService';
+import { DeviceTypeService, DeviceOverride } from '../model/DeviceTypeService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
 import { TipsPanel, SettingsPanel, HelpPanel, AboutPanel } from '../components/AppPanels';
+// 【临时验收入口】正式发布前移除该导入及菜单项
+import { TestPanel } from '../components/TestPanel';
 import { CapturePage } from './CapturePage';
 import { NotesPage } from './NotesPage';
 import { RelayPage } from './RelayPage';
@@ -75,35 +75,10 @@ struct Index {
       AppStorage.setOrCreate('flownote_avoid_bottom_px', 0);
     }
 
-    // 首次启动：初始化测试数据集（会话标题带「【测试数据集】」前缀，明确标注为演示数据）
-    // 只在从未播种过演示数据时写入，避免用户清除全部信息/删除笔记后重启又被演示数据回灌
-    if (this.sessions.length === 0) {
-      this.seedDemoIfNeeded(profile.autoCategory);
-    } else if (this.activeId.length === 0) {
+    // 不再注入任何演示/测试数据；首次启动为空，由用户采集或导入产生真实记录
+    if (this.sessions.length > 0 && this.activeId.length === 0) {
       this.activeId = this.sessions[0].id;
     }
-  }
-
-  private async seedDemoIfNeeded(autoCategory: DeviceCategory): Promise<void> {
-    const seeded: string = await StorageService.getString('flownote_demo_seeded', '');
-    if (seeded === '1') {
-      return;
-    }
-    // 用户可能在等待期间已经采集了笔记，此时不再灌入演示数据
-    if (this.sessions.length > 0) {
-      await StorageService.putString('flownote_demo_seeded', '1');
-      return;
-    }
-    const demos: StudySession[] = SeedData.createDemoSessions();
-    // 设备字段按自动识别结果写入，避免在平板/电脑上仍显示"手机"
-    const label: string = DeviceTypeService.categoryLabel(autoCategory);
-    for (const s of demos) {
-      s.device = label;
-    }
-    this.sessions = demos;
-    this.activeId = demos[0].id;
-    await StorageService.saveSessions(this.sessions);
-    await StorageService.putString('flownote_demo_seeded', '1');
   }
 
   // 打开某个菜单面板
@@ -135,6 +110,11 @@ struct Index {
         value: t("关于"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.questionmark_circle')),
         action: () => { this.openPanel('about'); }
+      },
+      {
+        value: t("测试入口（临时）"),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.doc_text')),
+        action: () => { this.openPanel('test'); }
       }
     ];
   }
@@ -428,6 +408,8 @@ struct Index {
         HelpPanel()
       } else if (this.panelType === 'about') {
         AboutPanel()
+      } else if (this.panelType === 'test') {
+        TestPanel()
       } else {
         TipsPanel()
       }

@@ -50,7 +50,13 @@ const STOP_WORDS: string[] = [
   '我们', '你们', '他们', '自己', '大家', '同学', '老师',
   '可以', '应该', '需要', '然后', '因为', '所以', '但是', '如果', '虽然',
   '就是', '不是', '没有', '一个', '一些', '一下', '时候', '东西', '问题',
-  '地方', '方面', '情况', '内容', '部分', '方式', '方法', '过程', '结果'
+  '地方', '方面', '情况', '内容', '部分', '方式', '方法', '过程', '结果',
+  // 英文停用词（英文笔记回退切词与术语过滤使用）
+  'the', 'and', 'for', 'with', 'that', 'this', 'these', 'those', 'from', 'have', 'has', 'had',
+  'are', 'was', 'were', 'will', 'would', 'can', 'could', 'should', 'about', 'into', 'over',
+  'under', 'than', 'then', 'when', 'where', 'which', 'what', 'who', 'how', 'why', 'not', 'but',
+  'you', 'your', 'they', 'them', 'their', 'its', 'our', 'we', 'use', 'used', 'using', 'also',
+  'such', 'there', 'here', 'more', 'most', 'some', 'any', 'all', 'one', 'two', 'each', 'other'
 ];
 
 export class NlpService {

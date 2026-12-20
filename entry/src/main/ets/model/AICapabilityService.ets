@@ -54,6 +54,11 @@ export class AICapabilityService {
     return AICapabilityService.ocrInitPromise;
   }
 
+  // OCR 引擎初始化失败（通常为设备/模拟器不支持端侧 OCR）时为 false
+  static isOcrAvailable(): boolean {
+    return AICapabilityService.ocrAvailable && AICapabilityService.ocrReady;
+  }
+
   private static async doOcrInit(): Promise<boolean> {
     try {
       await textRecognition.init();
@@ -700,6 +705,16 @@ export class SpeechSession {
   async start(onUpdate: (text: string) => void,
               onError?: (message: string) => void): Promise<boolean> {
     try {
+      // 重复启动前先释放已有识别引擎，避免引擎与麦克风资源泄漏
+      if (this.engine !== null) {
+        const oldEngine = this.engine;
+        this.engine = null;
+        try {
+          oldEngine.shutdown();
+        } catch (shutdownError) {
+          // 忽略旧引擎释放异常
+        }
+      }
       // online: 1 = 离线（端侧）模式，当前仅支持离线
       const engine = await speechRecognizer.createEngine({ language: 'zh-CN', online: 1 });
       this.engine = engine;
@@ -846,6 +861,9 @@ export class TtsReader {
   private speaking: boolean = false;
   private generation: number = 0;
   private requestSeq: number = 0;
+  // 引擎初始化代次与并发创建复用：shutdown 时自增代次，使在途创建完成后立即释放，避免泄漏
+  private initToken: number = 0;
+  private enginePromise: Promise<textToSpeech.TextToSpeechEngine | null> | null = null;
 
   isSpeaking(): boolean {
     return this.speaking;
@@ -873,12 +891,19 @@ export class TtsReader {
     }
   }
 
-  private async ensureEngine(): Promise<textToSpeech.TextToSpeechEngine | null> {
-    if (this.engine !== null) {
-      return this.engine;
-    }
+  private async createEngineInstance(token: number): Promise<textToSpeech.TextToSpeechEngine | null> {
+    let engine: textToSpeech.TextToSpeechEngine | null = null;
     try {
-      const engine = await textToSpeech.createEngine({ language: 'zh-CN', person: 0, online: 1 });
+      engine = await textToSpeech.createEngine({ language: 'zh-CN', person: 0, online: 1 });
+      // 创建期间若已调用 shutdown（或开始新一轮初始化），立即释放新引擎，避免在途创建泄漏
+      if (token !== this.initToken) {
+        try {
+          engine.shutdown();
+        } catch (shutdownError) {
+          // 忽略释放异常
+        }
+        return null;
+      }
       const listener: textToSpeech.SpeakListener = {
         onStart: (requestId: string, response: textToSpeech.StartResponse): void => {
           // 开始播报
@@ -907,6 +932,33 @@ export class TtsReader {
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] TTS init failed: ${e.code}, ${e.message}`);
+      return null;
+    }
+  }
+
+  private async ensureEngine(): Promise<textToSpeech.TextToSpeechEngine | null> {
+    if (this.engine !== null) {
+      return this.engine;
+    }
+    // 并发调用复用同一次在途创建，避免重复创建多个引擎
+    if (this.enginePromise !== null) {
+      return await this.enginePromise;
+    }
+    this.initToken++;
+    const token: number = this.initToken;
+    const promise: Promise<textToSpeech.TextToSpeechEngine | null> =
+      this.createEngineInstance(token);
+    this.enginePromise = promise;
+    try {
+      const engine: textToSpeech.TextToSpeechEngine | null = await promise;
+      if (this.enginePromise === promise) {
+        this.enginePromise = null;
+      }
+      return engine;
+    } catch (error) {
+      if (this.enginePromise === promise) {
+        this.enginePromise = null;
+      }
       return null;
     }
   }
@@ -1103,13 +1155,17 @@ export class TtsReader {
     // 释放时不再向页面回调状态，避免页面销毁后仍弹提示
     this.stateListener = null;
     this.stop();
+    // 使在途创建失效；若引擎正在创建，创建完成后会自行释放
+    this.initToken++;
+    this.enginePromise = null;
     if (this.engine !== null) {
+      const engine = this.engine;
+      this.engine = null;
       try {
-        this.engine.shutdown();
+        engine.shutdown();
       } catch (error) {
         // 忽略释放异常
       }
-      this.engine = null;
     }
   }
 }

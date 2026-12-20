@@ -4,7 +4,7 @@
 
 import { t } from '../model/I18nService';
 import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
-         StudyScene, SceneUtil } from '../model/DataModels';
+         StudyScene, SceneUtil, formatElapsedMinutes } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
 import { MaterialStore, MaterialOrigin, MaterialLang } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
@@ -53,6 +53,10 @@ export struct CapturePage {
   onGoNotes?: () => void;
 
   private speech: SpeechSession | null = null;
+  // 语音启动/停止互斥标记与发起时锁定的目标会话，避免连点重入与写错会话
+  private voiceStarting: boolean = false;
+  private voiceStopping: boolean = false;
+  private voiceTargetSessionId: string = '';
   private timerId: number = -1;
   private idSeq: number = 0;
   // 会话列表被清空时的占位会话：用户此时采集会先把它落盘成真实会话
@@ -66,6 +70,8 @@ export struct CapturePage {
   private transcribeCancelKey: string = '';
   // 云端转写能力改为按需探测：仅在用户触发「导入音视频」时检查，避免一进采集页就发出云端请求
   private capChecked: boolean = false;
+  // 选图进行中互斥，避免连点重复打开选择器
+  private imagePicking: boolean = false;
 
   // 同一毫秒内连续生成也不会冲突的本地 id
   private nextId(prefix: string): string {
@@ -77,24 +83,30 @@ export struct CapturePage {
   aboutToAppear(): void {
     this.destroyed = false;
     this.offlineCancel = false;
-    this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
-    this.timerId = setInterval(() => {
-      this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
-    }, 1000);
+    this.scheduleElapsedTick();
   }
 
-  // 把「距会话创建」的时长格式化为易读文本：小时内 mm:ss，跨小时 H:MM:SS，跨天显示天/小时
+  // 距创建时长精确到分钟：对齐到下一个整分钟再刷新，避免每秒无效重渲染
+  private scheduleElapsedTick(): void {
+    this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
+    const remainMs: number = 60000 - (this.elapsedMs % 60000);
+    this.timerId = setTimeout(() => {
+      if (this.destroyed) {
+        return;
+      }
+      this.scheduleElapsedTick();
+    }, remainMs);
+  }
+
+  // 把「距会话创建」的时长格式化（统一精确到分钟），具体格式见 formatElapsedMinutes
   private elapsedText(): string {
-    const totalMinutes: number = Math.floor(this.elapsedMs / 60000);
-    const hours: number = Math.floor(totalMinutes / 60);
-    const minutes: number = totalMinutes % 60;
-    return t('{0}小时{1}分钟', hours.toString(), minutes.toString());
+    return formatElapsedMinutes(this.elapsedMs);
   }
 
   aboutToDisappear(): void {
     this.destroyed = true;
     if (this.timerId !== -1) {
-      clearInterval(this.timerId);
+      clearTimeout(this.timerId);
       this.timerId = -1;
     }
     if (this.speech !== null) {
@@ -274,7 +286,7 @@ export struct CapturePage {
         if (this.commitNote(note, targetSessionId)) {
           promptAction.showToast({ message: t("已生成译文笔记"), duration: 1800 });
         }
-      } else if (result.error !== '请求已取消') {
+      } else if (result.cancelled !== true) {
         promptAction.showToast({ message: t("翻译失败：") + result.error, duration: 2600 });
       }
     } catch (error) {
@@ -296,77 +308,81 @@ export struct CapturePage {
     if (this.importBusy) {
       return;
     }
-    const picked = await DeviceService.pickDocument(getContext(this), [
-      'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
-    ]);
-    if (!picked.success) {
-      promptAction.showToast({ message: picked.message, duration: 2200 });
-      return;
-    }
-    const suffix: string = DeviceService.fileSuffix(picked.fileName);
-    if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx') {
-      promptAction.showToast({ message: t("仅支持 PDF / Word / PPT 文档"), duration: 2200 });
-      return;
-    }
-    // 解析前锁定目标会话，避免等待期间切换会话导致结果写错地方
-    const targetSessionId: string = this.ensureSession().id;
     this.importBusy = true;
-    this.importBusyText = t("正在解析文档…");
-    let sandboxPath: string = '';
+    this.importBusyText = t("正在选择文档…");
     try {
-      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
-    } catch (error) {
-      this.importBusy = false;
-      this.importBusyText = '';
-      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
-      return;
-    }
-    const result = await DocumentParseService.parse(sandboxPath, suffix);
-    this.importBusy = false;
-    this.importBusyText = '';
-    if (this.destroyed) {
-      DeviceService.removeSandboxFile(sandboxPath);
-      return;
-    }
-
-    if (result.success && result.text.trim().length > 0) {
-      let text: string = result.text.trim();
-      if (text.length > 3000) {
-        text = text.substring(0, 3000) + t("\n…（内容过长已截断，完整内容见原始文件）");
+      const picked = await DeviceService.pickDocument(getContext(this), [
+        'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
+      ]);
+      if (!picked.success) {
+        promptAction.showToast({ message: picked.message, duration: 2200 });
+        return;
       }
-      const note = new NoteItem(
-        this.nextId('doc-'),
-        text,
-        NoteSource.DOCUMENT,
-        t("导入文档 · ") + picked.fileName + t(" · 端侧解析"),
-        0,
-        0.85
-      );
-      // 保存沙箱副本路径，避免系统选择器临时授权过期后无法再次打开
-      note.mediaUri = sandboxPath;
-      note.mediaType = MediaType.DOCUMENT;
-      if (!this.commitNote(note, targetSessionId)) {
-        // 目标会话已不存在：回收沙箱副本
+      const suffix: string = DeviceService.fileSuffix(picked.fileName);
+      if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx') {
+        promptAction.showToast({ message: t("仅支持 PDF / Word / PPT 文档"), duration: 2200 });
+        return;
+      }
+      // 解析前锁定目标会话，避免等待期间切换会话导致结果写错地方
+      const targetSessionId: string = this.ensureSession().id;
+      this.importBusyText = t("正在解析文档…");
+      let sandboxPath: string = '';
+      try {
+        sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+      } catch (error) {
+        promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
+        return;
+      }
+      const result = await DocumentParseService.parse(sandboxPath, suffix);
+      if (this.destroyed) {
         DeviceService.removeSandboxFile(sandboxPath);
         return;
       }
-      promptAction.showToast({ message: result.message + t("，已加入笔记"), duration: 2200 });
-    } else if (suffix === 'pdf') {
-      DeviceService.removeSandboxFile(sandboxPath);
-      // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
-      AlertDialog.show({
-        title: t("PDF 识别失败"),
-        message: result.message,
-        autoCancel: true,
-        alignment: DialogAlignment.Center,
-        confirm: {
-          value: t("知道了"),
-          action: () => {}
+
+      if (result.success && result.text.trim().length > 0) {
+        let text: string = result.text.trim();
+        if (text.length > 3000) {
+          text = text.substring(0, 3000) + t("\n…（内容过长已截断，完整内容见原始文件）");
         }
-      });
-    } else {
-      DeviceService.removeSandboxFile(sandboxPath);
-      promptAction.showToast({ message: result.message, duration: 2600 });
+        const note = new NoteItem(
+          this.nextId('doc-'),
+          text,
+          NoteSource.DOCUMENT,
+          t("导入文档 · ") + picked.fileName + t(" · 端侧解析"),
+          0,
+          0.85
+        );
+        // 保存沙箱副本路径，避免系统选择器临时授权过期后无法再次打开
+        note.mediaUri = sandboxPath;
+        note.mediaType = MediaType.DOCUMENT;
+        if (!this.commitNote(note, targetSessionId)) {
+          // 目标会话已不存在：回收沙箱副本
+          DeviceService.removeSandboxFile(sandboxPath);
+          return;
+        }
+        promptAction.showToast({ message: result.message + t("，已加入笔记"), duration: 2200 });
+      } else if (suffix === 'pdf') {
+        DeviceService.removeSandboxFile(sandboxPath);
+        // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
+        AlertDialog.show({
+          title: t("PDF 识别失败"),
+          message: result.message,
+          autoCancel: true,
+          alignment: DialogAlignment.Center,
+          confirm: {
+            value: t("知道了"),
+            action: () => {}
+          }
+        });
+      } else {
+        DeviceService.removeSandboxFile(sandboxPath);
+        promptAction.showToast({ message: result.message, duration: 2600 });
+      }
+    } catch (error) {
+      promptAction.showToast({ message: t("文档解析失败，请重试"), duration: 2400 });
+    } finally {
+      this.importBusy = false;
+      this.importBusyText = '';
     }
   }
 
@@ -375,6 +391,19 @@ export struct CapturePage {
     if (this.importBusy) {
       return;
     }
+    this.importBusy = true;
+    this.importBusyText = t("正在选择音视频…");
+    try {
+      await this.doImportMedia();
+    } catch (error) {
+      promptAction.showToast({ message: t("导入音视频失败，请重试"), duration: 2400 });
+    } finally {
+      this.importBusy = false;
+      this.importBusyText = '';
+    }
+  }
+
+  private async doImportMedia(): Promise<void> {
     // 用户首次触发音视频导入时再探测云端转写能力（只探测一次，不阻塞导入流程）
     if (!this.capChecked) {
       this.capChecked = true;
@@ -392,7 +421,6 @@ export struct CapturePage {
       suffix === 'aac' || suffix === 'flac';
     // 导入前锁定目标会话，避免异步转写结果写入切换后的其他会话
     const targetSessionId: string = this.ensureSession().id;
-    this.importBusy = true;
     this.importBusyText = t("正在读取媒体信息…");
     let sandboxPath: string = '';
     try {
@@ -582,7 +610,7 @@ export struct CapturePage {
       this.showTranscribeDialog(t("内容转写暂不开放"),
         t("当前接入的大模型服务不支持音频转写接口（") + trans.error + '）。' +
         t("暂不开放内容转写，已仅保留媒体信息。"));
-    } else if (trans.error !== '请求已取消') {
+    } else if (trans.cancelled !== true) {
       promptAction.showToast({
         message: (isAudio ? t("音频") : t("视频")) + t("转写失败：") + trans.error + t("（已保留媒体信息）"),
         duration: 3000
@@ -658,121 +686,196 @@ export struct CapturePage {
 
   // ===== 采集 2：相册选图 + OCR =====
   private async pickAndRecognize(): Promise<void> {
-    const result = await DeviceService.pickFromGallery(getContext(this));
-    if (!result.success) {
-      promptAction.showToast({ message: result.message, duration: 2200 });
+    if (this.imagePicking || this.busy) {
       return;
     }
-    // 相册返回的是临时授权 URI，必须复制到应用沙箱后再持久化，否则重启或授权过期后图片失效
+    this.imagePicking = true;
+    this.busy = true;
+    this.busyText = t("正在选择图片…");
     let uri: string = '';
     try {
-      const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
-      const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
-      const sandboxPath: string = DeviceService.copyUriToSandbox(getContext(this), result.uri, suffix);
-      uri = 'file://' + sandboxPath;
+      const result = await DeviceService.pickFromGallery(getContext(this));
+      if (!result.success) {
+        promptAction.showToast({ message: result.message, duration: 2200 });
+        return;
+      }
+      // 相册返回的是临时授权 URI，必须复制到应用沙箱后再持久化，否则重启或授权过期后图片失效
+      try {
+        const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
+        const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
+        const sandboxPath: string = DeviceService.copyUriToSandbox(getContext(this), result.uri, suffix);
+        uri = 'file://' + sandboxPath;
+      } catch (error) {
+        // 复制失败时不再回退为临时授权 URI（重启后会失效），直接如实提示失败
+        promptAction.showToast({ message: t("图片保存失败，请重试"), duration: 2200 });
+        return;
+      }
     } catch (error) {
-      // 复制失败时不再回退为临时授权 URI（重启后会失效），直接如实提示失败
-      promptAction.showToast({ message: t("图片保存失败，请重试"), duration: 2200 });
+      promptAction.showToast({ message: t("选图失败，请重试"), duration: 2200 });
       return;
+    } finally {
+      this.imagePicking = false;
+      this.busy = false;
+      this.busyText = '';
     }
-    this.lastImageUri = uri;
-    await this.recognizeIntoNote(uri, t("相册选图"));
+    if (uri.length > 0) {
+      this.lastImageUri = uri;
+      await this.recognizeIntoNote(uri, t("相册选图"));
+    }
   }
 
   // 图片 -> 端侧 OCR -> 笔记（写入识别开始前锁定的会话）
   private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
+    if (this.busy) {
+      // 已有识别任务在执行：回收本次多余的沙箱副本
+      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
+      promptAction.showToast({ message: t("正在识别中，请稍候"), duration: 1600 });
+      return;
+    }
     const targetSessionId: string = this.ensureSession().id;
     this.busy = true;
     this.busyText = t("正在识别文字…");
-    const ocr = await AICapabilityService.recognizeImage(uri);
-    this.busy = false;
-    this.busyText = '';
-    if (this.destroyed) {
-      // 组件已销毁：回收已复制到沙箱的图片副本，避免孤儿文件
+    try {
+      const ocr = await AICapabilityService.recognizeImage(uri);
+      if (this.destroyed) {
+        // 组件已销毁：回收已复制到沙箱的图片副本，避免孤儿文件
+        DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
+        return;
+      }
+      const recognized = ocr.success && ocr.text.trim().length > 0;
+      const text = recognized ? ocr.text.trim() : t("（未识别到文字，可稍后在笔记中手动补充）");
+      const note = new NoteItem(
+        this.nextId('ocr-'),
+        text,
+        NoteSource.OCR,
+        origin + t(" · 端侧OCR"),
+        0,
+        recognized ? 0.9 : 0.4
+      );
+      note.mediaUri = uri;
+      note.mediaType = MediaType.IMAGE;
+      if (!recognized) {
+        note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
+      }
+      if (!this.commitNote(note, targetSessionId)) {
+        // 目标会话已不存在：丢弃结果并回收沙箱图片副本
+        DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
+        return;
+      }
+      promptAction.showToast({
+        message: recognized ? t("已识别并加入笔记") : (ocr.success ? t("未识别到文字，已加入待补充") : ocr.message),
+        duration: 2400
+      });
+    } catch (error) {
       DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
-      return;
+      promptAction.showToast({ message: t("图片识别失败，请重试"), duration: 2400 });
+    } finally {
+      this.busy = false;
+      this.busyText = '';
     }
-
-    const recognized = ocr.success && ocr.text.trim().length > 0;
-    const text = recognized ? ocr.text.trim() : t("（未识别到文字，可稍后在笔记中手动补充）");
-    const note = new NoteItem(
-      this.nextId('ocr-'),
-      text,
-      NoteSource.OCR,
-      origin + t(" · 端侧OCR"),
-      0,
-      recognized ? 0.9 : 0.4
-    );
-    note.mediaUri = uri;
-    note.mediaType = MediaType.IMAGE;
-    if (!recognized) {
-      note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
-    }
-    if (!this.commitNote(note, targetSessionId)) {
-      // 目标会话已不存在：丢弃结果并回收沙箱图片副本
-      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
-      return;
-    }
-    promptAction.showToast({
-      message: recognized ? t("已识别并加入笔记") : (ocr.success ? t("未识别到文字，已加入待补充") : ocr.message),
-      duration: 2400
-    });
   }
 
   // ===== 采集 3：语音 + 端侧实时转写 =====
   private async toggleVoice(): Promise<void> {
+    if (this.voiceStarting || this.voiceStopping) {
+      return;
+    }
     if (!this.voiceActive) {
-      // 需要麦克风权限
-      const granted = await DeviceService.ensureMicPermission(getContext(this));
-      if (!granted) {
-        promptAction.showToast({ message: t("未获得麦克风权限"), duration: 2200 });
-        return;
+      this.voiceStarting = true;
+      try {
+        // 需要麦克风权限
+        const granted = await DeviceService.ensureMicPermission(getContext(this));
+        if (this.destroyed) {
+          return;
+        }
+        if (!granted) {
+          promptAction.showToast({ message: t("未获得麦克风权限"), duration: 2200 });
+          return;
+        }
+        const targetSessionId: string = this.ensureSession().id;
+        const session = new SpeechSession();
+        const ok = await session.start((text: string) => {
+          if (this.speech === session) {
+            this.voiceText = text;
+          }
+        }, (message: string) => {
+          // 识别异常：重置录音状态并提示用户（仅处理当前语音会话）
+          if (this.speech === null || this.speech === session) {
+            this.speech = null;
+            this.voiceActive = false;
+          }
+          promptAction.showToast({ message: message, duration: 2600 });
+        });
+        if (!ok) {
+          session.cancel();
+          promptAction.showToast({ message: t("当前设备不支持端侧语音识别，请用拍照或选图采集"), duration: 2800 });
+          return;
+        }
+        if (this.destroyed) {
+          await session.cancel();
+          return;
+        }
+        this.voiceTargetSessionId = targetSessionId;
+        this.speech = session;
+        this.voiceActive = true;
+        this.voiceText = '';
+      } catch (error) {
+        promptAction.showToast({ message: t("语音识别启动失败，请重试"), duration: 2400 });
+      } finally {
+        this.voiceStarting = false;
       }
-      const session = new SpeechSession();
-      const ok = await session.start((text: string) => {
-        this.voiceText = text;
-      }, (message: string) => {
-        // 识别异常：重置录音状态并提示用户
-        this.speech = null;
-        this.voiceActive = false;
-        promptAction.showToast({ message: message, duration: 2600 });
-      });
-      if (!ok) {
-        promptAction.showToast({ message: t("当前设备不支持端侧语音识别，请用拍照或选图采集"), duration: 2800 });
-        return;
-      }
-      this.speech = session;
-      this.voiceActive = true;
-      this.voiceText = '';
     } else {
       await this.stopVoice();
     }
   }
 
   private async stopVoice(): Promise<void> {
-    if (this.speech === null) {
+    if (this.voiceStopping) {
       return;
     }
-    const text = await this.speech.stop();
-    this.speech = null;
-    this.voiceActive = false;
+    const session = this.speech;
+    if (session === null) {
+      return;
+    }
+    this.voiceStopping = true;
+    try {
+      const targetSessionId: string = this.voiceTargetSessionId;
+      this.voiceTargetSessionId = '';
+      const text = await session.stop();
+      if (this.speech === session) {
+        this.speech = null;
+      }
+      this.voiceActive = false;
 
-    if (text.trim().length === 0) {
-      promptAction.showToast({ message: t("未识别到语音内容"), duration: 2200 });
+      if (text.trim().length === 0) {
+        promptAction.showToast({ message: t("未识别到语音内容"), duration: 2200 });
+        this.voiceText = '';
+        return;
+      }
+      const note = new NoteItem(
+        this.nextId('asr-'),
+        text.trim(),
+        NoteSource.AUDIO,
+        t("语音 · 端侧识别"),
+        0,
+        0.92
+      );
+      const committed: boolean = this.commitNote(note, targetSessionId);
       this.voiceText = '';
-      return;
+      if (committed) {
+        promptAction.showToast({ message: t("语音已转写并加入笔记"), duration: 2200 });
+      } else {
+        promptAction.showToast({ message: t("目标会话已删除，语音结果未保存"), duration: 2400 });
+      }
+    } catch (error) {
+      if (this.speech === session) {
+        this.speech = null;
+      }
+      this.voiceActive = false;
+      promptAction.showToast({ message: t("停止语音识别失败，请重试"), duration: 2400 });
+    } finally {
+      this.voiceStopping = false;
     }
-    const note = new NoteItem(
-      this.nextId('asr-'),
-      text.trim(),
-      NoteSource.AUDIO,
-      t("语音 · 端侧识别"),
-      0,
-      0.92
-    );
-    this.commitNote(note);
-    this.voiceText = '';
-    promptAction.showToast({ message: t("语音已转写并加入笔记"), duration: 2200 });
   }
 
   // ===== 采集 4：手动记录存疑点（随时标记"没听懂"） =====
@@ -878,12 +981,12 @@ export struct CapturePage {
         .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_MD })
 
-        // 本节概览（含课堂时长，作为时间轴基准）
+        // 本节概览（含课堂时长，作为时间轴基准）；时长文案较长，略缩小字号并加宽占比，避免换行
         Row() {
-          this.statItem(t("距创建"), this.elapsedText(), Theme.PRIMARY, 40)
-          this.statItem(t("采集"), this.currentSession().noteCount().toString(), Theme.TEXT, 20)
-          this.statItem(t("待确认"), this.pendingCount().toString(), Theme.WARNING, 20)
-          this.statItem(t("图片"), this.imageCount().toString(), Theme.ACCENT, 20)
+          this.statItem(t("距创建"), this.elapsedText(), Theme.PRIMARY, 46, 16)
+          this.statItem(t("采集"), this.currentSession().noteCount().toString(), Theme.TEXT, 18, 20)
+          this.statItem(t("待确认"), this.pendingCount().toString(), Theme.WARNING, 18, 20)
+          this.statItem(t("图片"), this.imageCount().toString(), Theme.ACCENT, 18, 20)
         }
         .width('100%')
         .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
@@ -1268,12 +1371,13 @@ export struct CapturePage {
   }
 
   @Builder
-  statItem(label: string, value: string, color: ResourceColor, weight: number) {
+  statItem(label: string, value: string, color: ResourceColor, weight: number, valueSize: number) {
     Column() {
       Text(value)
-        .fontSize(20)
+        .fontSize(valueSize)
         .fontWeight(FontWeight.Bold)
         .fontColor(color)
+        .maxLines(1)
       Text(label)
         .fontSize(Theme.FS_TINY)
         .fontColor(Theme.TEXT_SECONDARY)

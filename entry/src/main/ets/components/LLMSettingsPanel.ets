@@ -128,16 +128,41 @@ export struct LLMSettingsPanel {
     promptAction.showToast({ message: t("检索端点已保存"), duration: 1800 });
   }
 
-  private async clearSearchConfig(): Promise<void> {
-    await WebSearchService.clear();
-    this.searchEndpoint = '';
-    this.searchKey = '';
-    this.searchResultOk = false;
-    this.searchResultText = t("已清除检索端点配置");
-    promptAction.showToast({ message: t("已清除检索端点配置"), duration: 1600 });
+  private confirmClearSearchConfig(): void {
+    AlertDialog.show({
+      title: t("清除检索配置"),
+      message: t("清除后自定义检索端点与密钥将被移除，内置必应搜索仍可使用，确定清除吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("清除"),
+        fontColor: Theme.DANGER,
+        action: () => { this.doClearSearchConfig(); }
+      }
+    });
+  }
+
+  private async doClearSearchConfig(): Promise<void> {
+    try {
+      await WebSearchService.clear();
+      this.searchEndpoint = '';
+      this.searchKey = '';
+      this.searchResultOk = false;
+      this.searchResultText = t("已清除检索端点配置");
+      promptAction.showToast({ message: t("已清除检索端点配置"), duration: 1600 });
+    } catch (error) {
+      promptAction.showToast({ message: t("清除检索配置失败，请重试"), duration: 1800 });
+    }
   }
 
   private async testSearchConnection(): Promise<void> {
+    if (this.searchTesting) {
+      return;
+    }
     const ep: string = this.searchEndpoint.trim();
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       this.searchResultOk = false;
@@ -147,10 +172,16 @@ export struct LLMSettingsPanel {
     }
     this.searchTesting = true;
     this.searchResultText = t("正在连接…");
-    const result = await WebSearchService.testConnection(ep, this.searchKey);
-    this.searchTesting = false;
-    this.searchResultOk = result.ok;
-    this.searchResultText = result.message;
+    try {
+      const result = await WebSearchService.testConnection(ep, this.searchKey);
+      this.searchResultOk = result.ok;
+      this.searchResultText = result.message;
+    } catch (error) {
+      this.searchResultOk = false;
+      this.searchResultText = t("连接测试失败，请重试");
+    } finally {
+      this.searchTesting = false;
+    }
   }
 
   private current(): LLMConfig {
@@ -262,6 +293,9 @@ export struct LLMSettingsPanel {
   }
 
   private async testConnection(): Promise<void> {
+    if (this.testing) {
+      return;
+    }
     const config: LLMConfig = this.current();
     if (config.baseUrl.length > 0 && !LLMConfigService.isHttpsBaseUrl(config.baseUrl)) {
       this.resultOk = false;
@@ -276,32 +310,60 @@ export struct LLMSettingsPanel {
     }
     this.testing = true;
     this.resultText = t("正在连接…");
-    // 「测试连接」只校验总配置，不受任何子功能开关影响
-    const result = await CloudLLMService.testConnection(config);
-    this.testing = false;
-    this.resultOk = result.ok;
-    if (result.ok) {
-      this.resultText = t("连接成功（") + result.latencyMs.toString() + ' ms）：' +
-        result.content.substring(0, 40);
-      await LLMConfigService.save(config);
-    } else {
+    try {
+      // 「测试连接」只校验总配置，不受任何子功能开关影响
+      const result = await CloudLLMService.testConnection(config);
+      this.resultOk = result.ok;
+      if (result.ok) {
+        this.resultText = t("连接成功（") + result.latencyMs.toString() + ' ms）：' +
+          result.content.substring(0, 40);
+        await LLMConfigService.save(config);
+      } else {
+        this.resultOk = false;
+        this.resultText = t("连接失败：") + result.error;
+      }
+    } catch (error) {
       this.resultOk = false;
-      this.resultText = t("连接失败：") + result.error;
+      this.resultText = t("连接测试失败，请重试");
+    } finally {
+      this.testing = false;
     }
   }
 
-  private async clearConfig(): Promise<void> {
-    await LLMConfigService.clear();
-    const base: LLMConfig = LLMConfigService.defaultConfig();
-    this.llmEnabled = false;
-    this.baseUrl = base.baseUrl;
-    this.apiKey = '';
-    this.model = base.model;
-    this.features = base.features;
-    this.userChangedToggles = false;
-    this.resultOk = false;
-    this.resultText = t("已清除本机 API 配置");
-    promptAction.showToast({ message: t("已清除 API 配置"), duration: 1600 });
+  private confirmClearConfig(): void {
+    AlertDialog.show({
+      title: t("清除 API 配置"),
+      message: t("将清除本机保存的服务地址、API Key、模型名与功能开关设置，确定清除吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("清除"),
+        fontColor: Theme.DANGER,
+        action: () => { this.doClearConfig(); }
+      }
+    });
+  }
+
+  private async doClearConfig(): Promise<void> {
+    try {
+      await LLMConfigService.clear();
+      const base: LLMConfig = LLMConfigService.defaultConfig();
+      this.llmEnabled = false;
+      this.baseUrl = base.baseUrl;
+      this.apiKey = '';
+      this.model = base.model;
+      this.features = base.features;
+      this.userChangedToggles = false;
+      this.resultOk = false;
+      this.resultText = t("已清除本机 API 配置");
+      promptAction.showToast({ message: t("已清除 API 配置"), duration: 1600 });
+    } catch (error) {
+      promptAction.showToast({ message: t("清除配置失败，请重试"), duration: 1800 });
+    }
   }
 
   @Builder
@@ -593,7 +655,7 @@ export struct LLMSettingsPanel {
           .backgroundColor(Theme.DANGER_LIGHT)
           .fontColor(Theme.DANGER)
           .borderRadius(Theme.RADIUS_MD)
-          .onClick(() => { this.clearConfig(); })
+          .onClick(() => { this.confirmClearConfig(); })
           .margin({ top: Theme.SP_LG })
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
@@ -703,7 +765,7 @@ export struct LLMSettingsPanel {
           .backgroundColor(Theme.DANGER_LIGHT)
           .fontColor(Theme.DANGER)
           .borderRadius(Theme.RADIUS_MD)
-          .onClick(() => { this.clearSearchConfig(); })
+          .onClick(() => { this.confirmClearSearchConfig(); })
           .margin({ top: Theme.SP_LG })
     }
     .width('100%')

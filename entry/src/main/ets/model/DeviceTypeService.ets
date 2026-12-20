@@ -53,10 +53,10 @@ export class DeviceProfile {
   autoCategory: DeviceCategory = DeviceCategory.PHONE;
   isFoldable: boolean = false;              // 是否可折叠设备
   foldStatus: number = 0;                   // FoldStatus 数值码
-  foldLabel: string = '不可折叠';
-  foldForm: string = '直板设备';            // 折叠形态描述
+  foldLabel: string = t('不可折叠');
+  foldForm: string = t('直板设备');            // 折叠形态描述
   screenWidthPx: number = 0;                // 屏幕宽度(px)，仅作参考，不参与判定
-  reason: string = '正在识别…';             // 判定依据
+  reason: string = t('正在识别…');             // 判定依据
 }
 
 const FOLD_UNKNOWN: number = 0;
@@ -235,12 +235,12 @@ export class DeviceTypeService {
 
   static categoryLabel(category: DeviceCategory): string {
     if (category === DeviceCategory.TABLET) {
-      return '平板';
+      return t('平板');
     }
     if (category === DeviceCategory.PC) {
-      return '电脑';
+      return t('电脑');
     }
-    return '手机';
+    return t('手机');
   }
 
   // 设备类型图标（用于界面展示，避免依赖图片资源）

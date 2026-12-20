@@ -15,6 +15,7 @@ import { AICapabilityService, TtsReader } from './AICapabilityService';
 import { NlpService, NlpAnalysis } from './NlpService';
 import { StudySession, NoteSource, VerifyState } from './DataModels';
 import { LLMToolSpec, LLMToolProperty, LLMToolParameters, LLMToolFunction } from './CloudLLMService';
+import { t } from './I18nService';
 
 // 单个参数描述
 export interface SkillParamSpec {
@@ -72,37 +73,37 @@ export class EdgeSkillRegistry {
     return [
       {
         name: 'edge_ocr',
-        title: '端侧文字识别（OCR）',
-        description: '识别设备本地图片中的文字（板书、讲义、试卷照片）。参数 uri 为图片本地 URI。识别在设备端离线完成，图片不上传云端。',
-        engine: 'Core Vision Kit · textRecognition（端侧离线）',
+        title: t('端侧文字识别（OCR）'),
+        description: t('识别设备本地图片中的文字（板书、讲义、试卷照片）。参数 uri 为图片本地 URI。识别在设备端离线完成，图片不上传云端。'),
+        engine: t('Core Vision Kit · textRecognition（端侧离线）'),
         params: [
-          { name: 'uri', type: 'string', description: '待识别图片的本地 URI，例如 file://...', required: true }
+          { name: 'uri', type: 'string', description: t('待识别图片的本地 URI，例如 file://...'), required: true }
         ]
       },
       {
         name: 'edge_nlp_terms',
-        title: '端侧分词与实体抽取',
-        description: '对一段中文文本做端侧分词与实体抽取，返回术语、实体标签、词数。用于提取笔记知识点与关键词。',
-        engine: 'Natural Language Kit · textProcessing（端侧离线）',
+        title: t('端侧分词与实体抽取'),
+        description: t('对一段中文文本做端侧分词与实体抽取，返回术语、实体标签、词数。用于提取笔记知识点与关键词。'),
+        engine: t('Natural Language Kit · textProcessing（端侧离线）'),
         params: [
-          { name: 'text', type: 'string', description: '待分析的中文文本', required: true }
+          { name: 'text', type: 'string', description: t('待分析的中文文本'), required: true }
         ]
       },
       {
         name: 'edge_read_aloud',
-        title: '端侧语音朗读（TTS）',
-        description: '把一段文本用设备端语音引擎朗读出来，适合听觉型学习者。返回是否成功，不产生文本。',
-        engine: 'Core Speech Kit · textToSpeech（端侧离线）',
+        title: t('端侧语音朗读（TTS）'),
+        description: t('把一段文本用设备端语音引擎朗读出来，适合听觉型学习者。返回是否成功，不产生文本。'),
+        engine: t('Core Speech Kit · textToSpeech（端侧离线）'),
         sideEffect: true,
         params: [
-          { name: 'text', type: 'string', description: '要朗读的文本', required: true }
+          { name: 'text', type: 'string', description: t('要朗读的文本'), required: true }
         ]
       },
       {
         name: 'edge_note_stats',
-        title: '本机笔记统计',
-        description: '统计本机当前学习会话的笔记数、来源分布、待确认条数、术语频次。纯端侧数值统计，不含任何语义生成，用于了解用户已有记录。',
-        engine: '本机规则统计（无模型）',
+        title: t('本机笔记统计'),
+        description: t('统计本机当前学习会话的笔记数、来源分布、待确认条数、术语频次。纯端侧数值统计，不含任何语义生成，用于了解用户已有记录。'),
+        engine: t('本机规则统计（无模型）'),
         params: []
       }
     ];
@@ -128,7 +129,7 @@ export class EdgeSkillRegistry {
       };
       const fn: LLMToolFunction = {
         name: spec.name,
-        description: spec.description + '【端侧执行 · ' + spec.engine + '】',
+        description: spec.description + t('【端侧执行 · ') + spec.engine + t('】'),
         parameters: parameters
       };
       result.push({ type: 'function', function: fn });
@@ -138,11 +139,11 @@ export class EdgeSkillRegistry {
 
   // 给系统提示词用的技能清单（不依赖工具调用能力也能读懂）
   static describe(): string {
-    let text: string = '以下是可由你决定调用的端侧技能（实际推理在用户设备本地执行，不上传原始素材）：\n';
+    let text: string = t('以下是可由你决定调用的端侧技能（实际推理在用户设备本地执行，不上传原始素材）：') + '\n';
     for (const spec of EdgeSkillRegistry.specs()) {
       text = text + '- ' + spec.name + '：' + spec.description + '\n';
     }
-    text = text + '若当前模型不支持工具调用，请直接基于对话内容回答，不要虚构技能执行结果。';
+    text = text + t('若当前模型不支持工具调用，请直接基于对话内容回答，不要虚构技能执行结果。');
     return text;
   }
 
@@ -165,25 +166,27 @@ export class SkillExecutor {
         callId: call.id,
         name: call.name,
         ok: false,
-        content: '未知技能：' + call.name,
-        note: '未执行'
+        content: t('未知技能：') + call.name,
+        note: t('未执行')
       };
     }
 
     let args: Record<string, string> = {};
     try {
       const parsed: Record<string, string> = JSON.parse(call.arguments) as Record<string, string>;
-      args = parsed;
+      if (parsed !== null && typeof parsed === 'object') {
+        args = parsed;
+      }
     } catch (error) {
       args = {};
     }
 
-    // 执行前可控校验：必填参数缺失直接失败，避免无效调用端侧能力
+    // 执行前可控校验：必填参数缺失或非字符串直接失败，避免无效调用端侧能力
     for (const p of spec.params) {
       if (p.required) {
         const value: string | undefined = args[p.name];
-        if (value === undefined || value.trim().length === 0) {
-          return SkillExecutor.fail(call, spec, '缺少必填参数：' + p.name);
+        if (typeof value !== 'string' || value.trim().length === 0) {
+          return SkillExecutor.fail(call, spec, t('缺少必填参数：') + p.name);
         }
       }
     }
@@ -200,12 +203,17 @@ export class SkillExecutor {
     return SkillExecutor.runNoteStats(call, spec, ctx);
   }
 
+  private static stringArg(args: Record<string, string>, name: string): string {
+    const value: string | undefined = args[name];
+    return typeof value === 'string' ? value : '';
+  }
+
   private static async runOcr(call: SkillCall, spec: EdgeSkillSpec,
                              args: Record<string, string>,
                              ctx: SkillContext): Promise<SkillResult> {
-    const uri: string = args['uri'] !== undefined ? args['uri'] : '';
+    const uri: string = SkillExecutor.stringArg(args, 'uri');
     if (uri.length === 0) {
-      return SkillExecutor.fail(call, spec, '缺少 uri 参数');
+      return SkillExecutor.fail(call, spec, t('缺少 uri 参数'));
     }
     // 仅允许识别本机会话笔记中已存在的图片，防止模型诱导读取任意本地文件
     let allowed: boolean = false;
@@ -221,7 +229,7 @@ export class SkillExecutor {
       }
     }
     if (!allowed) {
-      return SkillExecutor.fail(call, spec, '仅支持识别本机笔记中已有的图片');
+      return SkillExecutor.fail(call, spec, t('仅支持识别本机笔记中已有的图片'));
     }
     const result = await AICapabilityService.recognizeImage(uri);
     if (!result.success) {
@@ -231,25 +239,26 @@ export class SkillExecutor {
       callId: call.id,
       name: call.name,
       ok: true,
-      content: result.text.length > 0 ? result.text : '（图片中未识别到文字）',
+      content: result.text.length > 0 ? result.text : t('（图片中未识别到文字）'),
       note: spec.engine
     };
   }
 
   private static async runNlp(call: SkillCall, spec: EdgeSkillSpec,
                              args: Record<string, string>): Promise<SkillResult> {
-    const text: string = args['text'] !== undefined ? args['text'] : '';
+    const text: string = SkillExecutor.stringArg(args, 'text');
     if (text.length === 0) {
-      return SkillExecutor.fail(call, spec, '缺少 text 参数');
+      return SkillExecutor.fail(call, spec, t('缺少 text 参数'));
     }
     const analysis: NlpAnalysis = await NlpService.analyze(text);
     if (!analysis.ok) {
       return SkillExecutor.fail(call, spec, analysis.reason);
     }
-    const content: string = '端侧分词 ' + analysis.wordCount.toString() + ' 词；' +
-      '术语：' + analysis.terms.join('、') + '；' +
-      '实体标签：' + analysis.tags.join('、') + '；' +
-      '说明：' + analysis.reason;
+    const content: string = t('端侧分词 {0} 词；术语：{1}；实体标签：{2}；说明：{3}',
+      analysis.wordCount.toString(),
+      analysis.terms.join(t('、')),
+      analysis.tags.join(t('、')),
+      analysis.reason);
     return {
       callId: call.id,
       name: call.name,
@@ -261,21 +270,35 @@ export class SkillExecutor {
 
   private static async runTts(call: SkillCall, spec: EdgeSkillSpec,
                              args: Record<string, string>): Promise<SkillResult> {
-    const text: string = args['text'] !== undefined ? args['text'] : '';
+    const text: string = SkillExecutor.stringArg(args, 'text');
     if (text.length === 0) {
-      return SkillExecutor.fail(call, spec, '缺少 text 参数');
+      return SkillExecutor.fail(call, spec, t('缺少 text 参数'));
     }
     if (text.length > 2000) {
-      return SkillExecutor.fail(call, spec, '朗读文本过长（最多 2000 字）');
+      return SkillExecutor.fail(call, spec, t('朗读文本过长（最多 2000 字）'));
     }
     const reader: TtsReader = new TtsReader();
-    const ok: boolean = await reader.speakAll(text);
-    await reader.shutdown();
+    let ok: boolean = false;
+    try {
+      ok = await reader.speakAll(text);
+    } catch (error) {
+      return SkillExecutor.fail(call, spec, t('端侧朗读执行异常'));
+    } finally {
+      // 无论成功、失败或异常都必须释放朗读引擎
+      try {
+        await reader.shutdown();
+      } catch (shutdownError) {
+        // 忽略释放异常
+      }
+    }
+    if (!ok) {
+      return SkillExecutor.fail(call, spec, t('端侧朗读未完成（设备不支持或被打断）'));
+    }
     return {
       callId: call.id,
       name: call.name,
       ok: true,
-      content: ok ? '已在设备端完成朗读该文本' : '端侧朗读未完成（设备不支持或被打断）',
+      content: t('已在设备端完成朗读该文本'),
       note: spec.engine
     };
   }
@@ -293,7 +316,7 @@ export class SkillExecutor {
       session = ctx.sessions[0];
     }
     if (session === null) {
-      return SkillExecutor.fail(call, spec, '本机暂无学习会话');
+      return SkillExecutor.fail(call, spec, t('本机暂无学习会话'));
     }
     const counts: Record<string, number> = {};
     let doubt: number = 0;
@@ -312,13 +335,15 @@ export class SkillExecutor {
                           NoteSource.MEDIA, NoteSource.TRANSLATION, NoteSource.MANUAL]) {
       const label: string = SkillExecutor.sourceLabel(source);
       if (counts[label] !== undefined) {
-        parts.push(label + ' ' + counts[label].toString() + ' 条');
+        parts.push(label + ' ' + counts[label].toString() + t(' 条'));
       }
     }
-    const content: string = '会话「' + session.title + '」（课程：' + session.course + '）：' +
-      session.notes.length.toString() + ' 条笔记；来源分布 ' +
-      (parts.length > 0 ? parts.join('、') : '无') + '；待确认/未核对 ' +
-      doubt.toString() + ' 条；术语标签 ' + tags.toString() + ' 个。';
+    const content: string = t('会话「{0}」（课程：{1}）：{2} 条笔记；来源分布 {3}',
+      session.title,
+      session.course,
+      session.notes.length.toString(),
+      parts.length > 0 ? parts.join(t('、')) : t('无')) +
+      t('；待确认/未核对 ') + doubt.toString() + t(' 条；术语标签 ') + tags.toString() + t(' 个。');
     return {
       callId: call.id,
       name: call.name,
@@ -330,30 +355,30 @@ export class SkillExecutor {
 
   private static sourceLabel(source: NoteSource): string {
     if (source === NoteSource.AUDIO) {
-      return '语音转写';
+      return t('语音转写');
     }
     if (source === NoteSource.OCR) {
-      return '板书识别';
+      return t('板书识别');
     }
     if (source === NoteSource.PHOTO) {
-      return '现场拍照';
+      return t('现场拍照');
     }
     if (source === NoteSource.RECORDING) {
-      return '现场录音';
+      return t('现场录音');
     }
     if (source === NoteSource.DOCUMENT) {
-      return '文档解析';
+      return t('文档解析');
     }
     if (source === NoteSource.MEDIA) {
-      return '音视频';
+      return t('音视频');
     }
     if (source === NoteSource.TRANSLATION) {
-      return '翻译';
+      return t('翻译');
     }
     if (source === NoteSource.MANUAL) {
-      return '手动存疑';
+      return t('手动存疑');
     }
-    return '手写笔记';
+    return t('手写笔记');
   }
 
   private static fail(call: SkillCall, spec: EdgeSkillSpec, reason: string): SkillResult {
@@ -362,7 +387,7 @@ export class SkillExecutor {
       name: call.name,
       ok: false,
       content: reason,
-      note: spec.engine + ' · 执行失败'
+      note: spec.engine + t(' · 执行失败')
     };
   }
 }

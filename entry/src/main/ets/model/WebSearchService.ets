@@ -74,11 +74,19 @@ export class WebSearchService {
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       return false;
     }
+    const previousKey: string = await SecretStore.get(SECRET_ALIAS_SEARCH_KEY);
+    const previousEndpoint: string = await StorageService.getString(KEY_ENDPOINT, '');
     const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, apiKey.trim());
     if (!keyOk) {
       return false;
     }
-    await StorageService.putString(KEY_ENDPOINT, ep);
+    const saved: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, ep);
+    if (!saved) {
+      // 端点保存失败时回滚密钥与旧端点，避免半保存状态
+      await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, previousKey);
+      await StorageService.putString(KEY_ENDPOINT, previousEndpoint);
+      return false;
+    }
     return true;
   }
 
@@ -143,7 +151,7 @@ export class WebSearchService {
       return { ok: false, hits: [], reason: t("检索关键词为空"), endpoint: endpoint };
     }
     if (shouldCancel !== undefined && shouldCancel()) {
-      return { ok: false, hits: [], reason: '请求已取消', endpoint: endpoint };
+      return { ok: false, hits: [], reason: t('请求已取消'), endpoint: endpoint };
     }
     // 未配置自定义端点时，走内置搜索（必应 RSS），用户无需配置即可联网检索
     if (endpoint.length === 0) {
@@ -155,7 +163,7 @@ export class WebSearchService {
       return custom;
     }
     if (shouldCancel !== undefined && shouldCancel()) {
-      return { ok: false, hits: [], reason: '请求已取消', endpoint: endpoint };
+      return { ok: false, hits: [], reason: t('请求已取消'), endpoint: endpoint };
     }
     // 用户显式配置了自定义端点时，失败后不再静默改发到内置必应：
     // 避免把查询词发给用户未配置的第三方服务，与隐私预期不符
@@ -226,7 +234,7 @@ export class WebSearchService {
     let lastReason: string = t("内置搜索未返回可解析的结果");
     for (const url of urls) {
       if (shouldCancel !== undefined && shouldCancel()) {
-        return { ok: false, hits: [], reason: '请求已取消', endpoint: t("内置搜索（必应 RSS）") };
+        return { ok: false, hits: [], reason: t('请求已取消'), endpoint: t("内置搜索（必应 RSS）") };
       }
       const request: http.HttpRequest = http.createHttp();
       try {

@@ -53,7 +53,7 @@ export class GoalPlanService {
     if (!result.ok) {
       // 用户主动取消时不再生成降级计划
       if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
-        return { ok: false, plan: null, source: '', degraded: false, error: '请求已取消' };
+        return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         result.error);
@@ -115,49 +115,64 @@ export class GoalPlanService {
     return matched.length > 0 ? matched : sessions;
   }
 
-  // 按权重把总分钟数分配到各任务（至少 1 分钟；预算充足时优先 5 分钟保底）
+  // 按权重把总分钟数分配到各任务（最小分配 + 最大余数法），保证总和严格等于预算
   private static allocate(weights: number[], total: number): number[] {
     const out: number[] = [];
     for (let i = 0; i < weights.length; i++) {
       out.push(0);
     }
+    if (total <= 0 || weights.length === 0) {
+      return out;
+    }
+    const activeIndices: number[] = [];
     let weightSum: number = 0;
-    let activeCount: number = 0;
-    for (const w of weights) {
-      weightSum += w;
-      if (w > 0) {
-        activeCount++;
+    for (let i = 0; i < weights.length; i++) {
+      if (weights[i] > 0) {
+        activeIndices.push(i);
+        weightSum += weights[i];
       }
     }
-    if (weightSum <= 0 || total <= 0) {
+    const activeCount: number = activeIndices.length;
+    if (activeCount === 0 || weightSum <= 0) {
+      return out;
+    }
+    // 预算不足以保证每项 1 分钟时，按权重从高到低优先分配 1 分钟，总和仍等于预算
+    if (total < activeCount) {
+      const sortedIdx: number[] = activeIndices.slice();
+      sortedIdx.sort((a: number, b: number) => weights[b] - weights[a]);
+      for (let k = 0; k < total; k++) {
+        out[sortedIdx[k]] = 1;
+      }
       return out;
     }
     const minEach: number = total >= activeCount * 5 ? 5 : 1;
-    let used: number = 0;
-    let largestIndex: number = -1;
-    let largestWeight: number = -1;
+    const remaining: number = total - minEach * activeCount;
+    const fractional: number[] = [];
+    const fracOrder: number[] = [];
+    for (const i of activeIndices) {
+      out[i] = minEach;
+      fractional[i] = 0;
+    }
     for (let i = 0; i < weights.length; i++) {
-      const w: number = weights[i];
-      if (w <= 0) {
+      if (weights[i] <= 0) {
         continue;
       }
-      let m: number = Math.round(total * w / weightSum);
-      if (m < minEach) {
-        m = minEach;
-      }
-      out[i] = m;
-      used += m;
-      if (w > largestWeight) {
-        largestWeight = w;
-        largestIndex = i;
-      }
+      const raw: number = remaining * weights[i] / weightSum;
+      const floor: number = Math.floor(raw);
+      out[i] += floor;
+      fractional[i] = raw - floor;
+      fracOrder.push(i);
     }
-    // 把误差补到权重最大的任务上，保证各任务分钟数之和等于预算
-    if (largestIndex >= 0 && used !== total) {
-      const adjusted: number = out[largestIndex] + (total - used);
-      if (adjusted >= minEach) {
-        out[largestIndex] = adjusted;
-      }
+    let used: number = 0;
+    for (const i of activeIndices) {
+      used += out[i];
+    }
+    // 剩余不足 1 分钟的余数按小数部分从大到小依次补 1，保证总和恰好等于 total
+    fracOrder.sort((a: number, b: number) => fractional[b] - fractional[a]);
+    let left: number = total - used;
+    for (let k = 0; k < fracOrder.length && left > 0; k++) {
+      out[fracOrder[k]] += 1;
+      left--;
     }
     return out;
   }

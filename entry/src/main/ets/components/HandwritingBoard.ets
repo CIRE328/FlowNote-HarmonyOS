@@ -34,10 +34,12 @@ export struct HandwritingBoard {
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     if (this.eraserOn) {
-      // 画布为白底，橡皮擦使用白色粗描边覆盖笔迹
-      this.ctx.strokeStyle = '#FFFFFF';
+      // 使用 destination-out 真正擦除像素；导出时再铺白底，避免擦除处变成透明
+      this.ctx.globalCompositeOperation = 'destination-out';
+      this.ctx.strokeStyle = '#000000';
       this.ctx.lineWidth = 20;
     } else {
+      this.ctx.globalCompositeOperation = 'source-over';
       this.ctx.strokeStyle = this.penColor;
       this.ctx.lineWidth = 3;
     }
@@ -57,6 +59,27 @@ export struct HandwritingBoard {
   private clearAll(): void {
     this.ctx.clearRect(0, 0, 10000, 10000);
     this.hasInk = false;
+  }
+
+  private confirmClear(): void {
+    if (!this.hasInk) {
+      return;
+    }
+    AlertDialog.show({
+      title: t("清除画板"),
+      message: t("将清除当前全部手写内容，确定清除吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("清除"),
+        fontColor: Theme.DANGER,
+        action: () => { this.clearAll(); }
+      }
+    });
   }
 
   private handleTouch(event: TouchEvent): void {
@@ -92,6 +115,14 @@ export struct HandwritingBoard {
     let file: fileIo.File | null = null;
     let path: string = '';
     try {
+      // 导出前在底层铺白色背景，避免 PNG 透明背景在深色卡片上显示异常
+      const canvasWidth: number = this.ctx.width > 0 ? this.ctx.width : 10000;
+      const canvasHeight: number = this.ctx.height > 0 ? this.ctx.height : 10000;
+      this.ctx.save();
+      this.ctx.globalCompositeOperation = 'destination-over';
+      this.ctx.fillStyle = '#FFFFFF';
+      this.ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+      this.ctx.restore();
       const dataUrl: string = this.ctx.toDataURL('image/png');
       const commaIndex: number = dataUrl.indexOf(',');
       const base64: string = commaIndex >= 0 ? dataUrl.substring(commaIndex + 1) : dataUrl;
@@ -140,7 +171,7 @@ export struct HandwritingBoard {
           .backgroundColor(Theme.WARNING_LIGHT)
           .height(30).padding({ left: 10, right: 10 })
           .borderRadius(Theme.RADIUS_SM)
-          .onClick(() => this.clearAll())
+          .onClick(() => this.confirmClear())
         Button(t("取消"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)

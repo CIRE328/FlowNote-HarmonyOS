@@ -32,9 +32,13 @@ export struct ReviewPage {
   @State pushEnabled: boolean = true;
   @State showAnswer: Record<string, boolean> = {};
   @State dueOnly: boolean = false;           // 只看今日到期/已到期卡片
+  @State masteryBusyIds: string[] = [];      // 正在保存掌握度的卡片，防止连点
+  @State reminderBusy: boolean = false;      // 复习提醒发送互斥
   onGoNotes?: () => void;
   // 掌握度与排程落盘串行队列：快速连续点击时避免读改写互相覆盖
   private saveChain: Promise<void> = Promise.resolve();
+  // 异步加载状态序号：仅最新一次加载允许写回，避免竞态覆盖
+  private loadSeq: number = 0;
 
   private currentSession(): StudySession {
     for (const session of this.sessions) {
@@ -86,10 +90,17 @@ export struct ReviewPage {
 
   // 加载持久化的掌握度、排程与推送开关（重启后保留，体现反馈闭环）
   private async loadState(): Promise<void> {
+    const seq: number = ++this.loadSeq;
     const pushStr = await StorageService.getString('review_push_enabled', 'true');
+    if (seq !== this.loadSeq) {
+      return;
+    }
     this.pushEnabled = pushStr !== 'false';
 
     const json = await StorageService.getString('review_mastery', '{}');
+    if (seq !== this.loadSeq) {
+      return;
+    }
     let map: Record<string, number> = {};
     try {
       map = JSON.parse(json) as Record<string, number>;
@@ -97,12 +108,19 @@ export struct ReviewPage {
       map = {};
     }
     for (const card of this.cards) {
-      const level: number = map[card.id] ?? 0;
+      const raw: number = map[card.id] ?? 0;
+      // 仅接受合法整数掌握度，避免异常数据写入界面
+      const level: number = typeof raw === 'number' && isFinite(raw) && Math.floor(raw) === raw
+        && raw >= 0 && raw <= 3 ? raw : 0;
       if (level > 0) {
         card.mastery = level;
       }
     }
-    this.schedules = await ReviewScheduler.loadAll();
+    const schedules: Record<string, ReviewSchedule> = await ReviewScheduler.loadAll();
+    if (seq !== this.loadSeq) {
+      return;
+    }
+    this.schedules = schedules;
     this.cards = [...this.cards];
     this.syncWidgetCount();
   }
@@ -183,62 +201,102 @@ export struct ReviewPage {
 
   // 用户反馈掌握度：按间隔重复算法自动排程，并回流到卡片与画像
   private async markMastery(card: ReviewCard, level: number): Promise<void> {
-    const now: number = Date.now();
-    const quality: number = level >= 3 ? 4 : 2;
-    const next: ReviewSchedule =
-      ReviewScheduler.grade(card.id, this.scheduleOf(card), quality, now);
-    const nextMap: Record<string, ReviewSchedule> = {};
-    for (const key of Object.keys(this.schedules)) {
-      nextMap[key] = this.schedules[key];
+    if (this.masteryBusyIds.indexOf(card.id) >= 0) {
+      return;
     }
-    nextMap[card.id] = next;
-    this.schedules = nextMap;
-    card.mastery = level;
-    card.reviewCount = card.reviewCount + 1;
-    this.cards = [...this.cards];
-    // 掌握度与排程在同一队列内顺序落盘，避免快速连点导致旧快照后写覆盖新值
-    const masterySnapshot: Record<string, number> = {};
-    for (const c of this.cards) {
-      if (c.mastery > 0) {
-        masterySnapshot[c.id] = c.mastery;
+    this.masteryBusyIds = [...this.masteryBusyIds, card.id];
+    const now: number = Date.now();
+    const prevSchedules: Record<string, ReviewSchedule> = {};
+    for (const key of Object.keys(this.schedules)) {
+      prevSchedules[key] = this.schedules[key];
+    }
+    const prevMastery: number = card.mastery;
+    const prevReviewCount: number = card.reviewCount;
+    try {
+      const quality: number = level >= 3 ? 4 : 2;
+      const next: ReviewSchedule =
+        ReviewScheduler.grade(card.id, this.scheduleOf(card), quality, now);
+      const nextMap: Record<string, ReviewSchedule> = {};
+      for (const key of Object.keys(this.schedules)) {
+        nextMap[key] = this.schedules[key];
+      }
+      nextMap[card.id] = next;
+      this.schedules = nextMap;
+      card.mastery = level;
+      card.reviewCount = card.reviewCount + 1;
+      this.cards = [...this.cards];
+      // 掌握度与排程在同一队列内顺序落盘，避免快速连点导致旧快照后写覆盖新值
+      const masterySnapshot: Record<string, number> = {};
+      for (const c of this.cards) {
+        if (c.mastery > 0) {
+          masterySnapshot[c.id] = c.mastery;
+        }
+      }
+      const scheduleSnapshot: Record<string, ReviewSchedule> = nextMap;
+      await this.enqueueSave(async () => {
+        await this.persistMastery(masterySnapshot);
+        await ReviewScheduler.saveAll(scheduleSnapshot);
+      });
+      await this.syncWidgetCount();
+      promptAction.showToast({
+        message: level >= 3
+          ? t("已掌握 · 排程：下次复习 ") + ReviewScheduler.dueText(next.dueAt, now)
+          : t("需巩固 · 排程：") + ReviewScheduler.dueText(next.dueAt, now) + t("再复习"),
+        duration: 2200
+      });
+    } catch (error) {
+      // 保存失败回滚内存状态，避免界面显示已记录但实际未落盘
+      card.mastery = prevMastery;
+      card.reviewCount = prevReviewCount;
+      this.schedules = prevSchedules;
+      this.cards = [...this.cards];
+      promptAction.showToast({ message: t("掌握度保存失败，请重试"), duration: 2200 });
+    } finally {
+      const idx: number = this.masteryBusyIds.indexOf(card.id);
+      if (idx >= 0) {
+        const nextBusy: string[] = [];
+        for (const id of this.masteryBusyIds) {
+          if (id !== card.id) {
+            nextBusy.push(id);
+          }
+        }
+        this.masteryBusyIds = nextBusy;
       }
     }
-    const scheduleSnapshot: Record<string, ReviewSchedule> = nextMap;
-    await this.enqueueSave(async () => {
-      await this.persistMastery(masterySnapshot);
-      await ReviewScheduler.saveAll(scheduleSnapshot);
-    });
-    await this.syncWidgetCount();
-    promptAction.showToast({
-      message: level >= 3
-        ? t("已掌握 · 排程：下次复习 ") + ReviewScheduler.dueText(next.dueAt, now)
-        : t("需巩固 · 排程：") + ReviewScheduler.dueText(next.dueAt, now) + t("再复习"),
-      duration: 2200
-    });
   }
 
   // 发送一次复习提醒（系统通知）；关闭开关后不再发送
   private async sendReminder(): Promise<void> {
+    if (this.reminderBusy) {
+      return;
+    }
     if (!this.pushEnabled) {
       promptAction.showToast({ message: t("复习提醒已关闭，请先开启开关"), duration: 2000 });
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
-    const granted = await NotificationService.ensureEnabled(context);
-    if (!granted) {
-      promptAction.showToast({ message: t("未获得通知权限"), duration: 2000 });
-      return;
+    this.reminderBusy = true;
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const granted = await NotificationService.ensureEnabled(context);
+      if (!granted) {
+        promptAction.showToast({ message: t("未获得通知权限"), duration: 2000 });
+        return;
+      }
+      const pending: number = this.dueCount();
+      if (pending <= 0) {
+        promptAction.showToast({ message: t("当前没有到期需复习的内容"), duration: 1800 });
+        return;
+      }
+      const sent = await NotificationService.publishReviewReminder(pending);
+      promptAction.showToast({
+        message: sent ? t("已发送复习提醒（") + pending + t(" 张待巩固）") : t("通知发送失败"),
+        duration: 2000
+      });
+    } catch (error) {
+      promptAction.showToast({ message: t("发送复习提醒失败，请重试"), duration: 2000 });
+    } finally {
+      this.reminderBusy = false;
     }
-    const pending: number = this.dueCount();
-    if (pending <= 0) {
-      promptAction.showToast({ message: t("当前没有到期需复习的内容"), duration: 1800 });
-      return;
-    }
-    const sent = await NotificationService.publishReviewReminder(pending);
-    promptAction.showToast({
-      message: sent ? t("已发送复习提醒（") + pending + t(" 张待巩固）") : t("通知发送失败"),
-      duration: 2000
-    });
   }
 
   build() {
@@ -313,6 +371,7 @@ export struct ReviewPage {
               .fontColor(Theme.PRIMARY)
               .backgroundColor(Theme.PRIMARY_LIGHT)
               .borderRadius(Theme.RADIUS_MD)
+              .enabled(!this.reminderBusy)
               .onClick(() => { this.sendReminder(); })
               .margin({ top: Theme.SP_MD })
           }
@@ -559,6 +618,7 @@ export struct ReviewPage {
           .fontColor(Theme.WARNING)
           .backgroundColor(Theme.WARNING_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
+          .enabled(this.masteryBusyIds.indexOf(card.id) < 0)
           .onClick(() => this.markMastery(card, 1))
         Blank().width(6)
         Button(t("已掌握"))
@@ -567,6 +627,7 @@ export struct ReviewPage {
           .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(Theme.SUCCESS)
           .borderRadius(Theme.RADIUS_MD)
+          .enabled(this.masteryBusyIds.indexOf(card.id) < 0)
           .onClick(() => this.markMastery(card, 3))
       }
       .width('100%')

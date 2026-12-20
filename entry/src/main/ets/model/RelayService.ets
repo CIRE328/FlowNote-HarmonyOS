@@ -20,10 +20,9 @@
 //   接力包保留路径与类型作为「来源标注」，但明确标注媒体文件本体不随包迁移。
 
 import { t } from './I18nService';
-import { util } from '@kit.ArkTS';
 import { StudySession, NoteItem, VerifyState, SceneUtil } from './DataModels';
 import { StorageService, KEY_RELAY_PACKAGE, KEY_RELAY_LOG } from './StorageService';
-import { DeviceProfile, DeviceCategory, DeviceOverride } from './DeviceTypeService';
+import { DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride } from './DeviceTypeService';
 
 export const RELAY_LIMIT_BYTES: number = 100 * 1024; // 官方 100KB 限制
 export const RELAY_PACKAGE_VERSION: number = 1;
@@ -71,20 +70,87 @@ export class RelayLogItem {
   result: string = '';
 }
 
+export class RelayLogMode {
+  static readonly SEND: string = 'send';
+  static readonly RECEIVE: string = 'receive';
+}
+
+export class RelayLogResult {
+  static readonly PACKED: string = 'packed';
+  static readonly TRIMMED: string = 'trimmed';
+  static readonly RESTORED: string = 'restored';
+  static readonly WAITING_SYNC: string = 'waiting_sync';
+  static readonly ID_ONLY: string = 'id_only';
+}
+
 export class RelayService {
 
   // 接力日志写入队列：串行化「读-改-写」，避免并发 appendLog 相互覆盖
   private static logChain: Promise<void> = Promise.resolve();
 
-  // 精确计算 UTF-8 字节数（util.TextEncoder，@kit.ArkTS）
-  static byteSize(text: string): number {
-    try {
-      const encoder = new util.TextEncoder();
-      return encoder.encode(text).length;
-    } catch (err) {
-      // 兜底：中文按 3 字节保守估算
-      return text.length * 3;
+  // 日志字段展示翻译（存储统一使用语言无关代码）
+  static logModeLabel(mode: string): string {
+    if (mode === RelayLogMode.RECEIVE) {
+      return t('接收接力');
     }
+    if (mode === RelayLogMode.SEND) {
+      return t('发起接力');
+    }
+    return '';
+  }
+
+  static isReceiveLog(mode: string): boolean {
+    return mode === RelayLogMode.RECEIVE;
+  }
+
+  static logDeviceLabel(code: string): string {
+    if (code === DeviceCategory.PHONE || code === DeviceCategory.TABLET || code === DeviceCategory.PC) {
+      return DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(code));
+    }
+    return '';
+  }
+
+  static logResultLabel(result: string): string {
+    if (result === RelayLogResult.PACKED) {
+      return t('打包成功');
+    }
+    if (result === RelayLogResult.TRIMMED) {
+      return t('超限(跨设备同步)');
+    }
+    if (result === RelayLogResult.RESTORED) {
+      return t('恢复成功');
+    }
+    if (result === RelayLogResult.WAITING_SYNC) {
+      return t('等待跨设备同步');
+    }
+    if (result === RelayLogResult.ID_ONLY) {
+      return t('仅恢复ID');
+    }
+    return '';
+  }
+
+  // 精确计算 UTF-8 字节数（纯算法实现，不依赖运行时 TextEncoder 实现差异）
+  static byteSize(text: string): number {
+    let bytes: number = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code: number = text.charCodeAt(i);
+      if (code < 0x80) {
+        bytes += 1;
+      } else if (code < 0x800) {
+        bytes += 2;
+      } else if (code >= 0xD800 && code <= 0xDBFF) {
+        const next: number = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          bytes += 4;
+          i++;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
   }
 
   // 完整性校验和：FNV-1a 32 位（十六进制 8 位），用于发现损坏/被篡改的 sessionsJson

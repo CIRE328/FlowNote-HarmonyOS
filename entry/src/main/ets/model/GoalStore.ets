@@ -61,6 +61,7 @@ export interface PlanResult {
   source: string;
   degraded: boolean;
   error: string;
+  cancelled?: boolean;
 }
 
 const KEY_GOALS: string = 'flownote_goals_json';

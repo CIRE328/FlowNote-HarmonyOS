@@ -7,7 +7,9 @@ import { StudySession } from '../model/DataModels';
 import { StorageService, KEY_RELAY_PACKAGE } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { DeviceTypeService, DeviceCategory, DeviceOverride } from '../model/DeviceTypeService';
-import { RelayService, RelayLogItem, RELAY_LIMIT_BYTES } from '../model/RelayService';
+import {
+  RelayService, RelayLogItem, RELAY_LIMIT_BYTES, RelayLogMode, RelayLogResult
+} from '../model/RelayService';
 import { DistributedSyncService } from '../model/DistributedSyncService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
@@ -24,7 +26,7 @@ export struct RelayPage {
   @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
   @StorageLink('flownote_continue_device') continueDevice: string = '';
   @StorageLink('flownote_relay_status') relayStatus: string = '';
-  @StorageLink('flownote_device_category') deviceCategory: string = DeviceCategory.PHONE;
+  @StorageLink('flownote_device_category') @Watch('onDeviceChanged') deviceCategory: string = DeviceCategory.PHONE;
   // 设置页执行清除后自增，触发接力日志与接力包信息重新读取
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
 
@@ -32,6 +34,10 @@ export struct RelayPage {
   @State logs: RelayLogItem[] = [];
   @State packageInfo: string = '';
   @State showAllLogs: boolean = false;
+  // 发起/接收操作互斥，防止连续点击造成重复接管与并发写
+  @State relayBusy: boolean = false;
+  // 本页持有的分布式订阅会话，用于页面销毁时注销
+  private subscribedSessionId: string = '';
   onGoReview?: () => void;
 
   aboutToAppear(): void {
@@ -39,6 +45,19 @@ export struct RelayPage {
     this.target = RelayService.suggestTarget(this.effective());
     this.refreshLogs();
     this.refreshPackageInfo();
+  }
+
+  aboutToDisappear(): void {
+    // 页面销毁时注销本页建立的分布式订阅，避免监听器与共享对象泄漏
+    if (this.subscribedSessionId.length > 0) {
+      DistributedSyncService.unsubscribe(this.subscribedSessionId);
+      this.subscribedSessionId = '';
+    }
+  }
+
+  // 设备类别变化（如设置页手动覆盖）时重新推荐目标设备
+  onDeviceChanged(): void {
+    this.target = RelayService.suggestTarget(this.effective());
   }
 
   // 设置页清除数据后，清掉界面上的接力日志与接力包信息
@@ -68,59 +87,86 @@ export struct RelayPage {
   }
 
   private async startRelay(): Promise<void> {
+    if (this.relayBusy) {
+      return;
+    }
     if (this.sessions.length === 0) {
       promptAction.showToast({ message: t("本机暂无会话，无法发起接力"), duration: 1800 });
       return;
     }
-    // 读取用户在「设置」中选择的设备覆盖值，随接力包一并记录
-    const ovStr: string =
-      (AppStorage.get<string>('flownote_device_override') as string) ?? DeviceOverride.AUTO;
-    const pkg = RelayService.build(
-      this.sessions, this.activeId, DeviceTypeService.detect(), this.effective(),
-      DeviceTypeService.parseOverride(ovStr), this.target
-    );
+    this.relayBusy = true;
+    try {
+      // 读取用户在「设置」中选择的设备覆盖值，随接力包一并记录
+      const ovStr: string =
+        (AppStorage.get<string>('flownote_device_override') as string) ?? DeviceOverride.AUTO;
+      const pkg = RelayService.build(
+        this.sessions, this.activeId, DeviceTypeService.detect(), this.effective(),
+        DeviceTypeService.parseOverride(ovStr), this.target
+      );
 
-    // 完整笔记（含超过 100KB 的场景）始终尝试发布到分布式数据对象，双设备组网时实时同步；
-    // 失败时仍可通过本地接力包 + 系统接续（未超限时）完成接续
-    let distOk: boolean = false;
-    if (pkg.sessionsJson.length > 0) {
-      const context = getContext(this) as common.UIAbilityContext;
-      const granted = await DistributedSyncService.ensurePermission(context);
-      if (granted) {
-        const sid = await DistributedSyncService.publish(context, pkg.sessionsJson);
-        if (sid.length > 0) {
-          pkg.distributedSessionId = sid;
-          distOk = true;
+      // 完整笔记（含超过 100KB 的场景）始终尝试发布到分布式数据对象，双设备组网时实时同步；
+      // 失败时仍可通过本地接力包 + 系统接续（未超限时）完成接续
+      let distOk: boolean = false;
+      if (pkg.sessionsJson.length > 0) {
+        const context = getContext(this) as common.UIAbilityContext;
+        const granted = await DistributedSyncService.ensurePermission(context);
+        if (granted) {
+          const sid = await DistributedSyncService.publish(context, pkg.sessionsJson);
+          if (sid.length > 0) {
+            pkg.distributedSessionId = sid;
+            distOk = true;
+          }
         }
       }
+      await RelayService.savePackage(pkg);
+
+      const toLabel = DeviceTypeService.categoryLabel(this.target);
+      let status: string = t("已打包，待在{0}接续", t(toLabel)) + (distOk ? t("（已开启跨设备同步）") : '');
+      if (pkg.trimmed && !distOk) {
+        status = t("已打包（本机可接收）；笔记超 100KB，跨设备需授权跨设备同步");
+      }
+      this.relayStatus = status;
+      this.continueDevice = '';
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
+
+      const log = new RelayLogItem();
+      log.time = RelayService.formatTime(Date.now());
+      // 日志字段存语言无关代码（设备类别 / 模式 / 结果），展示时按当前语言翻译
+      log.from = this.effective();
+      log.to = this.target;
+      log.mode = RelayLogMode.SEND;
+      log.noteCount = pkg.noteCount;
+      log.byteSize = pkg.byteSize;
+      log.result = pkg.trimmed ? RelayLogResult.TRIMMED : RelayLogResult.PACKED;
+      await RelayService.appendLog(log);
+
+      await this.refreshLogs();
+      await this.refreshPackageInfo();
+      promptAction.showToast({ message: t("接力包已生成"), duration: 1800 });
+    } catch (error) {
+      console.warn('[FlowNote] startRelay failed');
+      promptAction.showToast({ message: t("发起接力失败，请稍后重试"), duration: 2200 });
+    } finally {
+      this.relayBusy = false;
     }
-    await RelayService.savePackage(pkg);
-
-    const toLabel = DeviceTypeService.categoryLabel(this.target);
-    let status: string = t("已打包，待在{0}接续", t(toLabel)) + (distOk ? t("（已开启跨设备同步）") : '');
-    if (pkg.trimmed && !distOk) {
-      status = t("已打包（本机可接收）；笔记超 100KB，跨设备需授权跨设备同步");
-    }
-    this.relayStatus = status;
-    this.continueDevice = '';
-    AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
-
-    const log = new RelayLogItem();
-    log.time = RelayService.formatTime(Date.now());
-    log.from = DeviceTypeService.categoryLabel(this.effective());
-    log.to = toLabel;
-    log.mode = '发起接力';
-    log.noteCount = pkg.noteCount;
-    log.byteSize = pkg.byteSize;
-    log.result = pkg.trimmed ? '超限(跨设备同步)' : '打包成功';
-    await RelayService.appendLog(log);
-
-    await this.refreshLogs();
-    await this.refreshPackageInfo();
-    promptAction.showToast({ message: t("接力包已生成"), duration: 1800 });
   }
 
   private async receiveRelay(): Promise<void> {
+    if (this.relayBusy) {
+      return;
+    }
+    this.relayBusy = true;
+    try {
+      await this.doReceiveRelay();
+    } catch (error) {
+      console.warn('[FlowNote] receiveRelay failed');
+      promptAction.showToast({ message: t("接收接力失败，请稍后重试"), duration: 2200 });
+    } finally {
+      this.relayBusy = false;
+    }
+  }
+
+  private async doReceiveRelay(): Promise<void> {
     const pkg = await RelayService.loadPackage();
     if (pkg === null) {
       promptAction.showToast({ message: t("请先发起接力，或接力包已过期"), duration: 1800 });
@@ -172,10 +218,19 @@ export struct RelayPage {
       distAttempted = true;
       const context = getContext(this) as common.UIAbilityContext;
       const targetSessionId: string = pkg.sessionId;
+      // 先注销本页之前建立的订阅，避免切到新会话后旧监听残留
+      if (this.subscribedSessionId.length > 0 &&
+        this.subscribedSessionId !== pkg.distributedSessionId) {
+        DistributedSyncService.unsubscribe(this.subscribedSessionId);
+        this.subscribedSessionId = '';
+      }
       distOk = await DistributedSyncService.subscribe(context, pkg.distributedSessionId,
         (payload: string) => {
           this.applyRemotePayload(payload, targetSessionId, actualLabel);
         });
+      if (distOk) {
+        this.subscribedSessionId = pkg.distributedSessionId;
+      }
     }
 
     this.continueDevice = t("已在{0}接续", t(actualLabel));
@@ -194,12 +249,13 @@ export struct RelayPage {
 
     const log = new RelayLogItem();
     log.time = RelayService.formatTime(Date.now());
-    log.from = fromLabel;
-    log.to = actualLabel;
-    log.mode = '接收接力';
+    log.from = DeviceTypeService.parseCategory(pkg.fromCategory);
+    log.to = this.effective();
+    log.mode = RelayLogMode.RECEIVE;
     log.noteCount = pkg.noteCount;
     log.byteSize = pkg.byteSize;
-    log.result = restoredOk ? '恢复成功' : (distOk ? '等待跨设备同步' : '仅恢复ID');
+    log.result = restoredOk ? RelayLogResult.RESTORED
+      : (distOk ? RelayLogResult.WAITING_SYNC : RelayLogResult.ID_ONLY);
     await RelayService.appendLog(log);
 
     await this.refreshLogs();
@@ -213,8 +269,9 @@ export struct RelayPage {
     AppStorage.setOrCreate('flownote_pending_scroll', offset);
   }
 
-  // 订阅回调：收到其他设备的最新会话数据后合并并持久化
-  private applyRemotePayload(payload: string, targetSessionId: string, deviceLabel: string): void {
+  // 订阅回调：收到其他设备的最新会话数据后先落盘成功，再更新内存与提示
+  private async applyRemotePayload(payload: string, targetSessionId: string,
+                                   deviceLabel: string): Promise<void> {
     let remote: StudySession[] | null = null;
     let merged: StudySession[] = [];
     try {
@@ -227,21 +284,28 @@ export struct RelayPage {
       console.warn('[FlowNote] applyRemotePayload failed');
       return;
     }
-    this.sessions = merged;
-    StorageService.saveSessionsChecked(merged).then((saved: boolean) => {
+    try {
+      const saved: boolean = await StorageService.saveSessionsChecked(merged);
       if (!saved) {
         promptAction.showToast({ message: t("同步数据保存失败，重启后可能丢失"), duration: 2400 });
         return;
       }
-      ConfirmedNoteStore.syncFromSessions(merged);
-    });
-    if (RelayService.hasSession(merged, targetSessionId)) {
-      this.activeId = targetSessionId;
+      this.sessions = merged;
+      if (RelayService.hasSession(merged, targetSessionId)) {
+        this.activeId = targetSessionId;
+      }
+      try {
+        await ConfirmedNoteStore.syncFromSessions(merged);
+      } catch (syncError) {
+        console.warn('[FlowNote] sync confirmed notes failed');
+      }
+      const status: string = t("已同步其他设备的最新笔记");
+      this.relayStatus = status;
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
+      promptAction.showToast({ message: status, duration: 1800 });
+    } catch (err) {
+      console.warn('[FlowNote] applyRemotePayload save failed');
     }
-    const status: string = t("已同步其他设备的最新笔记");
-    this.relayStatus = status;
-    AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
-    promptAction.showToast({ message: status, duration: 1800 });
   }
 
   private async refreshLogs(): Promise<void> {
@@ -392,6 +456,7 @@ export struct RelayPage {
           .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(Theme.PRIMARY)
           .borderRadius(Theme.RADIUS_MD)
+          .enabled(!this.relayBusy)
           .onClick(() => { this.startRelay(); })
           .margin({ bottom: Theme.SP_SM })
 
@@ -403,6 +468,7 @@ export struct RelayPage {
           .fontColor(Theme.ACCENT)
           .backgroundColor(Theme.ACCENT_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
+          .enabled(!this.relayBusy)
           .onClick(() => { this.receiveRelay(); })
           .margin({ bottom: Theme.SP_SM })
 
@@ -458,13 +524,13 @@ export struct RelayPage {
 
             ForEach(this.visibleLogs(), (item: RelayLogItem, index: number) => {
               Row() {
-                Text(t(item.mode))
+                Text(RelayService.logModeLabel(item.mode))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.ON_PRIMARY)
-                  .backgroundColor(item.mode === '接收接力' ? Theme.PRIMARY : Theme.ACCENT)
+                  .backgroundColor(RelayService.isReceiveLog(item.mode) ? Theme.PRIMARY : Theme.ACCENT)
                   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                   .borderRadius(Theme.RADIUS_SM)
-                Text(`${t(item.from)} → ${t(item.to)} · ${item.noteCount}` + t(" 条") + ` · ${item.byteSize}B`)
+                Text(`${RelayService.logDeviceLabel(item.from)} → ${RelayService.logDeviceLabel(item.to)} · ${item.noteCount}` + t(" 条") + ` · ${item.byteSize}B`)
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.TEXT_SECONDARY)
                   .layoutWeight(1)

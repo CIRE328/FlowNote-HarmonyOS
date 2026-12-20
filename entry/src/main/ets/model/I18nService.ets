@@ -126,7 +126,6 @@ const EN_MAP: Record<string, string> = {
   "间隔重复自动排程：标记「已掌握」后按 1 天 → 3 天 → 间隔 × 难度因子递增；": "Spaced repetition scheduling: after marking \"Mastered\", intervals grow 1 day → 3 days → interval × difficulty factor;",
   "样本不足 3 条（已确认记录 + 资料）时画像与建议可能不稳定。VARK 可手动校准，": "With fewer than 3 samples (confirmed records + materials), the profile and suggestions may be unstable. VARK can be manually calibrated;",
   "点「一键分类资料」后，云端结合画像（可选联网检索）输出分类结果，并逐条校验资料 id，": "After tapping \"Classify Materials\", the cloud outputs categories using the profile (optionally with web search) and validates each material id,",
-  "首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），": "On first launch, demo sessions titled with \"[Test Dataset]\" are created (4 sessions / 14 records);",
   "在笔记页对某条记录点「结合画像找疑点」，云端大模型结合本机画像给出最多 3 条疑点。": "On the Notes page, tap \"Find Doubts with Profile\" on a record; the cloud LLM uses the local profile to give up to 3 doubts.",
   "忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，": "Both ignoring and adopting feed back to adjust profile dimension weights and trigger a snapshot refresh. When the cloud is off, incomplete, or fails,",
   "扫描件与图片内文字无法直接提取（PDF 会自动 OCR，仍失败会弹窗提示）。\n\n": "Text in scans and images cannot be extracted directly (PDFs are auto-OCR'd; if that still fails, a dialog appears).\n\n",
@@ -211,7 +210,7 @@ const EN_MAP: Record<string, string> = {
   "画像问答与技能编排已在「详细功能设置」中关闭": "Profile Q&A and skill orchestration are turned off in \"Detailed Feature Settings\"",
   "每周期投入分钟数需为 10~2000 的数字": "Minutes per cycle must be a number between 10 and 2000",
   "关闭后不再自动生成译文笔记（无本地翻译替代）": "When off, translation notes are no longer auto-generated (no local fallback)",
-  "外文资料 · 中文摘要与术语对照（云端生成）": "Foreign material · Chinese summary & terminology (cloud generated)",
+  "外文资料 · 中文摘要与术语对照（云端生成）": "Foreign material · Summary & terminology (cloud generated)",
   "在两阶段编排中作为可被云端调用的端侧技能。": "act as on-device skills callable by the cloud in two-stage orchestration.",
   "（未识别到文字，可稍后在笔记中手动补充）": "(No text recognized; you can add it manually in Notes later)",
   "接力包数据异常，无法恢复，请重新发起接力": "Relay package data is corrupted and cannot be restored; please send a new relay",
@@ -599,7 +598,13 @@ const EN_MAP: Record<string, string> = {
   "保存修改": "Save Changes",
   "张待复习": "due for review",
   "距创建": "Since created",
+  "已恢复内容": "Recovered Content",
+  "本机": "This Device",
+  "正在识别…": "Recognizing…",
+  "清除成功后程序会自动重启，是否继续？": "The app will restart automatically after clearing. Continue?",
   "{0}小时{1}分钟": "{0} h {1} min",
+  "{0}天{1}小时{2}分钟": "{0} d {1} h {2} min",
+  "{0}分钟": "{0} min",
   "重命名": "Rename",
   "口径：": "Basis: ",
   "已反馈": "Feedback sent",
@@ -1043,7 +1048,107 @@ const EN_MAP: Record<string, string> = {
   "其他资料": "Other Materials",
   "分词失败（{0}），本次已降级为规则整理": "Tokenization failed ({0}); fell back to rule-based processing",
   "端侧分词 {0} 词，抽出 {1} 个术语、{2} 个实体": "On-device tokenization: {0} words, extracted {1} terms and {2} entities",
-  "端侧分词 {0} 词，未抽到高权重术语": "On-device tokenization: {0} words, no high-weight terms extracted"
+  "端侧分词 {0} 词，未抽到高权重术语": "On-device tokenization: {0} words, no high-weight terms extracted",
+  "、": ", ",
+  "，": ", ",
+  "；": "; ",
+  "清除画板": "Clear Board",
+  "将清除当前全部手写内容，确定清除吗？": "This will clear all current handwriting. Clear anyway?",
+  "清除后自定义检索端点与密钥将被移除，内置必应搜索仍可使用，确定清除吗？": "After clearing, the custom search endpoint and key will be removed; the built-in Bing search remains available. Clear anyway?",
+  "清除检索配置失败，请重试": "Failed to clear search config. Please try again",
+  "连接测试失败，请重试": "Connection test failed. Please try again",
+  "将清除本机保存的服务地址、API Key、模型名与功能开关设置，确定清除吗？": "This will clear the locally saved service URL, API key, model name and feature switches. Clear anyway?",
+  "清除配置失败，请重试": "Failed to clear config. Please try again",
+  "请对比「{0}」与「{1}」的含义、作用与联系。": "Please compare the meaning, role and connection of \"{0}\" and \"{1}\".",
+  "请解释「{0}」的含义": "Please explain the meaning of \"{0}\"",
+  "请说明「{0}」在这条笔记中的作用": "Please explain the role of \"{0}\" in this note",
+  "请补全下列笔记中的空缺术语：": "Please fill in the missing terms in the following note:",
+  "请简述：{0} 的含义": "Please briefly describe the meaning of: {0}",
+  "请复述并解释：": "Please retell and explain: ",
+  "会话、修正历史、接力包、掌握度、画像快照、已确认记录、资料库、目标与计划等均保存在本机；": "Sessions, correction history, relay packages, mastery, profile snapshots, confirmed records, material library, goals & plans are all stored locally;",
+  " 页失败已跳过": " failed page(s) skipped",
+  "缺少必填参数：": "Missing required parameter: ",
+  "缺少 uri 参数": "Missing uri parameter",
+  "缺少 text 参数": "Missing text parameter",
+  "朗读文本过长（最多 2000 字）": "Text too long to read aloud (max 2000 characters)",
+  "端侧朗读执行异常": "On-device read-aloud execution error",
+  "端侧朗读未完成（设备不支持或被打断）": "On-device read-aloud did not complete (unsupported device or interrupted)",
+  "已在设备端完成朗读该文本": "The text has been read aloud on the device",
+  "本机暂无学习会话": "No study session on this device",
+  "未知技能：": "Unknown skill: ",
+  "未执行": "Not executed",
+  "仅支持识别本机笔记中已有的图片": "Only images already in local notes can be recognized",
+  "（图片中未识别到文字）": "(No text recognized in the image)",
+  "端侧分词 {0} 词；术语：{1}；实体标签：{2}；说明：{3}": "On-device tokenization: {0} words; terms: {1}; entity tags: {2}; notes: {3}",
+  "会话「{0}」（课程：{1}）：{2} 条笔记；来源分布 {3}": "Session \"{0}\" (course: {1}): {2} notes; source distribution {3}",
+  "；待确认/未核对 ": "; to-confirm/unchecked ",
+  " 条；术语标签 ": " item(s); term tags ",
+  " 个。": ".",
+  " · 执行失败": " · Execution failed",
+  "端侧文字识别（OCR）": "On-device OCR",
+  "识别设备本地图片中的文字（板书、讲义、试卷照片）。参数 uri 为图片本地 URI。识别在设备端离线完成，图片不上传云端。": "Recognize text in local images (blackboard, handouts, exam photos). The uri parameter is the local image URI. Recognition runs offline on the device; images are not uploaded to the cloud.",
+  "Core Vision Kit · textRecognition（端侧离线）": "Core Vision Kit · textRecognition (on-device offline)",
+  "端侧分词与实体抽取": "On-device Tokenization & Entity Extraction",
+  "对一段中文文本做端侧分词与实体抽取，返回术语、实体标签、词数。用于提取笔记知识点与关键词。": "Run on-device tokenization and entity extraction on Chinese text, returning terms, entity labels and word count. Used to extract note concepts and keywords.",
+  "Natural Language Kit · textProcessing（端侧离线）": "Natural Language Kit · textProcessing (on-device offline)",
+  "端侧语音朗读（TTS）": "On-device Text-to-Speech (TTS)",
+  "把一段文本用设备端语音引擎朗读出来，适合听觉型学习者。返回是否成功，不产生文本。": "Read text aloud with the device speech engine; suited to auditory learners. Returns success status and produces no text.",
+  "Core Speech Kit · textToSpeech（端侧离线）": "Core Speech Kit · textToSpeech (on-device offline)",
+  "本机笔记统计": "Local Note Statistics",
+  "统计本机当前学习会话的笔记数、来源分布、待确认条数、术语频次。纯端侧数值统计，不含任何语义生成，用于了解用户已有记录。": "Count notes, source distribution, items to confirm and term frequency in the current local study session. Pure on-device numeric statistics with no semantic generation, used to understand the user's existing records.",
+  "本机规则统计（无模型）": "Local rule-based statistics (no model)",
+  "【端侧执行 · ": " [On-device · ",
+  "】": "]",
+  "以下是可由你决定调用的端侧技能（实际推理在用户设备本地执行，不上传原始素材）：": "The following on-device skills can be called at your discretion (inference runs locally on the user's device; raw materials are not uploaded):",
+  "若当前模型不支持工具调用，请直接基于对话内容回答，不要虚构技能执行结果。": "If the current model does not support tool calling, answer directly from the conversation and do not fabricate skill execution results.",
+  "待识别图片的本地 URI，例如 file://...": "Local URI of the image to recognize, e.g. file://...",
+  "待分析的中文文本": "Chinese text to analyze",
+  "要朗读的文本": "Text to read aloud",
+  "未填": "Not set",
+  "；另有超出上限的资料并入本类": "; additional materials over the limit were merged into this category",
+  "云端配置不完整，请在「大模型」设置中补全": "Cloud config is incomplete; complete it in the AI Model settings",
+  "正在请求云端决策（第 {0} 轮）…": "Requesting cloud decision (round {0})…",
+  "模型不支持工具调用，正在降级为纯文本回答…": "The model does not support tool calling; falling back to plain text…",
+  "云端在工具调用轮次内未返回文字总结。本次已在设备端执行技能：{0}。可关闭「端侧技能辅助」后重试。": "The cloud returned no text summary within the tool-calling rounds. Skills executed on device this time: {0}. Try again after disabling on-device skill assistance.",
+  "用户未允许执行「{0}」": "User did not allow executing \"{0}\"",
+  "用户已拒绝或未确认执行该有副作用的端侧技能：{0}，请勿假设已执行。": "The user declined or did not confirm executing the side-effect skill \"{0}\"; do not assume it ran.",
+  "正在调用{0}…": "Calling {0}…",
+  "端侧技能执行异常：{0}": "On-device skill execution error: {0}",
+  "执行异常": "Execution error",
+  "工具调用轮次超限，已停止": "Tool-calling round limit exceeded; stopped",
+  "正在选择文档…": "Selecting document…",
+  "文档解析失败，请重试": "Document parsing failed. Please try again",
+  "正在选择音视频…": "Selecting audio/video…",
+  "导入音视频失败，请重试": "Audio/video import failed. Please try again",
+  "正在选择图片…": "Selecting image…",
+  "选图失败，请重试": "Image selection failed. Please try again",
+  "正在识别中，请稍候": "Recognizing, please wait",
+  "图片识别失败，请重试": "Image recognition failed. Please try again",
+  "语音识别启动失败，请重试": "Speech recognition failed to start. Please try again",
+  "目标会话已删除，语音结果未保存": "Target session was deleted; speech result not saved",
+  "停止语音识别失败，请重试": "Failed to stop speech recognition. Please try again",
+  "保存修正失败，请重试": "Failed to save correction. Please try again",
+  "校准失败，请重试": "Calibration failed. Please try again",
+  "将清除学习偏向校准与全部画像反馈并重新统计，确定重置吗？": "This will clear the learning style calibration and all profile feedback and recompute. Reset anyway?",
+  "重置": "Reset",
+  "重置失败，请重试": "Failed to reset. Please try again",
+  "反馈记录失败，请重试": "Failed to record feedback. Please try again",
+  "发起接力失败，请稍后重试": "Failed to start relay. Please try again later",
+  "接收接力失败，请稍后重试": "Failed to receive relay. Please try again later",
+  "掌握度保存失败，请重试": "Failed to save mastery. Please try again",
+  "发送复习提醒失败，请重试": "Failed to send review reminder. Please try again",
+  "笔记超过 100KB 且未授予跨设备同步权限，请先在接力页完成授权后再发起接续": "Notes exceed 100KB and cross-device sync permission is not granted; authorize on the Relay page before continuing",
+  "测试入口（临时）": "Test Entry (Temporary)",
+  "临时验收入口，正式发布前请移除。测试仅使用内存夹具，不会修改你的笔记与设置。": "Temporary acceptance entry; remove before public release. Tests use in-memory fixtures only and will not modify your notes or settings.",
+  "运行全部测试": "Run All Tests",
+  "测试运行中…": "Running tests…",
+  "再次运行": "Run Again",
+  "通过": "Passed",
+  "失败": "Failed",
+  "共 {0} 项，通过 {1}，失败 {2}": "Total {0}, passed {1}, failed {2}",
+  "全部测试通过（共 {0} 项）": "All tests passed ({0} total)",
+  "存在失败测试（共 {0} 项，失败 {1} 项）": "Some tests failed ({0} total, {1} failed)",
+  "测试运行异常": "Test run error"
 };
 
 export function normalizeLanguage(lang: string | undefined): string {
@@ -1064,17 +1169,18 @@ export function t(zh: string, a1?: string, a2?: string, a3?: string, a4?: string
       result = en;
     }
   }
+  // 用 split/join 替换全部占位符，且不解释替换文本中的 $& / $1 等特殊序列
   if (a1 !== undefined) {
-    result = result.replace('{0}', a1);
+    result = result.split('{0}').join(a1);
   }
   if (a2 !== undefined) {
-    result = result.replace('{1}', a2);
+    result = result.split('{1}').join(a2);
   }
   if (a3 !== undefined) {
-    result = result.replace('{2}', a3);
+    result = result.split('{2}').join(a3);
   }
   if (a4 !== undefined) {
-    result = result.replace('{3}', a4);
+    result = result.split('{3}').join(a4);
   }
   return result;
 }
@@ -1093,5 +1199,32 @@ export class I18nService {
     const normalized: string = normalizeLanguage(lang);
     I18nService.apply(normalized);
     await StorageService.putString(KEY_LANGUAGE, normalized);
+  }
+
+  // 供测试与自检使用：检查动态拼接的键是否存在于英文词典
+  static hasEnglish(key: string): boolean {
+    return EN_MAP[key] !== undefined;
+  }
+
+  static englishKeyCount(): number {
+    return Object.keys(EN_MAP).length;
+  }
+
+  // 词典完整性审计：英文翻译值中的 {0}~{3} 占位符应与中文键完全一致
+  static auditPlaceholders(): string[] {
+    const bad: string[] = [];
+    for (const key of Object.keys(EN_MAP)) {
+      const value: string = EN_MAP[key];
+      for (let i = 0; i < 4; i++) {
+        const token: string = '{' + i.toString() + '}';
+        const inKey: boolean = key.indexOf(token) >= 0;
+        const inValue: boolean = value.indexOf(token) >= 0;
+        if (inKey !== inValue) {
+          bad.push(key);
+          break;
+        }
+      }
+    }
+    return bad;
   }
 }

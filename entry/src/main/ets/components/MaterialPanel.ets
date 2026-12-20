@@ -101,7 +101,7 @@ export struct MaterialPanel {
     return this.sessions.length > 0 ? this.sessions[0].course : '';
   }
 
-  private adding: boolean = false;
+  @State adding: boolean = false;
 
   // 新增资料（粘贴文本 / 由采集端侧 OCR 得到的文本）
   private async addItem(): Promise<void> {
@@ -309,11 +309,18 @@ export struct MaterialPanel {
 
   // 用户修改分类名（需求 2「允许用户修改」）
   private renameCategory(index: number, name: string): void {
+    // 输入框展示的是翻译后的默认分类名；改回规范名，避免把英文展示名写进数据
+    let canonical: string = name;
+    if (name === t('未分类')) {
+      canonical = '未分类';
+    } else if (name === t('其他资料')) {
+      canonical = '其他资料';
+    }
     const next: MaterialCategory[] = [];
     for (let i = 0; i < this.libResult.categories.length; i++) {
       const c: MaterialCategory = this.libResult.categories[i];
       if (i === index) {
-        next.push({ name: name, itemIds: c.itemIds, reason: c.reason });
+        next.push({ name: canonical, itemIds: c.itemIds, reason: c.reason });
       } else {
         next.push(c);
       }

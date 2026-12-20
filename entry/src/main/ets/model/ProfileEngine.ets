@@ -21,7 +21,7 @@ import { StudySession, NoteSource, StudyScene } from './DataModels';
 import { StorageService } from './StorageService';
 import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
 import { MaterialStore, MaterialStats } from './MaterialStore';
-import { t } from './I18nService';
+import { t, currentLanguage, LANG_EN } from './I18nService';
 import {
   ProfileDim, ProfileSlice, ProfileDimension, LearnerProfile, LearnerProfileStore
 } from './LearnerProfile';
@@ -97,26 +97,47 @@ export class ProfileEngine {
         buckets[2].count++;
       }
     }
-    if (override.length > 0) {
-      for (const b of buckets) {
-        if (b.label.indexOf(override) >= 0) {
-          b.count = b.count * 2;
+    // 用户校准优先：将所选类型置为主导（即使样本为 0 也生效），并严格高于其他类型
+    const overrideIdx: number = ProfileEngine.varkIndex(override);
+    let calibrated: boolean = false;
+    if (overrideIdx >= 0) {
+      let maxOther: number = 0;
+      for (let i = 0; i < buckets.length; i++) {
+        if (i !== overrideIdx && buckets[i].count > maxOther) {
+          maxOther = buckets[i].count;
         }
       }
+      buckets[overrideIdx].count = maxOther + 1;
+      calibrated = true;
     }
-    const slices: ProfileSlice[] = ProfileEngine.toSlices(buckets, records.length);
+    const countSum: number = buckets[0].count + buckets[1].count + buckets[2].count;
+    const slices: ProfileSlice[] = ProfileEngine.toSlices(buckets, countSum);
     const evidence: string = t('推断口径：语音/录音记录 → 听觉型 A；板书/拍照记录 → 视觉型 V；') +
       t('手写批注 → 读写型 R。仅统计已确认入库的记录，是记录方式的统计推断，') +
       t('不代表真实认知偏好，请在画像页「校准偏向」修正。') +
-      (override.length > 0 ? t('（已应用用户校准：{0}）', override) : '');
+      (calibrated ? t('（已应用用户校准：{0}）', override) : '');
     return {
       key: ProfileDim.VARK,
       label: ProfileDim.label(ProfileDim.VARK),
       slices: slices,
-      inferred: true,
+      inferred: !calibrated,
       evidence: evidence,
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.VARK)
     };
+  }
+
+  // 把校准值（A/V/R）映射到计数桶下标；非法值返回 -1
+  private static varkIndex(override: string): number {
+    if (override === 'A') {
+      return 0;
+    }
+    if (override === 'V') {
+      return 1;
+    }
+    if (override === 'R') {
+      return 2;
+    }
+    return -1;
   }
 
   // ---------- 维度 2：课程分布 ----------
@@ -236,9 +257,13 @@ export class ProfileEngine {
     ];
     let total: number = 0;
     for (const key of Object.keys(mastery)) {
-      const level: number = mastery[key];
-      if (level >= 0 && level <= 3) {
-        buckets[level].count++;
+      const raw: number = mastery[key];
+      // 仅接受 0~3 的整数，避免非整数/越界值导致数组越界或错误计数
+      if (typeof raw !== 'number' || !isFinite(raw) || Math.floor(raw) !== raw) {
+        continue;
+      }
+      if (raw >= 0 && raw <= 3) {
+        buckets[raw].count++;
         total++;
       }
     }
@@ -408,10 +433,14 @@ export class ProfileEngine {
   // 只保留最关键的推断结论（约 300~500 字），不展开全部扇区、不发送原始笔记，
   // 相比每次重新统计并注入全量画像，显著减少上下文 token 与重复计算。
   static compact(profile: LearnerProfile): string {
-    let text: string = '【学习者画像 · 本机快照，端侧统计，非云端生成】\n';
-    text = text + '已确认记录 ' + profile.confirmedNoteCount.toString() + ' 条 / 上传资料 ' +
-      profile.materialCount.toString() + ' 份；样本充足：' +
-      (profile.sampleEnough ? '是' : '否（请保守回答）') + '\n';
+    const en: boolean = currentLanguage() === LANG_EN;
+    let text: string = en
+      ? '[Learner Profile · Local snapshot, on-device statistics, not cloud-generated]\n'
+      : '【学习者画像 · 本机快照，端侧统计，非云端生成】\n';
+    text = text + (en ? 'Confirmed records ' : '已确认记录 ') + profile.confirmedNoteCount.toString() +
+      (en ? ' / uploaded materials ' : ' 条 / 上传资料 ') + profile.materialCount.toString() +
+      (en ? '; sample sufficient: ' : ' 份；样本充足：') +
+      (profile.sampleEnough ? (en ? 'yes' : '是') : (en ? 'no (answer conservatively)' : '否（请保守回答）')) + '\n';
     let dominantVark: string = '';
     let dominantCourse: string = '';
     let dominantScene: string = '';
@@ -432,7 +461,7 @@ export class ProfileEngine {
         dominantScene = head;
       } else if (d.key === ProfileDim.TERM) {
         topTerms = d.slices.length > 1
-          ? d.slices[0].label + '、' + d.slices[1].label
+          ? d.slices[0].label + (en ? ', ' : '、') + d.slices[1].label
           : d.slices[0].label;
       } else if (d.key === ProfileDim.WEAK) {
         topWeak = head;
@@ -441,22 +470,26 @@ export class ProfileEngine {
       }
     }
     if (dominantVark.length > 0) {
-      text = text + '学习偏向：' + dominantVark + '【推断值，用户可校准】\n';
+      const varkTag: string = profile.varkOverride.length > 0
+        ? (en ? ' [User calibrated]' : '【用户校准】')
+        : (en ? ' [Inferred; user can calibrate]' : '【推断值，用户可校准】');
+      text = text + (en ? 'Learning preference: ' : '学习偏向：') + dominantVark + varkTag + '\n';
     }
     if (dominantCourse.length > 0) {
-      text = text + '主要课程：' + dominantCourse + '\n';
+      text = text + (en ? 'Main courses: ' : '主要课程：') + dominantCourse + '\n';
     }
     if (dominantScene.length > 0) {
-      text = text + '学习场景：' + dominantScene + '（规划须区分课堂内 / 课下）\n';
+      text = text + (en ? 'Learning scene: ' : '学习场景：') + dominantScene +
+        (en ? ' (plans must separate In Class / After Class)\n' : '（规划须区分课堂内 / 课下）\n');
     }
     if (topTerms.length > 0) {
-      text = text + '高频知识点：' + topTerms + '\n';
+      text = text + (en ? 'Top topics: ' : '高频知识点：') + topTerms + '\n';
     }
     if (topWeak.length > 0) {
-      text = text + '薄弱环节：' + topWeak + '\n';
+      text = text + (en ? 'Weak areas: ' : '薄弱环节：') + topWeak + '\n';
     }
     if (topTime.length > 0) {
-      text = text + '主要学习时段：' + topTime + '\n';
+      text = text + (en ? 'Main study time: ' : '主要学习时段：') + topTime + '\n';
     }
     if (profile.materialCount > 0) {
       let lang: string = '';
@@ -465,14 +498,15 @@ export class ProfileEngine {
           lang = d.slices[0].label + ' ' + Math.round(d.slices[0].ratio * 100).toString() + '%';
         }
       }
-      text = text + '资料偏好：' + (lang.length > 0 ? lang : '暂无统计') + '\n';
+      text = text + (en ? 'Material preference: ' : '资料偏好：') +
+        (lang.length > 0 ? lang : (en ? 'No data yet' : '暂无统计')) + '\n';
     }
     if (profile.varkOverride.length > 0) {
-      text = text + '用户校准偏向：' + profile.varkOverride + '\n';
+      text = text + (en ? 'User-calibrated preference: ' : '用户校准偏向：') + profile.varkOverride + '\n';
     }
     // 硬上限保护
     if (text.length > 700) {
-      text = text.substring(0, 700) + '\n（画像已截断）';
+      text = text.substring(0, 700) + (en ? '\n(Profile truncated)' : '\n（画像已截断）');
     }
     return text;
   }

@@ -19,6 +19,7 @@ const RING_FALLBACK: string = '#FFFFFF';
 @Component
 export struct PieChart {
   @StorageProp('flownote_lang') language: string = 'zh-CN';
+  @StorageProp('flownote_theme_mode') @Watch('onThemeModeChange') themeMode: string = 'system';
   @Prop @Watch('onSlicesChange') slices: ProfileSlice[] = [];
   @Prop centerLabel: string = '';
   @Prop @Watch('onRefreshChange') refreshKey: number = 0;
@@ -62,6 +63,11 @@ export struct PieChart {
   }
 
   onRefreshChange(): void {
+    this.draw();
+  }
+
+  // 外观模式切换后重新解析卡片底色并重绘分隔线/留白
+  onThemeModeChange(): void {
     this.draw();
   }
 

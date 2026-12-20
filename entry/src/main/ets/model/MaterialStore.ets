@@ -88,6 +88,7 @@ export interface OrganizeResult {
   citation: string;
   usedDimensions: string[];
   error: string;
+  cancelled?: boolean;
 }
 
 const KEY_ITEMS: string = 'flownote_materials_json';
@@ -273,14 +274,15 @@ export class MaterialStore {
   }
 
   static remove(id: string): Promise<void> {
-    return MaterialStore.removeMany([id]);
+    return MaterialStore.removeMany([id]).then(() => {});
   }
 
-  // 批量删除资料，并同步清理已保存分类中的失效 itemId
-  static removeMany(ids: string[]): Promise<void> {
+  // 批量删除资料，并同步清理已保存分类中的失效 itemId；所有写操作都检查落盘结果
+  static removeMany(ids: string[]): Promise<boolean> {
     if (ids.length === 0) {
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
       const list: MaterialItem[] = await MaterialStore.all();
       const next: MaterialItem[] = [];
@@ -289,8 +291,9 @@ export class MaterialStore {
           next.push(m);
         }
       }
-      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
+      const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(next));
       // 清理分类中指向已删除资料的 id
+      let catsOk: boolean = true;
       const cats: MaterialCategory[] = await MaterialStore.categories();
       if (cats.length > 0) {
         const nextCats: MaterialCategory[] = [];
@@ -311,11 +314,13 @@ export class MaterialStore {
           }
         }
         if (changed) {
-          await StorageService.putString(KEY_CATEGORIES, JSON.stringify(nextCats));
+          catsOk = await StorageService.putStringChecked(KEY_CATEGORIES, JSON.stringify(nextCats));
         }
       }
-      await MaterialStore.bumpVersion();
-    });
+      const v: number = await MaterialStore.version();
+      const versionOk: boolean = await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
+      ok = itemsOk && catsOk && versionOk;
+    }).then(() => ok);
   }
 
   static clear(): Promise<void> {

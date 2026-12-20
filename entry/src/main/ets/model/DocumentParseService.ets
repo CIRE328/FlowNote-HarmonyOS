@@ -117,6 +117,7 @@ export class DocumentParseService {
     const limit: number = Math.min(pageCount, MAX_OCR_PAGES);
     let ocrText: string = '';
     let okPages: number = 0;
+    let failedPages: number = 0;
     let ocrUnavailable: boolean = false;
     for (let i = 0; i < limit; i++) {
       let page: pdfService.PdfPage | null = null;
@@ -126,13 +127,22 @@ export class DocumentParseService {
         pm = page.getPagePixelMap();
         const recognized: OcrResult = await AICapabilityService.recognizePixelMap(pm);
         if (!recognized.success) {
-          ocrUnavailable = true;
+          // 区分「OCR 引擎不可用」与「单页识别失败」：仅前者提前结束，后者继续处理剩余页
+          failedPages++;
+          if (!AICapabilityService.isOcrAvailable()) {
+            ocrUnavailable = true;
+            break;
+          }
         } else if (recognized.text.trim().length > 0) {
+          // 成功识别的页即使为空也算正常处理，避免被当作能力失败
+          okPages++;
           ocrText += recognized.text.trim() + '\n';
+        } else {
           okPages++;
         }
       } catch (error) {
         // 单页渲染/识别异常：记录后继续其他页
+        failedPages++;
         const e: BusinessError = error as BusinessError;
         console.warn('[FlowNote] pdf ocr page ' + i.toString() + ' failed: ' + e.message);
       } finally {
@@ -143,14 +153,11 @@ export class DocumentParseService {
           try { page.release(); } catch (e) { /* 忽略 */ }
         }
       }
-      if (ocrUnavailable && okPages === 0) {
-        // 首个可渲染页面就提示 OCR 不可用，通常为设备不支持端侧 OCR，直接结束
-        break;
-      }
     }
     if (ocrText.trim().length > 0) {
       let body: string = ocrText.trim();
-      const msg: string = t("PDF 无文字层，已自动 OCR 识别（") + okPages.toString() + t(" 页") +
+      let msg: string = t("PDF 无文字层，已自动 OCR 识别（") + okPages.toString() + t(" 页") +
+        (failedPages > 0 ? t("，") + failedPages.toString() + t(" 页失败已跳过") : '') +
         (pageCount > limit ? t("，仅前 ") + limit.toString() + t(" 页") : '') + '）';
       if (pageCount > limit) {
         body += t("\n…（共 ") + pageCount.toString() + t(" 页，仅识别前 ") + limit.toString() + t(" 页）");

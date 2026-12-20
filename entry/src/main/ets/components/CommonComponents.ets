@@ -181,6 +181,23 @@ export struct NoteCard {
         .alignItems(VerticalAlign.Center)
         .margin({ bottom: Theme.SP_SM })
       }
+      // 非音频附件的文字笔记（如语音转写、手动记录、译文等）也提供端侧朗读入口
+      if (!(this.note.mediaType === MediaType.AUDIO && this.note.mediaUri.length > 0) &&
+        this.note.text.trim().length > 0) {
+        Row() {
+          Button(t("朗读文字"))
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.ACCENT)
+            .backgroundColor(Theme.ACCENT_LIGHT)
+            .height(26)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
+            .onClick(() => { if (this.onSpeak) { this.onSpeak(); } })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ bottom: Theme.SP_SM })
+      }
       if (this.note.mediaType === MediaType.VIDEO && this.note.mediaUri.length > 0) {
         Row() {
           Text(t("视频"))

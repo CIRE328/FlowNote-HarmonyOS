@@ -80,6 +80,7 @@ export class NoteItem {
   mediaType: MediaType = MediaType.NONE;
   editHistory: string = '';   // 修正留痕：每次修正一行
   tags: string = '';          // 端侧 NLP 抽出的术语/实体标签，以 TAG_SEP 分隔
+  doubtAdopted: boolean = false; // 是否曾被用户采纳为 AI 疑点（语言无关标记）
 
   constructor(
     id: string,
@@ -282,6 +283,22 @@ export function formatTime(ms: number): string {
   const mm: string = minutes < 10 ? '0' + minutes.toString() : minutes.toString();
   const ss: string = seconds < 10 ? '0' + seconds.toString() : seconds.toString();
   return mm + ':' + ss;
+}
+
+// 距会话创建的时长格式化（统一精确到分钟）：
+// 不足 1 小时显示「X分钟」，不足 1 天显示「X小时Y分钟」，跨天显示「X天Y小时Z分钟」
+export function formatElapsedMinutes(ms: number): string {
+  const totalMinutes: number = Math.floor(Math.max(0, ms) / 60000);
+  const days: number = Math.floor(totalMinutes / 1440);
+  const hours: number = Math.floor((totalMinutes % 1440) / 60);
+  const minutes: number = totalMinutes % 60;
+  if (days > 0) {
+    return t('{0}天{1}小时{2}分钟', days.toString(), hours.toString(), minutes.toString());
+  }
+  if (hours > 0) {
+    return t('{0}小时{1}分钟', hours.toString(), minutes.toString());
+  }
+  return t('{0}分钟', minutes.toString());
 }
 
 // 当前时刻 HH:mm:ss，用于修正留痕

@@ -47,6 +47,8 @@ export struct ProfilePage {
   @State answerStage: string = '';
   @State feedbackText: string = '';
   @State feedbackDone: boolean = false;
+  @State profileBusy: boolean = false;
+  @State feedbackBusy: boolean = false;
   @State lastDims: string[] = [];
   @State useSkills: boolean = true;
   // 问答请求序号：仅最新一次发起的结果允许写回界面
@@ -157,15 +159,53 @@ export struct ProfilePage {
 
   // 用户校准 VARK（推断值可修正）
   private async calibrate(vark: string): Promise<void> {
-    await LearnerProfileStore.saveOverrideWithVersion(vark);
-    await this.reload();
-    promptAction.showToast({ message: t("已校准学习偏向：") + vark, duration: 1800 });
+    if (this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
+    try {
+      await LearnerProfileStore.saveOverrideWithVersion(vark);
+      await this.reload();
+      promptAction.showToast({ message: t("已校准学习偏向：") + vark, duration: 1800 });
+    } catch (error) {
+      promptAction.showToast({ message: t("校准失败，请重试"), duration: 1800 });
+    } finally {
+      this.profileBusy = false;
+    }
+  }
+
+  private confirmResetProfile(): void {
+    AlertDialog.show({
+      title: t("重置校准"),
+      message: t("将清除学习偏向校准与全部画像反馈并重新统计，确定重置吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("重置"),
+        fontColor: Theme.DANGER,
+        action: () => { this.resetProfile(); }
+      }
+    });
   }
 
   private async resetProfile(): Promise<void> {
-    await LearnerProfileStore.reset();
-    await this.reload();
-    promptAction.showToast({ message: t("已重置画像校准与反馈"), duration: 1800 });
+    if (this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
+    try {
+      await LearnerProfileStore.reset();
+      await this.reload();
+      promptAction.showToast({ message: t("已重置画像校准与反馈"), duration: 1800 });
+    } catch (error) {
+      promptAction.showToast({ message: t("重置失败，请重试"), duration: 1800 });
+    } finally {
+      this.profileBusy = false;
+    }
   }
 
   // 学习规划问答：PromptBuilder 注入画像 → 云端生成；可选走 SkillOrchestrator 让云端调用端侧技能
@@ -305,13 +345,24 @@ export struct ProfilePage {
       promptAction.showToast({ message: t("本次回答已反馈"), duration: 1500 });
       return;
     }
-    this.feedbackDone = true;
-    for (const key of this.lastDims) {
-      await LearnerProfileStore.recordFeedback(key, useful);
+    if (this.feedbackBusy) {
+      return;
     }
-    this.feedbackText = useful ? t("已记录：该建议有用，相关维度权重上调") :
-      t("已记录：该建议无用，相关维度权重下调");
-    await this.reload();
+    this.feedbackBusy = true;
+    try {
+      for (const key of this.lastDims) {
+        await LearnerProfileStore.recordFeedback(key, useful);
+      }
+      // 全部写入成功后才标记已反馈，避免保存失败时无法重试
+      this.feedbackDone = true;
+      this.feedbackText = useful ? t("已记录：该建议有用，相关维度权重上调") :
+        t("已记录：该建议无用，相关维度权重下调");
+      await this.reload();
+    } catch (error) {
+      promptAction.showToast({ message: t("反馈记录失败，请重试"), duration: 1800 });
+    } finally {
+      this.feedbackBusy = false;
+    }
   }
 
   build() {
@@ -374,7 +425,7 @@ export struct ProfilePage {
               .backgroundColor(Theme.CARD)
               .border({ width: 1, color: Theme.DIVIDER })
               .borderRadius(Theme.RADIUS_MD)
-              .onClick(() => { this.resetProfile(); })
+              .onClick(() => { this.confirmResetProfile(); })
           }
           .width('100%')
           .margin({ top: Theme.SP_MD })

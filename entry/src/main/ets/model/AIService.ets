@@ -14,6 +14,7 @@
 
 import { NoteItem, VerifyState, ReviewCard, CardKind, TAG_SEP } from './DataModels';
 import { NlpService, NlpAnalysis } from './NlpService';
+import { t } from './I18nService';
 
 export class AIService {
 
@@ -88,16 +89,41 @@ export class AIService {
       if (cloze.length > 0) {
         return cloze;
       }
-      return '请对比「' + terms[0] + '」与「' + terms[1] + '」的含义、作用与联系。';
+      return t('请对比「{0}」与「{1}」的含义、作用与联系。', terms[0], terms[1]);
     }
     if (terms.length === 1) {
       const term: string = terms[0];
-      if (note.text.indexOf('是指') >= 0 || note.text.indexOf('定义') >= 0) {
-        return `请解释「${term}」的含义`;
+      if (AIService.isDefinitionSentence(note.text)) {
+        return t('请解释「{0}」的含义', term);
       }
-      return `请说明「${term}」在这条笔记中的作用`;
+      return t('请说明「{0}」在这条笔记中的作用', term);
     }
     return AIService.fallbackQuestion(note.text);
+  }
+
+  // 中英文「定义/释义」句式判断（用于区分「解释含义」与「说明作用」）
+  private static isDefinitionSentence(text: string): boolean {
+    const lower: string = text.toLowerCase();
+    return text.indexOf('是指') >= 0 || text.indexOf('定义') >= 0 ||
+      lower.indexOf('refers to') >= 0 || lower.indexOf('is defined as') >= 0 ||
+      lower.indexOf('defined as') >= 0 || lower.indexOf(' means ') >= 0 ||
+      lower.indexOf('definition') >= 0;
+  }
+
+  // 去掉定义句式标记词，得到待简述的术语短语
+  private static stripDefinitionMarker(text: string): string {
+    let out: string = text.replace('是指', '');
+    const lower: string = out.toLowerCase();
+    const markers: string[] = [' refers to', ' is defined as', ' defined as', ' means'];
+    for (const marker of markers) {
+      const pos: number = lower.indexOf(marker);
+      if (pos >= 0) {
+        const end: number = pos + marker.length;
+        out = out.substring(0, pos) + out.substring(end);
+        break;
+      }
+    }
+    return out.trim();
   }
 
   // 多术语挖空：将原文中前两个术语替换为「____」；无法替换两个或文本过长时返回空串（走对比提问）
@@ -125,13 +151,13 @@ export class AIService {
     if (blanked.length > 120) {
       blanked = blanked.substring(0, 120) + '…';
     }
-    return '请补全下列笔记中的空缺术语：' + blanked;
+    return t('请补全下列笔记中的空缺术语：') + blanked;
   }
 
-  // 规则：取第一句作为考点提问（无术语时的降级方案）
+  // 规则：取第一句作为考点提问（无术语时的降级方案；中英文句式均支持）
   private static fallbackQuestion(text: string): string {
     let first: string = text;
-    const separators: string[] = ['。', '，', '；', ' ', '\n'];
+    const separators: string[] = ['。', '，', '；', '.', ',', ';', ' ', '\n'];
     for (const sep of separators) {
       const pos: number = text.indexOf(sep);
       if (pos > 4) {
@@ -139,9 +165,9 @@ export class AIService {
         break;
       }
     }
-    if (first.indexOf('是指') >= 0) {
-      return '请简述：' + first.replace('是指', '') + ' 的含义';
+    if (AIService.isDefinitionSentence(first)) {
+      return t('请简述：{0} 的含义', AIService.stripDefinitionMarker(first));
     }
-    return '请复述并解释：' + first;
+    return t('请复述并解释：') + first;
   }
 }

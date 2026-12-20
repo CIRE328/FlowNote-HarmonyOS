@@ -10,6 +10,7 @@
 // 【用户可控】可强制刷新、可清除快照；清除后下次调用自动重建。
 
 import { StudySession } from './DataModels';
+import { currentLanguage } from './I18nService';
 import { StorageService } from './StorageService';
 import { LearnerProfile } from './LearnerProfile';
 import { LearnerProfileStore } from './LearnerProfile';
@@ -34,9 +35,11 @@ export class ProfileSnapshotStore {
     const m: number = await MaterialStore.version();
     const k: number = await LearnerProfileStore.calVersion();
     const r: string = await StorageService.getString('review_mastery', '');
+    // 界面语言变化会改变画像标签与 compact 文本，纳入签名避免返回旧语言快照
+    const langMarker: string = currentLanguage();
     // 掌握度没有独立版本号：直接把内容纳入签名，
     // 避免「值变化但 JSON 长度不变」时漏掉重算（如 level 0→1 长度相同）
-    return c.toString() + '-' + m.toString() + '-' + k.toString() + '-' + r;
+    return c.toString() + '-' + m.toString() + '-' + k.toString() + '-' + r + '-' + langMarker;
   }
 
   // 读取本地快照（不重算）；不存在返回 null
@@ -89,8 +92,9 @@ export class ProfileSnapshotStore {
     };
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_SNAPSHOT, '');
-    await StorageService.putString(KEY_SIGNATURE, '');
+  static async clear(): Promise<boolean> {
+    const snapshotOk: boolean = await StorageService.putStringChecked(KEY_SNAPSHOT, '');
+    const signatureOk: boolean = await StorageService.putStringChecked(KEY_SIGNATURE, '');
+    return snapshotOk && signatureOk;
   }
 }

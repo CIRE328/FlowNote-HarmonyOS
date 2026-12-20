@@ -61,6 +61,7 @@ export struct NotesPage {
   private tts: TtsReader = new TtsReader();
   private audioPlayer: AudioFilePlayer = new AudioFilePlayer();
   private scroller: Scroller = new Scroller();
+  private scrollTimer: number = -1;
 
   aboutToAppear(): void {
     this.loadConfirmed();
@@ -74,6 +75,10 @@ export struct NotesPage {
     this.tts.shutdown();
     this.audioPlayer.stop();
     CloudLLMService.cancel('doubt-discover');
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = -1;
+    }
   }
 
   // 读取已入库 id，供卡片显示「已入库」状态
@@ -97,7 +102,12 @@ export struct NotesPage {
       return;
     }
     const target: number = this.pendingScroll;
-    setTimeout(() => {
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = -1;
+    }
+    this.scrollTimer = setTimeout(() => {
+      this.scrollTimer = -1;
       this.scroller.scrollTo({ xOffset: 0, yOffset: target, animation: { duration: 200 } });
       AppStorage.setOrCreate('flownote_pending_scroll', 0);
     }, 120);
@@ -126,23 +136,43 @@ export struct NotesPage {
       return;
     }
     this.confirmBusy = true;
+    const prevVerify: VerifyState = note.verify;
+    const prevTags: string = note.tags;
+    let stored: boolean = false;
     try {
       const session: StudySession = this.currentSession();
       // 静默补齐术语标签（仅在入库时做，服务画像的知识点维度）
       if (!note.hasTags()) {
         await AIService.enrichTags([note], session.createdAt + note.timestamp);
       }
-      note.verify = VerifyState.CONFIRMED;
+      // 先保持原校验状态写入记录库（便于记录曾为疑点证据），全部成功后再切换为已核对
       await ConfirmedNoteStore.put(note, session.id, session.course,
         session.scene, session.createdAt);
+      stored = true;
+      note.verify = VerifyState.CONFIRMED;
       await MaterialStore.ensureFromNote(note, session.course, session.scene);
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        throw new Error('save sessions failed');
+      }
       this.sessions = [...this.sessions];
-      await StorageService.saveSessions(this.sessions);
       await this.loadConfirmed();
       // 画像数据源变化 → 重算并落盘，下次云端调用读取的就是更新后的画像
       await ProfileSnapshotStore.refresh(this.sessions);
       promptAction.showToast({ message: t("已确认并入库，画像已更新"), duration: 2000 });
     } catch (error) {
+      // 失败回滚内存状态与已写入的入库记录，避免界面显示已入库但实际未保存
+      note.verify = prevVerify;
+      note.tags = prevTags;
+      if (stored) {
+        try {
+          await ConfirmedNoteStore.remove(note.id);
+          await MaterialStore.remove(note.id);
+        } catch (rollbackError) {
+          console.warn('[FlowNote] confirm rollback failed');
+        }
+      }
+      this.sessions = [...this.sessions];
       promptAction.showToast({ message: t("入库失败，请重试"), duration: 2000 });
     } finally {
       this.confirmBusy = false;
@@ -166,10 +196,27 @@ export struct NotesPage {
       return;
     }
     this.correctionBusy = true;
+    let target: NoteItem | null = null;
+    let prevText: string = '';
+    let prevOriginal: string = '';
+    let prevVerify: VerifyState = VerifyState.UNCHECKED;
+    let prevHistory: string = '';
+    let prevConfidence: number = 1;
+    let prevTags: string = '';
+    let stored: boolean = false;
     try {
       const session: StudySession = this.currentSession();
       for (const note of session.notes) {
         if (note.id === this.correctionTarget) {
+          target = note;
+          prevText = note.text;
+          prevOriginal = note.originalText;
+          prevVerify = note.verify;
+          prevHistory = note.editHistory;
+          prevConfidence = note.confidence;
+          prevTags = note.tags;
+          const keepVerify: VerifyState = note.verify;
+          const wasDoubt: boolean = keepVerify === VerifyState.DOUBT;
           note.applyCorrection(trimmed);
           // 内容未变时 applyCorrection 不会改状态，这里补成已核对，避免"已入库但未核对"
           if (note.verify !== VerifyState.CORRECTED) {
@@ -179,18 +226,46 @@ export struct NotesPage {
           if (!note.hasTags()) {
             await AIService.enrichTags([note], session.createdAt + note.timestamp);
           }
+          // 若原为疑点，保留疑点证据供入库记录使用
+          if (wasDoubt) {
+            note.verify = VerifyState.DOUBT;
+          }
           await ConfirmedNoteStore.put(note, session.id, session.course,
             session.scene, session.createdAt);
+          stored = true;
+          note.verify = VerifyState.CORRECTED;
           await MaterialStore.ensureFromNote(note, session.course, session.scene);
           break;
         }
       }
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        throw new Error('save sessions failed');
+      }
       this.showCorrection = false;
       this.sessions = [...this.sessions];
-      await StorageService.saveSessions(this.sessions);
       await this.loadConfirmed();
       await ProfileSnapshotStore.refresh(this.sessions);
       promptAction.showToast({ message: t("修正已保存并入库，画像已更新"), duration: 2000 });
+    } catch (error) {
+      if (target !== null) {
+        target.text = prevText;
+        target.originalText = prevOriginal;
+        target.verify = prevVerify;
+        target.editHistory = prevHistory;
+        target.confidence = prevConfidence;
+        target.tags = prevTags;
+        if (stored) {
+          try {
+            await ConfirmedNoteStore.remove(target.id);
+            await MaterialStore.remove(target.id);
+          } catch (rollbackError) {
+            console.warn('[FlowNote] correction rollback failed');
+          }
+        }
+      }
+      this.sessions = [...this.sessions];
+      promptAction.showToast({ message: t("保存修正失败，请重试"), duration: 2200 });
     } finally {
       this.correctionBusy = false;
     }
@@ -280,7 +355,7 @@ export struct NotesPage {
       CloudLLMService.resetCancel('doubt-discover');
       const result: DoubtResult = await DoubtDiscoveryService.discover(note, this.sessions, config,
         'doubt-discover');
-      if (result.error === '请求已取消') {
+      if (result.cancelled === true) {
         return;
       }
       this.doubtResult = result;

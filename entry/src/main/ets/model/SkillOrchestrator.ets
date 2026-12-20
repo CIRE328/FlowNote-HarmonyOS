@@ -14,6 +14,7 @@
 import { CloudLLMService, LLMMessage, LLMToolCall, LLMResult } from './CloudLLMService';
 import { LLMConfig, LLMConfigService } from './LLMConfigService';
 import { EdgeSkillRegistry, SkillExecutor, SkillContext, SkillRunResult, SkillCall } from './EdgeSkill';
+import { t } from './I18nService';
 
 const MAX_TOOL_ROUNDS: number = 3;
 // 仅当 400 报错与 tool/function 能力不支持相关时才自动降级重试
@@ -49,12 +50,12 @@ export class SkillOrchestrator {
   static async run(systemPrompt: string, userText: string, config: LLMConfig,
                    ctx: SkillContext, options?: SkillRunOptions): Promise<SkillRunResult> {
     if (!config.enabled) {
-      return SkillOrchestrator.failed('云端大模型已关闭，可在「大模型」设置中开启', true);
+      return SkillOrchestrator.failed(t('云端大模型已关闭，可在「大模型」设置中开启'), true);
     }
     if (!LLMConfigService.isFeatureEnabled(config, 'profileQA')) {
       const reason: string = !LLMConfigService.ready(config)
-        ? '云端配置不完整，请在「大模型」设置中补全'
-        : '画像问答与技能编排已在「详细功能设置」中关闭';
+        ? t('云端配置不完整，请在「大模型」设置中补全')
+        : t('画像问答与技能编排已在「详细功能设置」中关闭');
       return SkillOrchestrator.failed(reason, true);
     }
 
@@ -85,14 +86,14 @@ export class SkillOrchestrator {
       ? options.cancelKey : '';
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
-        return SkillOrchestrator.failed('请求已取消', degraded);
+        return SkillOrchestrator.failed(t('请求已取消'), degraded);
       }
       const isLast: boolean = round === MAX_TOOL_ROUNDS;
       if (isLast) {
         // 最后一轮不再传 tools，保留技能清单供模型理解已执行技能
         withSkills();
       }
-      progress('正在请求云端决策（第 ' + (round + 1).toString() + ' 轮）…');
+      progress(t('正在请求云端决策（第 {0} 轮）…', (round + 1).toString()));
       let result: LLMResult = await CloudLLMService.chat(
         messages, config, false, isLast ? [] : tools, cancelKey
       );
@@ -102,7 +103,7 @@ export class SkillOrchestrator {
         SkillOrchestrator.isToolUnsupportedError(result.error)) {
         degraded = true;
         withSkills();
-        progress('模型不支持工具调用，正在降级为纯文本回答…');
+        progress(t('模型不支持工具调用，正在降级为纯文本回答…'));
         result = await CloudLLMService.chat(messages, config, false, [], cancelKey);
       }
       if (!result.ok) {
@@ -114,8 +115,8 @@ export class SkillOrchestrator {
         let answer: string = result.content;
         // 边界保护：模型只返回工具调用、未给出文字总结时，不显示空白回答
         if (answer.length === 0 && calledSkills.length > 0) {
-          answer = '云端在工具调用轮次内未返回文字总结。本次已在设备端执行技能：' +
-            calledSkills.join('、') + '。可关闭「端侧技能辅助」后重试。';
+          answer = t('云端在工具调用轮次内未返回文字总结。本次已在设备端执行技能：{0}。可关闭「端侧技能辅助」后重试。',
+            calledSkills.join(t('、')));
         }
         return {
           ok: true,
@@ -147,10 +148,10 @@ export class SkillOrchestrator {
             allowed = await options.confirmSideEffect(call.name, title);
           }
           if (!allowed) {
-            skillNotes.push('用户未允许执行「' + title + '」');
+            skillNotes.push(t('用户未允许执行「{0}」', title));
             const denied: LLMMessage = {
               role: 'tool',
-              content: '用户已拒绝或未确认执行该有副作用的端侧技能：' + call.name + '，请勿假设已执行。',
+              content: t('用户已拒绝或未确认执行该有副作用的端侧技能：{0}，请勿假设已执行。', call.name),
               tool_call_id: call.id,
               name: call.name
             };
@@ -158,13 +159,24 @@ export class SkillOrchestrator {
             continue;
           }
         }
-        progress('正在调用' + title + '…');
-        const exec = await SkillExecutor.execute(call, ctx);
+        progress(t('正在调用{0}…', title));
+        let execContent: string = '';
+        let execNote: string = '';
+        try {
+          const exec = await SkillExecutor.execute(call, ctx);
+          execContent = exec.content;
+          execNote = exec.note;
+        } catch (error) {
+          // 单个技能异常不应中断整轮编排，按失败结果回传并继续执行其余技能
+          execContent = t('端侧技能执行异常：{0}', call.name);
+          execNote = t('执行异常');
+          console.warn('[FlowNote] skill execute failed: ' + call.name);
+        }
         calledSkills.push(call.name);
-        skillNotes.push(exec.note);
+        skillNotes.push(execNote);
         const toolMessage: LLMMessage = {
           role: 'tool',
-          content: exec.content,
+          content: execContent,
           tool_call_id: call.id,
           name: call.name
         };
@@ -173,7 +185,7 @@ export class SkillOrchestrator {
       // 继续下一轮，让云端基于端侧结果生成回答
     }
 
-    return SkillOrchestrator.failed('工具调用轮次超限，已停止', degraded);
+    return SkillOrchestrator.failed(t('工具调用轮次超限，已停止'), degraded);
   }
 
   private static toCall(toolCall: LLMToolCall): SkillCall {

@@ -15,7 +15,7 @@ import { promptAction } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
 
-const APP_VERSION: string = '1.6.0';
+const APP_VERSION: string = '1.7.0';
 
 // ============ 提示：三句话上手 ============
 @Component
@@ -141,7 +141,7 @@ export struct SettingsPanel {
         title: t("清除所有信息"),
         message: t("将清空本机全部数据：所有笔记与已确认入库记录、接力记录、复习进度、") +
           t("学习者画像与快照、资料库、目标与计划、云端大模型与检索配置及密钥、设备校正设置。") +
-          t("清除后不可恢复，是否继续？"),
+          t("清除成功后程序会自动重启，是否继续？"),
         buttons: [
           { text: t("取消"), color: Theme.TEXT_SECONDARY },
           { text: t("确认清除"), color: Theme.DANGER }
@@ -158,7 +158,8 @@ export struct SettingsPanel {
         this.themeMode = ThemeModeService.SYSTEM;
         ThemeModeService.apply(ThemeModeService.SYSTEM, getContext(this) as common.UIAbilityContext);
         this.resetRuntimeState();
-        promptAction.showToast({ message: t("已清除本机所有信息"), duration: 2200 });
+        // 清除成功后重启应用，避免界面停留在旧语言/旧状态
+        await this.restartApplication();
       } else {
         promptAction.showToast({ message: t("清除失败，请稍后重试"), duration: 2000 });
       }
@@ -280,6 +281,10 @@ export struct SettingsPanel {
 
   private async applyLanguageAndRestart(lang: string): Promise<void> {
     await I18nService.save(lang);
+    await this.restartApplication();
+  }
+
+  private async restartApplication(): Promise<void> {
     const ctx = getContext(this) as common.UIAbilityContext;
     const want: Want = {
       bundleName: ctx.abilityInfo.bundleName,
@@ -689,9 +694,7 @@ export struct HelpPanel {
           t("资料 TF-IDF 聚簇与抽取式摘要、导入音频端侧离线转写（writeAudio 喂流）。\n\n") +
           t("云端大模型（用户自行配置）：学习规划问答、疑点推理、资料整理、目标计划与外文摘要，") +
           t("所有云端输出均标注「云端生成」。\n\n") +
-          t("首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），") +
-          t("其中术语标签为人工预置，并非端侧 NLP 真实输出。会话、修正历史、接力包、掌握度、") +
-          t("画像快照、已确认记录、资料库、目标与计划等均保存在本机；") +
+          t("会话、修正历史、接力包、掌握度、画像快照、已确认记录、资料库、目标与计划等均保存在本机；") +
           t("云端只接收紧凑画像、用户主动选择的那一条记录文本、资料标题与摘录及可选的检索关键词。\n\n") +
           t("「设置」中两档清除均需二次确认且只作用于本机：「清除所有信息」清空全部数据；") +
           t("「删除笔记、接力与复习进度」只清学习过程数据，保留资料、目标、画像校准与配置。")

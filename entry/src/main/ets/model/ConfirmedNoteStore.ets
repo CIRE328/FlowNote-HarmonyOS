@@ -86,10 +86,9 @@ export class ConfirmedNoteStore {
       tags: note.tags,
       confidence: note.confidence,
       corrected: note.hasHistory(),
-      // 疑点采纳会在 editHistory 留痕；用户随后确认入库时 verify 已变 CONFIRMED，
-      // 因此用留痕判定「曾被 AI 标为疑点」，避免该证据丢失
-      hadDoubt: note.verify === VerifyState.DOUBT ||
-        note.editHistory.indexOf(t("【AI 疑点")) >= 0,
+      // 疑点采纳会写入语言无关标记 doubtAdopted 并在 editHistory 留痕；
+      // 用户随后确认入库时 verify 已变 CONFIRMED，仍可据此保留「曾标为疑点」的证据。
+      hadDoubt: note.verify === VerifyState.DOUBT || note.doubtAdopted,
       createdAt: sessionCreatedAt + note.timestamp,
       confirmedAt: Date.now(),
       textExcerpt: excerpt
@@ -133,11 +132,14 @@ export class ConfirmedNoteStore {
     });
   }
 
-  static clear(): Promise<void> {
+  static clear(): Promise<boolean> {
+    let ok: boolean = false;
     return ConfirmedNoteStore.enqueue(async () => {
-      await StorageService.putString(KEY_DB, '');
-      await ConfirmedNoteStore.bumpVersion();
-    });
+      const dbOk: boolean = await StorageService.putStringChecked(KEY_DB, '');
+      const v: number = await ConfirmedNoteStore.version();
+      const verOk: boolean = await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
+      ok = dbOk && verOk;
+    }).then(() => ok);
   }
 
   // 接力/接续后补齐衍生数据：源端已确认的笔记在目标端补写入已确认记录与资料库

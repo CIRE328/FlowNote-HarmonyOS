@@ -610,13 +610,16 @@ export class DeviceService {
     if (!granted) {
       return null;
     }
+    let file: fileIo.File | null = null;
+    let recorder: media.AVRecorder | null = null;
+    let filePath: string = '';
     try {
       // 在应用沙箱创建录音文件
       const fileName: string = 'rec_' + Date.now().toString() + '.m4a';
-      const filePath: string = context.filesDir + '/' + fileName;
-      const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+      filePath = context.filesDir + '/' + fileName;
+      file = fileIo.openSync(filePath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
 
-      const recorder: media.AVRecorder = await media.createAVRecorder();
+      recorder = await media.createAVRecorder();
       const config: media.AVRecorderConfig = {
         audioSourceType: media.AudioSourceType.AUDIO_SOURCE_TYPE_MIC,
         url: 'fd://' + file.fd,
@@ -634,6 +637,24 @@ export class DeviceService {
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] start recording failed: ${err.code}, ${err.message}`);
+      // 失败路径必须释放已创建的 recorder、文件句柄并清理残留录音文件
+      if (recorder !== null) {
+        try {
+          await recorder.release();
+        } catch (releaseError) {
+          // 忽略释放异常
+        }
+      }
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (closeError) {
+          // 忽略关闭异常
+        }
+      }
+      if (filePath.length > 0) {
+        DeviceService.removeSandboxFile(filePath);
+      }
       return null;
     }
   }
@@ -760,7 +781,7 @@ export class DeviceService {
     }
   }
 
-  // 删除应用沙箱内的媒体文件：仅当路径确实位于本应用 filesDir 下时才删除
+  // 删除应用沙箱内的媒体文件：仅当路径确实位于本应用 filesDir 直接子文件时删除
   static removeSandboxMedia(uri: string, filesDir: string): void {
     if (uri.length === 0 || filesDir.length === 0) {
       return;
@@ -769,10 +790,31 @@ export class DeviceService {
     if (path.startsWith('file://')) {
       path = path.substring('file://'.length);
     }
-    const prefix: string = filesDir.endsWith('/') ? filesDir : filesDir + '/';
-    if (path.startsWith(prefix)) {
-      DeviceService.removeSandboxFile(path);
+    // 拒绝路径穿越与控制字符：先做词法规范化校验，再确认是 filesDir 的直接子文件
+    if (path.indexOf('..') >= 0 || path.indexOf('\\') >= 0 || path.indexOf('\0') >= 0) {
+      return;
     }
+    let baseDir: string = filesDir;
+    while (baseDir.length > 1 && baseDir.endsWith('/')) {
+      baseDir = baseDir.substring(0, baseDir.length - 1);
+    }
+    const prefix: string = baseDir + '/';
+    if (!path.startsWith(prefix)) {
+      return;
+    }
+    const relative: string = path.substring(prefix.length);
+    // 仅允许 filesDir 下的一级文件名（禁止子目录、空名、当前目录/上级目录）
+    if (relative.length === 0 || relative === '.' || relative === '..') {
+      return;
+    }
+    for (let i = 0; i < relative.length; i++) {
+      const ch: string = relative.charAt(i);
+      if (ch === '/' || ch === '\\') {
+        return;
+      }
+    }
+    const targetPath: string = prefix + relative;
+    DeviceService.removeSandboxFile(targetPath);
   }
 
   // 批量清理媒体文件（笔记删除、数据清除时调用）

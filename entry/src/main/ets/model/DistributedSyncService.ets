@@ -39,6 +39,8 @@ export class DistributedSyncService {
   private static currentObject: distributedDataObject.DataObject | null = null;
   private static currentSessionId: string = '';
   private static subscribers: Map<string, SubscriberEntry> = new Map();
+  // 同一 sessionId 的并发订阅请求复用同一个在途 Promise，避免相互覆盖
+  private static pendingSubscribes: Map<string, Promise<boolean>> = new Map();
 
   // 同步检查是否已获得分布式数据同步权限（不弹窗）
   static hasPermission(context: common.Context): boolean {
@@ -71,8 +73,20 @@ export class DistributedSyncService {
 
   // 释放发布端共享对象（重复发布前调用，避免旧对象残留占用同步资源）
   static releasePublisher(): void {
+    const oldObject: distributedDataObject.DataObject | null = DistributedSyncService.currentObject;
     DistributedSyncService.currentObject = null;
     DistributedSyncService.currentSessionId = '';
+    if (oldObject !== null) {
+      // 退出分布式会话并释放共享对象（空 sessionId 表示离开组网）
+      try {
+        oldObject.setSessionId('').catch((err: BusinessError) => {
+          console.warn(`[FlowNote] datasync exit publish session failed: ${err.code}, ${err.message}`);
+        });
+      } catch (error) {
+        const e = error as BusinessError;
+        console.warn(`[FlowNote] datasync exit publish session exception: ${e.code}`);
+      }
+    }
   }
 
   // 发布（异步等待组网就绪）：创建共享对象并返回 sessionId；失败返回空串（调用方降级为本地恢复）
@@ -133,20 +147,43 @@ export class DistributedSyncService {
     if (sessionId.length === 0) {
       return false;
     }
+    const pending: Promise<boolean> | undefined = DistributedSyncService.pendingSubscribes.get(sessionId);
+    if (pending !== undefined) {
+      return await pending;
+    }
+    const task: Promise<boolean> = DistributedSyncService.doSubscribe(context, sessionId, onPayload);
+    DistributedSyncService.pendingSubscribes.set(sessionId, task);
+    try {
+      return await task;
+    } finally {
+      if (DistributedSyncService.pendingSubscribes.get(sessionId) === task) {
+        DistributedSyncService.pendingSubscribes.delete(sessionId);
+      }
+    }
+  }
+
+  private static async doSubscribe(
+    context: common.UIAbilityContext,
+    sessionId: string,
+    onPayload: (payload: string) => void
+  ): Promise<boolean> {
     const granted: boolean = await DistributedSyncService.ensurePermission(context);
     if (!granted) {
       return false;
     }
     // 同一 sessionId 重复订阅时先释放旧句柄
     DistributedSyncService.unsubscribe(sessionId);
+    let obj: distributedDataObject.DataObject | null = null;
+    let listener: ((sessionId: string, fields: Array<string>) => void) | null = null;
     try {
       const src = new SyncPayload();
-      const obj = distributedDataObject.create(context, src);
-      const listener = (sid: string, fields: Array<string>): void => {
+      obj = distributedDataObject.create(context, src);
+      const boundObj: distributedDataObject.DataObject = obj;
+      listener = (sid: string, fields: Array<string>): void => {
         // 远端同步结果写入 DataObject，需从共享对象读取最新字段，本地 src 不会自动更新
         let payload: string = '';
         try {
-          const remoteValue: Object | undefined = obj['payload'];
+          const remoteValue: Object | undefined = boundObj['payload'];
           if (typeof remoteValue === 'string') {
             payload = remoteValue;
           }
@@ -160,13 +197,31 @@ export class DistributedSyncService {
           onPayload(payload);
         }
       };
-      obj.on('change', listener);
+      // 先加入会话，成功后再注册监听，避免 setSessionId 失败时监听器残留
       await obj.setSessionId(sessionId);
+      obj.on('change', listener);
       DistributedSyncService.subscribers.set(sessionId, new SubscriberEntry(obj, listener));
       return true;
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] datasync subscribe failed: ${e.code}, ${e.message}`);
+      // 失败回滚：注销可能已注册的监听并退出会话
+      if (obj !== null) {
+        if (listener !== null) {
+          try {
+            obj.off('change', listener);
+          } catch (offError) {
+            // 忽略注销异常
+          }
+        }
+        try {
+          obj.setSessionId('').catch((exitErr: BusinessError) => {
+            console.warn(`[FlowNote] datasync exit failed session failed: ${exitErr.code}`);
+          });
+        } catch (exitError) {
+          // 忽略退出异常
+        }
+      }
       return false;
     }
   }
@@ -182,6 +237,13 @@ export class DistributedSyncService {
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] datasync off change failed: ${e.code}`);
+    }
+    try {
+      entry.object.setSessionId('').catch((err: BusinessError) => {
+        console.warn(`[FlowNote] datasync exit subscribe session failed: ${err.code}`);
+      });
+    } catch (error) {
+      // 忽略退出异常
     }
     DistributedSyncService.subscribers.delete(sessionId);
   }

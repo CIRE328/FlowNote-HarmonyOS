@@ -113,7 +113,8 @@ export class MaterialOrganizeService {
     const search: WebSearchOutcome = await WebSearchService.search(query, isCancelled);
     if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
       const canceled: OrganizeResult = emptyOrganizeResult();
-      canceled.error = '请求已取消';
+      canceled.error = t('请求已取消');
+      canceled.cancelled = true;
       return canceled;
     }
     const webContext: string = WebSearchService.toContext(search);
@@ -123,9 +124,11 @@ export class MaterialOrganizeService {
       bundle.messages, config, true, [], cancelKey
     );
     if (cancelKey.length > 0 &&
-      (CloudLLMService.isCancelled(cancelKey) || (!result.ok && result.error === '请求已取消'))) {
+      (CloudLLMService.isCancelled(cancelKey) ||
+        (result.cancelled === true) || (!result.ok && result.error === t('请求已取消')))) {
       const canceled: OrganizeResult = emptyOrganizeResult();
-      canceled.error = '请求已取消';
+      canceled.error = t('请求已取消');
+      canceled.cancelled = true;
       return canceled;
     }
     if (!result.ok) {
@@ -696,10 +699,11 @@ export class MaterialOrganizeService {
       }
       result.categories.push({ name: name, itemIds: validIds, reason: catReason });
     }
+    const otherName: string = t('其他资料');
     if (overflowIds.length > 0) {
       let merged: boolean = false;
       for (const c of result.categories) {
-        if (c.name === '其他资料') {
+        if (c.name === otherName || c.name === '其他资料') {
           for (const id of overflowIds) {
             if (c.itemIds.indexOf(id) < 0) {
               c.itemIds.push(id);
@@ -709,12 +713,23 @@ export class MaterialOrganizeService {
           break;
         }
       }
-      if (!merged) {
+      if (!merged && result.categories.length < 6) {
         result.categories.push({
-          name: '其他资料',
+          name: otherName,
           itemIds: overflowIds,
           reason: t('超出 6 个分类上限，按端侧聚簇结果并入「其他资料」')
         });
+        merged = true;
+      }
+      if (!merged && result.categories.length > 0) {
+        // 已有 6 个分类时不再新增第 7 类，将溢出资料并入最后一个分类，保证总分类数 <= 6
+        const last = result.categories[result.categories.length - 1];
+        for (const id of overflowIds) {
+          if (last.itemIds.indexOf(id) < 0) {
+            last.itemIds.push(id);
+          }
+        }
+        last.reason = last.reason + t('；另有超出上限的资料并入本类');
       }
     }
 

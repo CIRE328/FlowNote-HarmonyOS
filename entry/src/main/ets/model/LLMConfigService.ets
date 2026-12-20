@@ -124,6 +124,7 @@ export class LLMConfigService {
   static async save(config: LLMConfig): Promise<boolean> {
     // 先保存密钥，失败则整体不写入，避免出现"配置已保存但密钥丢失"的假成功
     const key: string = config.apiKey.trim();
+    const previousKey: string = await SecretStore.get(SECRET_ALIAS_LLM_KEY);
     const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_LLM_KEY, key);
     if (!keyOk) {
       return false;
@@ -138,7 +139,12 @@ export class LLMConfigService {
       maxTokens: config.maxTokens,
       features: config.features
     };
-    await StorageService.putString(KEY_LLM_CONFIG, JSON.stringify(safe));
+    const saved: boolean = await StorageService.putStringChecked(KEY_LLM_CONFIG, JSON.stringify(safe));
+    if (!saved) {
+      // 配置落盘失败时回滚已写入的密钥，避免只改了一半
+      await SecretStore.put(SECRET_ALIAS_LLM_KEY, previousKey);
+      return false;
+    }
     return true;
   }
 

@@ -46,6 +46,7 @@ export interface DoubtResult {
   usedDimensions: string[];
   degraded: boolean;
   error: string;
+  cancelled?: boolean;
 }
 
 // 云端返回的结构（字段可能缺失，逐项校验）
@@ -84,6 +85,16 @@ interface WeakTerm {
 const UNCERTAIN_WORDS: string[] = ['好像', '大概', '可能', '似乎', '不确定', '??', '？', '约', '或许'];
 const QUESTION_WORDS: string[] = ['为什么', '怎么', '如何', '是否', '难道', '吗', '？', '?', '什么', '哪'];
 const CONTRAST_WORDS: string[] = ['但是', '然而', '不过', '可是', '其实', '实际上', '相反', '反而', '却', '只是', '问题是', '容易混淆', '注意'];
+// 英文笔记的本地降级词表（匹配时忽略大小写）
+const UNCERTAIN_WORDS_EN: string[] = ['maybe', 'perhaps', 'probably', 'possibly', 'might', 'may be',
+  'unsure', 'not sure', 'uncertain', 'i think', 'guess', '??', '?'];
+const QUESTION_WORDS_EN: string[] = ['why', 'how', 'what', 'which', 'whether', 'is it', 'are there',
+  'could it', 'should it', '?'];
+const CONTRAST_WORDS_EN: string[] = ['but', 'however', 'although', 'though', 'actually', 'in fact',
+  'on the other hand', 'instead', 'whereas', 'note that', 'careful', 'easily confused', 'it seems'];
+const ALL_UNCERTAIN_WORDS: string[] = UNCERTAIN_WORDS.concat(UNCERTAIN_WORDS_EN);
+const ALL_QUESTION_WORDS: string[] = QUESTION_WORDS.concat(QUESTION_WORDS_EN);
+const ALL_CONTRAST_WORDS: string[] = CONTRAST_WORDS.concat(CONTRAST_WORDS_EN);
 const TOP_N: number = 5;
 
 export class DoubtDiscoveryService {
@@ -112,7 +123,7 @@ export class DoubtDiscoveryService {
       if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
         return {
           ok: false, items: [], source: '', citation: '', usedDimensions: [],
-          degraded: false, error: '请求已取消'
+          degraded: false, error: t('请求已取消'), cancelled: true
         };
       }
       return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, result.error);
@@ -204,10 +215,10 @@ export class DoubtDiscoveryService {
     return text.trim();
   }
 
-  // 按句切分，保留原文起止位置，保证 quote 可被 indexOf 校验
+  // 按句切分，保留原文起止位置，保证 quote 可被 indexOf 校验（同时支持中英文标点）
   private static splitSentences(text: string): SentenceSpan[] {
     const spans: SentenceSpan[] = [];
-    const boundaries: string = '。！？；!?;\n';
+    const boundaries: string = '。！？；!?;\n.';
     let start: number = 0;
     for (let i = 0; i < text.length; i++) {
       const ch: string = text.charAt(i);
@@ -239,8 +250,9 @@ export class DoubtDiscoveryService {
 
   private static containsAny(text: string, words: string[]): string[] {
     const hits: string[] = [];
+    const lower: string = text.toLowerCase();
     for (const w of words) {
-      if (text.indexOf(w) >= 0 && hits.indexOf(w) < 0) {
+      if ((text.indexOf(w) >= 0 || lower.indexOf(w.toLowerCase()) >= 0) && hits.indexOf(w) < 0) {
         hits.push(w);
       }
     }
@@ -372,18 +384,18 @@ export class DoubtDiscoveryService {
       let hasTerm: boolean = false;
       let hasWeak: boolean = false;
 
-      // 文本疑问/转折/不确定词
-      const qHits: string[] = DoubtDiscoveryService.containsAny(span.text, QUESTION_WORDS);
+      // 文本疑问/转折/不确定词（中英文词表均参与，英文忽略大小写）
+      const qHits: string[] = DoubtDiscoveryService.containsAny(span.text, ALL_QUESTION_WORDS);
       if (qHits.length > 0) {
         score += 0.45;
         reasons.push(t('疑问词「{0}」（+0.45）', qHits[0]));
       }
-      const cHits: string[] = DoubtDiscoveryService.containsAny(span.text, CONTRAST_WORDS);
+      const cHits: string[] = DoubtDiscoveryService.containsAny(span.text, ALL_CONTRAST_WORDS);
       if (cHits.length > 0) {
         score += 0.35;
         reasons.push(t('转折/提示词「{0}」（+0.35）', cHits[0]));
       }
-      const uHits: string[] = DoubtDiscoveryService.containsAny(span.text, UNCERTAIN_WORDS);
+      const uHits: string[] = DoubtDiscoveryService.containsAny(span.text, ALL_UNCERTAIN_WORDS);
       if (uHits.length > 0) {
         score += 0.30;
         reasons.push(t('不确定表述「{0}」（+0.30）', uHits[0]));
@@ -572,6 +584,7 @@ export class DoubtDiscoveryService {
             await MaterialStore.remove(note.id);
           }
           note.verify = VerifyState.DOUBT;
+          note.doubtAdopted = true;
           const line: string = t('【AI 疑点 · 用户采纳】') + '"' + item.quote + '" → ' + item.reason;
           note.editHistory = note.editHistory.length > 0
             ? note.editHistory + '\n' + line : line;
