@@ -44,10 +44,10 @@ function verifyTagBg(state: VerifyState): ResourceColor {
 export struct NoteCard {
   @StorageProp('flownote_lang') language: string = 'zh-CN';
   // 使用 @ObjectLink 观察 NoteItem 的属性变化（确认/修正后原地更新状态能即时刷新）
-  @ObjectLink note: NoteItem;
+  @ObjectLink @Watch('onNoteChanged') note: NoteItem;
   @Prop index: number;
   @Prop inDb: boolean = false;         // 是否已进入「已确认记录数据库」
-  @Prop sceneLabel: string = t("课堂");   // 需求 4：课堂 / 课下
+  @Prop sceneLabel: string = '';       // 需求 4：课堂 / 课下
   onConfirm?: () => void;
   onCorrect?: () => void;
   onRevoke?: () => void;      // 撤销入库（用户可控）
@@ -59,6 +59,18 @@ export struct NoteCard {
   @State showHistory: boolean = false;
   // 图片文件失效（如跨设备接力后未随包迁移）时显示占位，而不是空白
   @State imageError: boolean = false;
+  private lastMediaUri: string = '';
+
+  aboutToAppear(): void {
+    this.lastMediaUri = this.note.mediaUri;
+  }
+
+  onNoteChanged(): void {
+    if (this.note.mediaUri !== this.lastMediaUri) {
+      this.lastMediaUri = this.note.mediaUri;
+      this.imageError = false;
+    }
+  }
 
   // 已入库状态同时参考笔记自身状态（@ObjectLink 可响应确认/修正/撤销的即时变化）
   private isInDb(): boolean {
@@ -76,7 +88,7 @@ export struct NoteCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text(this.sceneLabel)
+        Text(this.sceneLabel.length > 0 ? this.sceneLabel : t("课堂"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.ACCENT)
           .backgroundColor(Theme.ACCENT_LIGHT)

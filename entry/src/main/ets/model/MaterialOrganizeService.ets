@@ -20,7 +20,7 @@ import { LearnerProfile, ProfileDim } from './LearnerProfile';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
 import { WebSearchService, WebSearchOutcome } from './WebSearchService';
 import { NlpService, TokenResult } from './NlpService';
-import { t } from './I18nService';
+import { t, currentLanguage, LANG_EN } from './I18nService';
 
 // 云端返回结构（字段可能缺失，逐项校验）
 interface RawCategory {
@@ -75,6 +75,11 @@ const DUP_COSINE: number = 0.68;
 const DUP_JACCARD: number = 0.60;
 
 export class MaterialOrganizeService {
+
+  // 分类名长度上限与 PromptBuilder 中英文约束保持一致（中文 10 字，英文 40 字符）
+  private static maxCategoryNameLength(): number {
+    return currentLanguage() === LANG_EN ? 40 : 10;
+  }
 
   static async organize(materials: MaterialItem[], sessions: StudySession[],
                         config: LLMConfig, cancelKey: string = ''): Promise<OrganizeResult> {
@@ -263,8 +268,9 @@ export class MaterialOrganizeService {
           continue;   // 空分类不展示
         }
         const reason: string = typeof c.reason === 'string' ? c.reason.trim() : '';
+        const maxNameLen: number = MaterialOrganizeService.maxCategoryNameLength();
         result.categories.push({
-          name: name.length > 10 ? name.substring(0, 10) : name,
+          name: name.length > maxNameLen ? name.substring(0, maxNameLen) : name,
           itemIds: ids,
           reason: reason.length > 0 ? reason : t('云端按画像偏好归类')
         });
@@ -679,11 +685,12 @@ export class MaterialOrganizeService {
         const first: MaterialItem = docs[members[0]].item;
         baseName = first.course.trim().length > 0 ? first.course.trim() : t('资料主题');
       }
-      let name: string = baseName.length > 10 ? baseName.substring(0, 10) : baseName;
+      const maxCatLen: number = MaterialOrganizeService.maxCategoryNameLength();
+      let name: string = baseName.length > maxCatLen ? baseName.substring(0, maxCatLen) : baseName;
       let suffix: number = 2;
       while (usedNames.indexOf(name) >= 0) {
         const tail: string = '·' + suffix.toString();
-        const keep: number = Math.max(1, 10 - tail.length);
+        const keep: number = Math.max(1, maxCatLen - tail.length);
         name = (baseName.length > keep ? baseName.substring(0, keep) : baseName) + tail;
         suffix++;
       }

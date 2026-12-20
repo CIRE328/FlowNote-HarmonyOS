@@ -39,6 +39,14 @@ interface SlideFile {
 
 @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class DocumentParseService {
+  private static extractSeq: number = 0;
+
+  // 每次解压使用独立目录，避免并发解析同一文件时互相覆盖/清理
+  private static extractDirFor(path: string): string {
+    DocumentParseService.extractSeq++;
+    return path + '_x_' + Date.now().toString() + '_' +
+      DocumentParseService.extractSeq.toString();
+  }
 
   // 根据扩展名分发
   static async parse(sandboxPath: string, suffix: string): Promise<DocumentParseResult> {
@@ -73,7 +81,11 @@ export class DocumentParseService {
         let page: pdfService.PdfPage | null = null;
         try {
           page = doc.getPage(i);
-          text += page.getTextContent();
+          const pageText: Object | null | undefined =
+            page.getTextContent() as Object | null | undefined;
+          if (typeof pageText === 'string') {
+            text += pageText;
+          }
           text += '\n';
         } catch (pageError) {
           // 单页提取异常只跳过该页，不丢弃整份文档已提取的文本
@@ -186,7 +198,7 @@ export class DocumentParseService {
 
   // ---- DOCX：解压 zip 容器，抽取 word/document.xml 的 <w:t> 文本 ----
   private static async parseOoxml(path: string, entry: string, tag: string, kind: string): Promise<DocumentParseResult> {
-    const extractDir: string = path + '_x';
+    const extractDir: string = DocumentParseService.extractDirFor(path);
     try {
       await zlib.decompressFile(path, extractDir);
       const xml: string | null = DocumentParseService.readXmlText(extractDir + '/' + entry);
@@ -210,7 +222,7 @@ export class DocumentParseService {
 
   // ---- PPTX：解压 zip 容器，抽取 ppt/slides/slide*.xml 的 <a:t> 文本 ----
   private static async parsePptxSlides(path: string): Promise<DocumentParseResult> {
-    const extractDir: string = path + '_x';
+    const extractDir: string = DocumentParseService.extractDirFor(path);
     try {
       await zlib.decompressFile(path, extractDir);
       const slidesDir: string = extractDir + '/ppt/slides';

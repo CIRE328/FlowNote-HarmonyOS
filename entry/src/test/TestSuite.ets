@@ -859,6 +859,49 @@ async function testStorageFailureHonesty(): Promise<string> {
   return joinErrors(errors);
 }
 
+// ============ 用例 15：复习间隔重复排程纯算法 ============
+async function testReviewSchedulerAlgo(): Promise<string> {
+  const errors: string[] = [];
+  const DAY_MS: number = 24 * 60 * 60 * 1000;
+  const HOUR_MS: number = 60 * 60 * 1000;
+  const now: number = 1000000;
+  const empty: ReviewSchedule = ReviewScheduler.emptySchedule('card-1');
+  if (empty.repetitions !== 0 || empty.intervalDays !== 0 || empty.lapses !== 0 ||
+    empty.ease !== 2.5 || !ReviewScheduler.isDue(empty.dueAt, now)) {
+    errors.push('空排程初始值或到期判断错误');
+  }
+  if (!ReviewScheduler.isDue(now - 1, now) || ReviewScheduler.isDue(now + 1, now)) {
+    errors.push('isDue 边界判断错误');
+  }
+  const first: ReviewSchedule = ReviewScheduler.grade('card-1', null, 4, now);
+  if (first.repetitions !== 1 || first.intervalDays !== 1 ||
+    Math.abs(first.ease - 2.6) > 0.0001 || first.dueAt !== now + DAY_MS || first.lapses !== 0) {
+    errors.push('首次已掌握排程错误');
+  }
+  const second: ReviewSchedule = ReviewScheduler.grade('card-1', first, 4, now);
+  if (second.repetitions !== 2 || second.intervalDays !== 3 ||
+    Math.abs(second.ease - 2.7) > 0.0001 || second.dueAt !== now + 3 * DAY_MS) {
+    errors.push('第二次已掌握排程错误');
+  }
+  const third: ReviewSchedule = ReviewScheduler.grade('card-1', second, 4, now);
+  if (third.repetitions !== 3 || third.intervalDays !== 8 ||
+    Math.abs(third.ease - 2.8) > 0.0001 || third.dueAt !== now + 8 * DAY_MS) {
+    errors.push('第三次已掌握排程错误');
+  }
+  const lapse: ReviewSchedule = ReviewScheduler.grade('card-1', third, 2, now);
+  if (lapse.repetitions !== 0 || lapse.intervalDays !== 0 || lapse.lapses !== 1 ||
+    Math.abs(lapse.ease - 2.6) > 0.0001 || lapse.dueAt !== now + HOUR_MS) {
+    errors.push('需巩固排程错误');
+  }
+  const low: ReviewSchedule = ReviewScheduler.emptySchedule('card-2');
+  low.ease = 1.4;
+  const floored: ReviewSchedule = ReviewScheduler.grade('card-2', low, 2, now);
+  if (Math.abs(floored.ease - 1.3) > 0.0001) {
+    errors.push('难度因子下限保护错误');
+  }
+  return joinErrors(errors);
+}
+
 function cases(): TestCase[] {
   return [
     { name: '测试数据夹具完整生成', run: testFixture },
@@ -874,7 +917,8 @@ function cases(): TestCase[] {
     { name: '距创建时长格式化（精确到分钟）', run: testElapsedFormat },
     { name: '中英文 Prompt 与画像紧凑上下文', run: testEnglishPrompts },
     { name: '英文笔记规则（出题/疑点/分词）', run: testEnglishRules },
-    { name: '存储未初始化失败如实返回', run: testStorageFailureHonesty }
+    { name: '存储未初始化失败如实返回', run: testStorageFailureHonesty },
+    { name: '复习间隔重复排程纯算法', run: testReviewSchedulerAlgo }
   ];
 }
 

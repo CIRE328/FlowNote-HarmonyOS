@@ -118,7 +118,28 @@ interface ActiveRequest {
 export class CloudLLMService {
 
   // 【安全】服务地址必须以 https:// 开头，拒绝 http:// 或无协议地址
-  private static readonly HTTPS_REQUIRED_MSG: string = t("为了你的数据安全请配置服务地址为以https://开头");
+  private static httpsRequiredMsg(): string {
+    return t("为了你的数据安全请配置服务地址为以https://开头");
+  }
+
+  private static rawResponseText(result: Object | string | ArrayBuffer | undefined | null): string {
+    if (typeof result === 'string') {
+      return result;
+    }
+    if (result === undefined || result === null) {
+      return '';
+    }
+    try {
+      const serialized: string | undefined = JSON.stringify(result);
+      return serialized !== undefined ? serialized : '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  private static sanitizeHeaderValue(value: string): string {
+    return value.replace(/[\r\n"]/g, '_');
+  }
 
   private static isHttpsBaseUrl(baseUrl: string): boolean {
     return LLMConfigService.isHttpsBaseUrl(baseUrl);
@@ -175,16 +196,23 @@ export class CloudLLMService {
     if (!CloudLLMService.cancelledKeys.has(key)) {
       CloudLLMService.cancelledKeys.add(key);
       CloudLLMService.cancelOrder.push(key);
-      // 控制取消标记集合大小：淘汰最旧的非当前 key
+      // 控制取消标记集合大小：只淘汰已无活跃请求的最旧 key，活跃 key 保留在队列中等待后续淘汰
       while (CloudLLMService.cancelOrder.length > CloudLLMService.MAX_CANCELLED_KEYS) {
-        const oldest: string | undefined = CloudLLMService.cancelOrder.shift();
-        if (oldest === undefined) {
+        let evictIndex: number = -1;
+        for (let i = 0; i < CloudLLMService.cancelOrder.length; i++) {
+          const candidate: string = CloudLLMService.cancelOrder[i];
+          const activeList: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(candidate);
+          if (activeList === undefined || activeList.length === 0) {
+            evictIndex = i;
+            break;
+          }
+        }
+        if (evictIndex < 0) {
           break;
         }
-        const activeList: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(oldest);
-        if (activeList === undefined || activeList.length === 0) {
-          CloudLLMService.cancelledKeys.delete(oldest);
-        }
+        const evicted: string = CloudLLMService.cancelOrder[evictIndex];
+        CloudLLMService.cancelOrder.splice(evictIndex, 1);
+        CloudLLMService.cancelledKeys.delete(evicted);
       }
     }
     const list: ActiveRequest[] | undefined = CloudLLMService.activeRequests.get(key);
@@ -297,7 +325,7 @@ export class CloudLLMService {
       return CloudLLMService.fail(t('云端大模型已关闭，可在「大模型」设置中开启'), 0, started);
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
-      return CloudLLMService.fail(CloudLLMService.HTTPS_REQUIRED_MSG, 0, started);
+      return CloudLLMService.fail(CloudLLMService.httpsRequiredMsg(), 0, started);
     }
     if (!LLMConfigService.ready(config)) {
       return CloudLLMService.fail(t('配置不完整：请填写服务地址、API Key 与模型名'), 0, started);
@@ -349,12 +377,7 @@ export class CloudLLMService {
           }
           const code: number = response.responseCode;
 
-          let raw: string = '';
-          if (typeof response.result === 'string') {
-            raw = response.result;
-          } else {
-            raw = JSON.stringify(response.result);
-          }
+          const raw: string = CloudLLMService.rawResponseText(response.result);
 
           if (code !== 200) {
             if (CloudLLMService.isTransientStatus(code)) {
@@ -373,23 +396,36 @@ export class CloudLLMService {
             } catch (parseError) {
               return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
             }
+            if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
+            }
             if (parsed.error !== undefined && parsed.error !== null) {
               const message: string = parsed.error.message !== undefined
                 ? parsed.error.message : t("服务端返回错误");
               return CloudLLMService.fail(message, code, started);
             }
-            if (parsed.choices === undefined || parsed.choices.length === 0) {
+            const rawChoices: Object | null | undefined = parsed.choices as Object | null | undefined;
+            if (!Array.isArray(rawChoices)) {
+              return CloudLLMService.fail(t('服务端未返回内容'), code, started);
+            }
+            const choices: ResponseChoice[] = rawChoices as ResponseChoice[];
+            if (choices.length === 0) {
               return CloudLLMService.fail(t('服务端未返回内容'), code, started);
             }
 
-            const choice: ResponseChoice = parsed.choices[0];
+            const choice: ResponseChoice | null = choices[0];
+            if (choice === null || choice === undefined || typeof choice !== 'object') {
+              return CloudLLMService.fail(t('服务端未返回内容'), code, started);
+            }
             const message: ResponseMessage | undefined = choice.message;
             // 部分 OpenAI 兼容接口在返回 tool_calls 时 content 为 null，用 typeof 判字符串避免 null.length 异常
-            const content: string = (message !== undefined && typeof message.content === 'string')
+            const content: string = (message !== undefined && message !== null &&
+              typeof message.content === 'string')
               ? message.content : '';
-            const toolCalls: LLMToolCall[] =
-              (message !== undefined && message.tool_calls !== undefined)
-                ? message.tool_calls : [];
+            const rawToolCalls: Object | null | undefined = (message !== undefined && message !== null)
+              ? message.tool_calls as Object | null | undefined : undefined;
+            const toolCalls: LLMToolCall[] = Array.isArray(rawToolCalls)
+              ? rawToolCalls as LLMToolCall[] : [];
             // 内容为空但返回了工具调用，属于合法响应，不算失败
             if (content.length === 0 && toolCalls.length === 0) {
               return CloudLLMService.fail(t('返回内容为空'), code, started);
@@ -472,7 +508,7 @@ export class CloudLLMService {
       return CloudLLMService.fail(t('云端大模型已关闭，可在「大模型」设置中开启'), 0, started);
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
-      return CloudLLMService.fail(CloudLLMService.HTTPS_REQUIRED_MSG, 0, started);
+      return CloudLLMService.fail(CloudLLMService.httpsRequiredMsg(), 0, started);
     }
     if (!LLMConfigService.ready(config)) {
       return CloudLLMService.fail(t('配置不完整：请填写服务地址、API Key 与模型名'), 0, started);
@@ -486,19 +522,27 @@ export class CloudLLMService {
       const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
       try {
         const stat: fileIo.Stat = fileIo.statSync(file.fd);
+        if (stat.size <= 0) {
+          return CloudLLMService.fail(t('音频文件为空，无法转写'), 0, started);
+        }
         if (stat.size > 25 * 1024 * 1024) {
           return CloudLLMService.fail(t('音频文件超过 25MB，暂不支持转写'), 0, started);
         }
         const buf: ArrayBuffer = new ArrayBuffer(stat.size);
-        fileIo.readSync(file.fd, buf);
-        const fileBytes: Uint8Array = new Uint8Array(buf);
-        const fileName: string = filePath.substring(filePath.lastIndexOf('/') + 1);
+        const bytesRead: number = fileIo.readSync(file.fd, buf);
+        if (bytesRead <= 0) {
+          return CloudLLMService.fail(t('读取音频文件失败：') + t('文件为空或读取失败'), 0, started);
+        }
+        const fileBytes: Uint8Array = new Uint8Array(buf, 0, Math.min(bytesRead, stat.size));
+        const fileName: string = CloudLLMService.sanitizeHeaderValue(
+          filePath.substring(filePath.lastIndexOf('/') + 1));
         const enc: util.TextEncoder = new util.TextEncoder();
         const head: string = '--' + boundary + '\r\n' +
           'Content-Disposition: form-data; name="file"; filename="' + fileName + '"\r\n' +
           'Content-Type: application/octet-stream\r\n\r\n';
         const mid: string = '\r\n--' + boundary + '\r\n' +
-          'Content-Disposition: form-data; name="model"\r\n\r\n' + config.model;
+          'Content-Disposition: form-data; name="model"\r\n\r\n' +
+          CloudLLMService.sanitizeHeaderValue(config.model);
         const tail: string = '\r\n--' + boundary + '--\r\n';
         const headBytes: Uint8Array = enc.encodeInto(head);
         const midBytes: Uint8Array = enc.encodeInto(mid);
@@ -542,12 +586,7 @@ export class CloudLLMService {
         return CloudLLMService.failCancelled(started);
       }
       const code: number = response.responseCode;
-      let raw: string = '';
-      if (typeof response.result === 'string') {
-        raw = response.result;
-      } else {
-        raw = JSON.stringify(response.result);
-      }
+      const raw: string = CloudLLMService.rawResponseText(response.result);
       if (code !== 200) {
         return CloudLLMService.fail(CloudLLMService.explainHttp(code, raw), code, started);
       }
@@ -557,7 +596,10 @@ export class CloudLLMService {
       } catch (parseError) {
         return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
       }
-      const text: string = parsed.text !== undefined ? parsed.text : '';
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
+      }
+      const text: string = parsed.text !== undefined && parsed.text !== null ? parsed.text : '';
       if (text.trim().length === 0) {
         return CloudLLMService.fail(t('服务端未返回转写文本（可能该服务商不支持音频转写接口）'), code, started);
       }
@@ -613,7 +655,7 @@ export class CloudLLMService {
       return { status: 'unconfigured', detail: t('云端大模型已关闭，无法转写内容'), statusCode: 0 };
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
-      return { status: 'unconfigured', detail: CloudLLMService.HTTPS_REQUIRED_MSG, statusCode: 0 };
+      return { status: 'unconfigured', detail: CloudLLMService.httpsRequiredMsg(), statusCode: 0 };
     }
     if (!LLMConfigService.ready(config)) {
       return { status: 'unconfigured', detail: t("云端配置不完整，无法转写内容"), statusCode: 0 };
@@ -626,7 +668,8 @@ export class CloudLLMService {
     const boundary: string = '----FlowNoteProbe' + Date.now().toString();
     const enc: util.TextEncoder = new util.TextEncoder();
     const bodyText: string = '--' + boundary + '\r\n' +
-      'Content-Disposition: form-data; name="model"\r\n\r\n' + config.model + '\r\n' +
+      'Content-Disposition: form-data; name="model"\r\n\r\n' +
+      CloudLLMService.sanitizeHeaderValue(config.model) + '\r\n' +
       '--' + boundary + '--\r\n';
     const body: Uint8Array = enc.encodeInto(bodyText);
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);

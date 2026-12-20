@@ -26,8 +26,8 @@ import { showToast, hostAbilityContext } from '../components/SafeUi';
 @Component
 export struct CapturePage {
   @StorageProp('flownote_lang') language: string = 'zh-CN';
-  @StorageLink('flownote_sessions') sessions: StudySession[] = [];
-  @StorageLink('flownote_active_id') activeId: string = '';
+  @StorageLink('flownote_sessions') @Watch('onSessionChanged') sessions: StudySession[] = [];
+  @StorageLink('flownote_active_id') @Watch('onSessionChanged') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
   @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
   @StorageLink('flownote_avoid_bottom_px') avoidBottomPx: number = 0;
@@ -83,6 +83,18 @@ export struct CapturePage {
   aboutToAppear(): void {
     this.destroyed = false;
     this.offlineCancel = false;
+    this.scheduleElapsedTick();
+  }
+
+  // 会话切换或会话列表变化时重置计时基准，避免顶部「距创建」滞后最长 60 秒
+  onSessionChanged(): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (this.timerId !== -1) {
+      clearTimeout(this.timerId);
+      this.timerId = -1;
+    }
     this.scheduleElapsedTick();
   }
 
@@ -225,6 +237,25 @@ export struct CapturePage {
     return MaterialOrigin.PASTE;
   }
 
+  // 简单语种判定：拉丁字母占比明显高于汉字时视为外文资料
+  private detectMaterialLang(text: string): string {
+    let cjk: number = 0;
+    let latin: number = 0;
+    const n: number = Math.min(text.length, 600);
+    for (let i = 0; i < n; i++) {
+      const c: number = text.charCodeAt(i);
+      if (c >= 0x4E00 && c <= 0x9FFF) {
+        cjk++;
+      } else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+        latin++;
+      }
+    }
+    if (latin > 20 && cjk < latin * 0.3) {
+      return MaterialLang.EN;
+    }
+    return MaterialLang.ZH;
+  }
+
   private async mirrorNoteToMaterial(note: NoteItem, session: StudySession, offset: number): Promise<void> {
     if (note.source === NoteSource.TRANSLATION) {
       return;
@@ -245,7 +276,7 @@ export struct CapturePage {
         content: content,
         course: session.course,
         scene: session.scene,
-        lang: MaterialLang.ZH,
+        lang: this.detectMaterialLang(content),
         origin: this.materialOriginFor(note),
         category: '',
         summary: '',
@@ -464,6 +495,11 @@ export struct CapturePage {
     }
 
     const meta = await MediaImportService.extractMetadata(sandboxPath);
+    if (this.destroyed) {
+      DeviceService.removeSandboxFile(sandboxPath);
+      this.finishImport();
+      return;
+    }
     if (!meta.success) {
       DeviceService.removeSandboxFile(sandboxPath);
       this.finishImport();
@@ -976,6 +1012,10 @@ export struct CapturePage {
     note.mediaType = MediaType.IMAGE;
     const committed: boolean = await this.commitNote(note);
     if (!committed) {
+      const failContext = hostAbilityContext(this.getUIContext());
+      if (failContext !== null) {
+        DeviceService.removeSandboxMedia(uri, failContext.filesDir);
+      }
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
       return;
     }
@@ -987,7 +1027,7 @@ export struct CapturePage {
         content: t("手写批注"),
         course: session.course,
         scene: session.scene,
-        lang: MaterialLang.ZH,
+        lang: this.detectMaterialLang(t("手写批注")),
         origin: MaterialOrigin.HANDWRITING,
         category: '',
         summary: '',
@@ -1324,7 +1364,7 @@ export struct CapturePage {
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
         top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
     .opacity(this.language.length >= 0 ? 1 : 1)
@@ -1353,7 +1393,8 @@ export struct CapturePage {
 
   // 切换场景并持久化（需求 4）
   private async setScene(scene: string): Promise<void> {
-    const session: StudySession = this.currentSession();
+    // 空会话时先创建真实会话再落盘，避免切换的场景只留在内存占位对象中
+    const session: StudySession = this.sessions.length === 0 ? this.ensureSession() : this.currentSession();
     const prevScene: string = session.scene;
     session.scene = scene;
     this.sessions = [...this.sessions];

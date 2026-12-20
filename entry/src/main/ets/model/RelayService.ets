@@ -481,9 +481,11 @@ export class RelayService {
       return incoming;
     }
     const localProtected: boolean = local.verify === VerifyState.CONFIRMED ||
-      local.verify === VerifyState.CORRECTED || local.hasHistory();
+      local.verify === VerifyState.CORRECTED || local.verify === VerifyState.DOUBT ||
+      local.hasHistory();
     const incomingProtected: boolean = incoming.verify === VerifyState.CONFIRMED ||
-      incoming.verify === VerifyState.CORRECTED || incoming.hasHistory();
+      incoming.verify === VerifyState.CORRECTED || incoming.verify === VerifyState.DOUBT ||
+      incoming.hasHistory();
     if (localProtected && !incomingProtected) {
       return local;
     }
@@ -513,12 +515,15 @@ export class RelayService {
 
   // 把 JSON 里的普通对象重建为 RelayLogItem 实例（ArkTS 严格模式下更稳妥）
   private static toLogItems(json: string): RelayLogItem[] {
-    const raws = JSON.parse(json) as RelayLogItem[];
+    const rawList: (RelayLogItem | null)[] = JSON.parse(json) as (RelayLogItem | null)[];
     const result: RelayLogItem[] = [];
-    if (!Array.isArray(raws)) {
+    if (!Array.isArray(rawList)) {
       return result;
     }
-    for (const raw of raws) {
+    for (const raw of rawList) {
+      if (raw === null || raw === undefined || typeof raw !== 'object') {
+        continue;
+      }
       const item = new RelayLogItem();
       item.time = typeof raw.time === 'string' ? raw.time : '';
       item.from = typeof raw.from === 'string' ? raw.from : '';

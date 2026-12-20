@@ -13,7 +13,7 @@ import { util } from '@kit.ArkTS';
 export const SECRET_ALIAS_LLM_KEY: string = 'flownote_llm_api_key';
 export const SECRET_ALIAS_SEARCH_KEY: string = 'flownote_search_api_key';
 
-interface SecretRead {
+export interface SecretRead {
   known: boolean;   // 是否确定旧值状态（false 表示读取失败，不能贸然删除）
   value: string;
 }
@@ -82,21 +82,28 @@ export class SecretStore {
     }
   }
 
-  private static async doRemove(alias: string): Promise<void> {
+  // 回滚用：返回旧值状态，区分「确实不存在」与「读取失败」，避免读取异常时误删真实密钥
+  static async readForRollback(alias: string): Promise<SecretRead> {
+    return await SecretStore.readForUpdate(alias);
+  }
+
+  private static async doRemove(alias: string): Promise<boolean> {
     try {
       await asset.remove(SecretStore.aliasAttr(alias));
+      return true;
     } catch (error) {
       const err = error as BusinessError;
-      if (err.code !== asset.ErrorCode.NOT_FOUND) {
-        console.error(`[FlowNote] SecretStore.remove failed: ${err.code} ${err.message}`);
+      if (err.code === asset.ErrorCode.NOT_FOUND) {
+        return true;
       }
+      console.error(`[FlowNote] SecretStore.remove failed: ${err.code} ${err.message}`);
+      return false;
     }
   }
 
   private static async doPut(alias: string, secret: string): Promise<boolean> {
     if (secret.length === 0) {
-      await SecretStore.doRemove(alias);
-      return true;
+      return await SecretStore.doRemove(alias);
     }
     try {
       await asset.add(SecretStore.secretAttr(alias, secret));
@@ -121,7 +128,11 @@ export class SecretStore {
         console.error('[FlowNote] SecretStore.put aborted: cannot read existing secret');
         return false;
       }
-      await SecretStore.doRemove(alias);
+      const removedOk: boolean = await SecretStore.doRemove(alias);
+      if (!removedOk) {
+        console.error('[FlowNote] SecretStore.put aborted: remove existing secret failed');
+        return false;
+      }
       try {
         await asset.add(SecretStore.secretAttr(alias, secret));
         return true;

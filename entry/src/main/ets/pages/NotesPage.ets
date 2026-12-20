@@ -43,6 +43,8 @@ export struct NotesPage {
   @State doubtBusy: boolean = false;
   @State confirmBusy: boolean = false;
   @State correctionBusy: boolean = false;
+  // 笔记确认/修正/撤销/删除共用互斥，避免并发交错破坏事务
+  private noteMutationBusy: boolean = false;
   @State bilingualOnly: boolean = false;   // 原文-译文对照阅读模式
   // 会话管理面板（新建 / 重命名 / 删除会话）
   @State showSessionSheet: boolean = false;
@@ -151,10 +153,11 @@ export struct NotesPage {
 
   // 【需求 5 核心】确认后写入「已确认记录数据库」，并重算画像快照
   private async confirmNote(note: NoteItem): Promise<void> {
-    if (this.confirmBusy) {
+    if (this.confirmBusy || this.noteMutationBusy) {
       return;
     }
     this.confirmBusy = true;
+    this.noteMutationBusy = true;
     const prevVerify: VerifyState = note.verify;
     const prevTags: string = note.tags;
     let stored: boolean = false;
@@ -206,6 +209,7 @@ export struct NotesPage {
       showToast(this.getUIContext(), { message: t("入库失败，请重试"), duration: 2000 });
     } finally {
       this.confirmBusy = false;
+      this.noteMutationBusy = false;
     }
   }
 
@@ -217,7 +221,7 @@ export struct NotesPage {
 
   // 修正同样是「用户确认后的内容」，也要入库
   private async submitCorrection(): Promise<void> {
-    if (this.correctionBusy) {
+    if (this.correctionBusy || this.noteMutationBusy) {
       return;
     }
     const trimmed: string = this.correctionText.trim();
@@ -226,6 +230,7 @@ export struct NotesPage {
       return;
     }
     this.correctionBusy = true;
+    this.noteMutationBusy = true;
     let target: NoteItem | null = null;
     let prevText: string = '';
     let prevOriginal: string = '';
@@ -270,7 +275,8 @@ export struct NotesPage {
             throw new Error('confirmed store put failed');
           }
           stored = true;
-          note.verify = VerifyState.CORRECTED;
+          // 仅在文本确实发生变化时标记为已修正；未改动内容保持已核对，避免虚假修正状态
+          note.verify = trimmed !== prevText ? VerifyState.CORRECTED : VerifyState.CONFIRMED;
           const matOk: boolean =
             await MaterialStore.ensureFromNote(note, session.course, session.scene);
           if (!matOk) {
@@ -305,40 +311,49 @@ export struct NotesPage {
       showToast(this.getUIContext(), { message: t("保存修正失败，请重试"), duration: 2200 });
     } finally {
       this.correctionBusy = false;
+      this.noteMutationBusy = false;
     }
   }
 
   // 撤销入库（用户可控）：从数据库移除并重算画像
   private async revokeNote(note: NoteItem): Promise<void> {
-    const prevVerify: VerifyState = note.verify;
-    const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
-    const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
-    const removed: boolean = await ConfirmedNoteStore.remove(note.id);
-    // 入库时镜像进资料库的条目同步移除，保证「入库状态」与资料库/画像资料维度一致
-    const matRemoved: boolean = removed ? await MaterialStore.remove(note.id) : false;
-    if (!removed || !matRemoved) {
-      // 任一步失败时把已删除的确认记录与资料条目按原样恢复，保证原子性
-      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
-      this.sessions = [...this.sessions];
-      await this.loadConfirmed();
-      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+    if (this.noteMutationBusy) {
       return;
     }
-    note.verify = VerifyState.UNCHECKED;
-    this.sessions = [...this.sessions];
-    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
-    if (!saved) {
-      note.verify = prevVerify;
+    this.noteMutationBusy = true;
+    try {
+      const prevVerify: VerifyState = note.verify;
+      const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
+      const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
+      const removed: boolean = await ConfirmedNoteStore.remove(note.id);
+      // 入库时镜像进资料库的条目同步移除，保证「入库状态」与资料库/画像资料维度一致
+      const matRemoved: boolean = removed ? await MaterialStore.remove(note.id) : false;
+      if (!removed || !matRemoved) {
+        // 任一步失败时把已删除的确认记录与资料条目按原样恢复，保证原子性
+        await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
+        this.sessions = [...this.sessions];
+        await this.loadConfirmed();
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+        return;
+      }
+      note.verify = VerifyState.UNCHECKED;
       this.sessions = [...this.sessions];
-      // 会话未保存成功：恢复内存状态并回滚确认库与资料库，避免界面与持久化状态不一致
-      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        note.verify = prevVerify;
+        this.sessions = [...this.sessions];
+        // 会话未保存成功：恢复内存状态并回滚确认库与资料库，避免界面与持久化状态不一致
+        await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
+        await this.loadConfirmed();
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+        return;
+      }
       await this.loadConfirmed();
-      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
-      return;
+      await ProfileSnapshotStore.refresh(this.sessions);
+      showToast(this.getUIContext(), { message: t("已撤销入库，画像已更新"), duration: 1800 });
+    } finally {
+      this.noteMutationBusy = false;
     }
-    await this.loadConfirmed();
-    await ProfileSnapshotStore.refresh(this.sessions);
-    showToast(this.getUIContext(), { message: t("已撤销入库，画像已更新"), duration: 1800 });
   }
 
   // 删除笔记（需用户确认），同步移除入库记录与资料库对应条目
@@ -377,50 +392,58 @@ export struct NotesPage {
   }
 
   private async deleteNote(note: NoteItem): Promise<void> {
-    const session: StudySession = this.currentSession();
-    const prevNotes: NoteItem[] = session.notes;
-    const next: NoteItem[] = [];
-    for (const n of session.notes) {
-      if (n.id !== note.id) {
-        next.push(n);
-      }
-    }
-    const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
-    const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
-    const removedConfirmed: boolean = await ConfirmedNoteStore.remove(note.id);
-    const removedMat: boolean = removedConfirmed ? await MaterialStore.remove(note.id) : false;
-    if (!removedConfirmed || !removedMat) {
-      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
-      this.sessions = [...this.sessions];
-      await this.loadConfirmed();
-      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+    if (this.noteMutationBusy) {
       return;
     }
-    session.notes = next;
-    this.sessions = [...this.sessions];
-    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
-    if (!saved) {
-      session.notes = prevNotes;
-      this.sessions = [...this.sessions];
-      // 按快照精确恢复原资料条目与确认记录，避免 ensureFromNote 重建丢失分类/摘要/媒体路径
-      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
-      await this.loadConfirmed();
-      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
-      return;
-    }
-    // 仅当没有其他笔记共享该媒体路径时，才回收沙箱文件，避免误删共享音频导致另一条笔记失效
-    if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE &&
-      !this.isMediaUsedByOthers(note.mediaUri, note.id)) {
-      const context = hostAbilityContext(this.getUIContext());
-      if (context !== null) {
-        DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
-      } else {
-        console.warn('[FlowNote] host context unavailable, skip media cleanup');
+    this.noteMutationBusy = true;
+    try {
+      const session: StudySession = this.currentSession();
+      const prevNotes: NoteItem[] = session.notes;
+      const next: NoteItem[] = [];
+      for (const n of session.notes) {
+        if (n.id !== note.id) {
+          next.push(n);
+        }
       }
+      const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
+      const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
+      const removedConfirmed: boolean = await ConfirmedNoteStore.remove(note.id);
+      const removedMat: boolean = removedConfirmed ? await MaterialStore.remove(note.id) : false;
+      if (!removedConfirmed || !removedMat) {
+        await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
+        this.sessions = [...this.sessions];
+        await this.loadConfirmed();
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+        return;
+      }
+      session.notes = next;
+      this.sessions = [...this.sessions];
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        session.notes = prevNotes;
+        this.sessions = [...this.sessions];
+        // 按快照精确恢复原资料条目与确认记录，避免 ensureFromNote 重建丢失分类/摘要/媒体路径
+        await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
+        await this.loadConfirmed();
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+        return;
+      }
+      // 仅当没有其他笔记共享该媒体路径时，才回收沙箱文件，避免误删共享音频导致另一条笔记失效
+      if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE &&
+        !this.isMediaUsedByOthers(note.mediaUri, note.id)) {
+        const context = hostAbilityContext(this.getUIContext());
+        if (context !== null) {
+          DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
+        } else {
+          console.warn('[FlowNote] host context unavailable, skip media cleanup');
+        }
+      }
+      await this.loadConfirmed();
+      await ProfileSnapshotStore.refresh(this.sessions);
+      showToast(this.getUIContext(), { message: t("笔记已删除"), duration: 1800 });
+    } finally {
+      this.noteMutationBusy = false;
     }
-    await this.loadConfirmed();
-    await ProfileSnapshotStore.refresh(this.sessions);
-    showToast(this.getUIContext(), { message: t("笔记已删除"), duration: 1800 });
   }
 
   // 疑难点主动发现：结合本地画像由云端提出疑点，用户确认
@@ -712,6 +735,16 @@ export struct NotesPage {
     }
   }
 
+  // 会话切换按钮文案：去掉前缀「】」；缺少或结尾为「】」时回退完整标题，避免按钮空白
+  private sessionButtonTitle(title: string): string {
+    const idx: number = title.indexOf('】');
+    if (idx < 0) {
+      return title;
+    }
+    const rest: string = title.substring(idx + 1).trim();
+    return rest.length > 0 ? rest : title;
+  }
+
   build() {
     Stack() {
       Scroll(this.scroller) {
@@ -721,7 +754,7 @@ export struct NotesPage {
             Scroll() {
               Row() {
                 ForEach(this.sessions, (s: StudySession) => {
-                  Button(s.title.substring(s.title.indexOf('】') + 1))
+                  Button(this.sessionButtonTitle(s.title))
                     .fontSize(Theme.FS_SMALL)
                     .fontColor(s.id === this.activeId ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
                     .backgroundColor(s.id === this.activeId ? Theme.PRIMARY : Theme.CARD)
@@ -977,7 +1010,7 @@ export struct NotesPage {
         .padding({
           left: Theme.SP_LG, right: Theme.SP_LG,
           top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-          bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+          bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
         })
       }
       .width('100%')
@@ -986,7 +1019,11 @@ export struct NotesPage {
       // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onDidScroll((xOffset: number, yOffset: number) => {
-        AppStorage.setOrCreate('flownote_notes_offset', yOffset);
+        // onDidScroll 回调的是单帧增量，接力包需要当前绝对滚动位置
+        const offset: number = this.scroller.currentOffset().yOffset;
+        if (offset >= 0) {
+          AppStorage.setOrCreate('flownote_notes_offset', offset);
+        }
       })
       .bindSheet($$this.showCorrection, this.correctionSheet(), {
         height: SheetSize.MEDIUM,

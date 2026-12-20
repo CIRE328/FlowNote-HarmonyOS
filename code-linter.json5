@@ -1,0 +1,29 @@
+{
+  "files": [
+    "**/*.ets"
+  ],
+  "ignore": [
+    "**/src/ohosTest/**/*",
+    "**/src/ohosTest/*",
+    "**/src/test/**/*",
+    "**/src/test/*",
+    "**/node_modules/**/*",
+    "**/node_modules/*",
+    "**/hvigorfile.ts",
+    "**/hvigorfile.js",
+    "**/oh_modules/**/*",
+    "**/oh_modules/*",
+    "**/build/**/*",
+    "**/build/*",
+    "**/.preview/**/*",
+    "**/.preview/*",
+    "**/.cxx/**/*",
+    "**/.cxx/*",
+    "**/BuildProfile.ets"
+  ],
+  "ruleSet": [
+    "plugin:@performance/recommended",
+    "plugin:@typescript-eslint/recommended"
+  ],
+  "rules": {}
+}

@@ -32,6 +32,9 @@ export class GoalPlanService {
   static async generate(goal: StudyGoal, sessions: StudySession[],
                         config: LLMConfig, cancelKey: string = ''): Promise<PlanResult> {
     const profile: LearnerProfile = await ProfileSnapshotStore.resolve(sessions);
+    if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+      return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
+    }
     const goalText: string = GoalPlanService.describeGoal(goal);
     const bundle: PromptBundle = PromptBuilder.goalPlan(goalText, profile);
 
@@ -45,22 +48,32 @@ export class GoalPlanService {
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         reason);
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
+      }
       return await GoalPlanService.persist(fallback);
     }
 
     const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, false, [], cancelKey);
     if (!result.ok) {
       // 用户主动取消时不再生成降级计划
-      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+      if (result.cancelled === true ||
+        (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey))) {
         return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         result.error);
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
+      }
       return await GoalPlanService.persist(fallback);
     }
     if (result.content.trim().length === 0) {
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         t('云端返回内容为空'));
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return { ok: false, plan: null, source: '', degraded: false, error: t('请求已取消'), cancelled: true };
+      }
       return await GoalPlanService.persist(fallback);
     }
 

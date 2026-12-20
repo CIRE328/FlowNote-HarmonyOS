@@ -57,6 +57,40 @@ export struct MaterialPanel {
   // 整理请求序号：仅最新一次发起的结果允许写回界面
   private libRunSeq: number = 0;
   private idSeq: number = 0;
+  // 分类卡片稳定 key（与 libResult.categories 对齐），删除空分类后不复用错位
+  private categoryKeys: string[] = [];
+  private categoryKeySeq: number = 0;
+  @State failedImageIds: string[] = [];
+
+  private nextCategoryKey(): string {
+    this.categoryKeySeq++;
+    return 'cat_' + this.categoryKeySeq.toString();
+  }
+
+  private resetCategoryKeys(categories: MaterialCategory[]): void {
+    const keys: string[] = [];
+    for (let i = 0; i < categories.length; i++) {
+      keys.push(this.nextCategoryKey());
+    }
+    this.categoryKeys = keys;
+  }
+
+  private categoryKeyAt(index: number): string {
+    if (index < this.categoryKeys.length) {
+      return this.categoryKeys[index];
+    }
+    return 'cat_orphan_' + index.toString();
+  }
+
+  private isImageFailed(id: string): boolean {
+    return this.failedImageIds.indexOf(id) >= 0;
+  }
+
+  private markImageFailed(id: string): void {
+    if (this.failedImageIds.indexOf(id) < 0) {
+      this.failedImageIds = [...this.failedImageIds, id];
+    }
+  }
 
   private nextMaterialId(): string {
     this.idSeq++;
@@ -298,6 +332,7 @@ export struct MaterialPanel {
         return;
       }
       this.libResult = result;
+      this.resetCategoryKeys(result.categories);
     } catch (error) {
       if (seq !== this.libRunSeq) {
         return;
@@ -305,6 +340,7 @@ export struct MaterialPanel {
       const failed: OrganizeResult = emptyOrganizeResult();
       failed.error = t("整理失败，请重试");
       this.libResult = failed;
+      this.resetCategoryKeys(failed.categories);
     } finally {
       if (seq === this.libRunSeq) {
         this.libBusy = false;
@@ -369,6 +405,7 @@ export struct MaterialPanel {
   // 把某条资料从分类移到「未分类」
   private removeFromCategory(catIndex: number, itemId: string): void {
     const next: MaterialCategory[] = [];
+    const nextKeys: string[] = [];
     let rest: string[] = [];
     for (let i = 0; i < this.libResult.categories.length; i++) {
       const c: MaterialCategory = this.libResult.categories[i];
@@ -383,9 +420,11 @@ export struct MaterialPanel {
         }
         if (ids.length > 0) {
           next.push({ name: c.name, itemIds: ids, reason: c.reason });
+          nextKeys.push(this.categoryKeyAt(i));
         }
       } else {
         next.push(c);
+        nextKeys.push(this.categoryKeyAt(i));
       }
     }
     // 找现有「未分类」桶合并
@@ -406,7 +445,9 @@ export struct MaterialPanel {
     }
     if (!merged && rest.length > 0) {
       next.push({ name: '未分类', itemIds: rest, reason: '用户手动移出分类' });
+      nextKeys.push(this.nextCategoryKey());
     }
+    this.categoryKeys = nextKeys;
     const updated: OrganizeResult = {
       ok: this.libResult.ok,
       categories: next,
@@ -566,10 +607,12 @@ export struct MaterialPanel {
     showToast(this.getUIContext(), { message: t("资料已删除"), duration: 1800 });
   }
 
-  // 从当前分类结果中剔除已删除资料的 id，避免结果里残留失效条目
+  // 从当前分类结果中剔除已删除资料的 id，并清理摘要/重复/外文提示中的过期引用
   private dropIdFromResult(id: string): void {
     const next: MaterialCategory[] = [];
-    for (const c of this.libResult.categories) {
+    const nextKeys: string[] = [];
+    for (let i = 0; i < this.libResult.categories.length; i++) {
+      const c: MaterialCategory = this.libResult.categories[i];
       const ids: string[] = [];
       for (const itemId of c.itemIds) {
         if (itemId !== id) {
@@ -578,16 +621,45 @@ export struct MaterialPanel {
       }
       if (ids.length > 0) {
         next.push({ name: c.name, itemIds: ids, reason: c.reason });
+        nextKeys.push(this.categoryKeyAt(i));
       }
     }
+    this.categoryKeys = nextKeys;
+    const stale: string[] = [id];
+    for (const m of this.libItems) {
+      if (m.id === id) {
+        if (m.title.length > 0) {
+          stale.push(m.title);
+        }
+        if (m.content.length > 0) {
+          stale.push('"' + m.content.substring(0, 12));
+        }
+      }
+    }
+    const cleanLines = (lines: string[]): string[] => {
+      const kept: string[] = [];
+      for (const line of lines) {
+        let hit: boolean = false;
+        for (const token of stale) {
+          if (token.length > 0 && line.indexOf(token) >= 0) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          kept.push(line);
+        }
+      }
+      return kept;
+    };
     const updated: OrganizeResult = {
       ok: this.libResult.ok,
       categories: next,
       webUsed: this.libResult.webUsed,
       webSources: this.libResult.webSources,
-      foreignNotes: this.libResult.foreignNotes,
-      summaries: this.libResult.summaries,
-      duplicateHints: this.libResult.duplicateHints,
+      foreignNotes: cleanLines(this.libResult.foreignNotes),
+      summaries: cleanLines(this.libResult.summaries),
+      duplicateHints: cleanLines(this.libResult.duplicateHints),
       source: this.libResult.source,
       degraded: this.libResult.degraded,
       citation: this.libResult.citation,
@@ -696,12 +768,19 @@ export struct MaterialPanel {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(Theme.RADIUS_SM)
           }
           .width('100%')
-          if (m.mediaUri.length > 0) {
+          if (m.mediaUri.length > 0 && !this.isImageFailed(m.id)) {
             Image(m.mediaUri)
               .width('100%').height(110)
               .objectFit(ImageFit.Contain)
               .backgroundColor(Theme.BG)
               .borderRadius(Theme.RADIUS_MD)
+              .margin({ top: Theme.SP_SM })
+              .onError(() => { this.markImageFailed(m.id); })
+          } else if (m.mediaUri.length > 0) {
+            Text(t("图片文件缺失或已失效，无法预览"))
+              .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
+              .width('100%').padding(Theme.SP_SM)
+              .backgroundColor(Theme.BG).borderRadius(Theme.RADIUS_MD)
               .margin({ top: Theme.SP_SM })
           }
           Row() {
@@ -835,7 +914,7 @@ export struct MaterialPanel {
           .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
           .border({ width: 1, color: Theme.DIVIDER })
           .margin({ bottom: Theme.SP_SM })
-        }, (c: MaterialCategory, idx: number) => 'cat_' + idx.toString())
+        }, (c: MaterialCategory, idx: number) => this.categoryKeyAt(idx))
 
         // 长文本端侧抽取式摘要
         if (this.libResult.summaries.length > 0) {
@@ -843,11 +922,11 @@ export struct MaterialPanel {
             Text(this.libResult.degraded ? t("长文本摘要 · 端侧抽取式") : t("长文本摘要"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .fontWeight(FontWeight.Bold).width('100%')
-            ForEach(this.libResult.summaries, (line: string) => {
+            ForEach(this.libResult.summaries, (line: string, index: number) => {
               Text(line)
                 .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
                 .width('100%').margin({ top: 6 })
-            }, (line: string) => line)
+            }, (line: string, index: number) => 'summary_' + index.toString())
           }
           .width('100%').padding(Theme.SP_MD)
           .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_MD)
@@ -860,11 +939,11 @@ export struct MaterialPanel {
             Text(t("疑似重复资料"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.WARNING)
               .fontWeight(FontWeight.Bold).width('100%')
-            ForEach(this.libResult.duplicateHints, (line: string) => {
+            ForEach(this.libResult.duplicateHints, (line: string, index: number) => {
               Text(line)
                 .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
                 .width('100%').margin({ top: 6 })
-            }, (line: string) => line)
+            }, (line: string, index: number) => 'duplicate_' + index.toString())
           }
           .width('100%').padding(Theme.SP_MD)
           .backgroundColor(Theme.WARNING_LIGHT).borderRadius(Theme.RADIUS_MD)
@@ -877,11 +956,11 @@ export struct MaterialPanel {
             Text(this.libResult.degraded ? t("外文资料提示（端侧未翻译）") : t("外文资料 · 中文摘要与术语对照（云端生成）"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .fontWeight(FontWeight.Bold).width('100%')
-            ForEach(this.libResult.foreignNotes, (line: string) => {
+            ForEach(this.libResult.foreignNotes, (line: string, index: number) => {
               Text(line)
                 .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
                 .width('100%').margin({ top: 6 })
-            }, (line: string) => line)
+            }, (line: string, index: number) => 'foreign_' + index.toString())
           }
           .width('100%').padding(Theme.SP_MD)
           .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_MD)

@@ -117,21 +117,28 @@ export class MaterialStore {
       return [];
     }
     try {
-      const raw: MaterialItem[] = JSON.parse(json) as MaterialItem[];
+      const rawList: (MaterialItem | null)[] = JSON.parse(json) as (MaterialItem | null)[];
+      if (!Array.isArray(rawList)) {
+        await StorageService.putString('flownote_materials_corrupt', json);
+        return [];
+      }
       const result: MaterialItem[] = [];
-      for (const m of raw) {
+      for (const m of rawList) {
+        if (m === null || m === undefined || typeof m !== 'object') {
+          continue;
+        }
         result.push({
-          id: m.id,
-          title: m.title,
-          content: m.content,
-          course: m.course,
-          scene: m.scene,
-          lang: m.lang,
-          origin: m.origin,
-          category: m.category,
-          summary: m.summary,
-          mediaUri: m.mediaUri ?? '',
-          createdAt: m.createdAt
+          id: typeof m.id === 'string' ? m.id : '',
+          title: typeof m.title === 'string' ? m.title : '',
+          content: typeof m.content === 'string' ? m.content : '',
+          course: typeof m.course === 'string' ? m.course : '',
+          scene: typeof m.scene === 'string' ? m.scene : '',
+          lang: typeof m.lang === 'string' ? m.lang : MaterialLang.ZH,
+          origin: typeof m.origin === 'string' ? m.origin : MaterialOrigin.PASTE,
+          category: typeof m.category === 'string' ? m.category : '',
+          summary: typeof m.summary === 'string' ? m.summary : '',
+          mediaUri: typeof m.mediaUri === 'string' ? m.mediaUri : '',
+          createdAt: typeof m.createdAt === 'number' ? m.createdAt : 0
         });
       }
       return result;
@@ -284,7 +291,22 @@ export class MaterialStore {
       return [];
     }
     try {
-      return JSON.parse(json) as MaterialCategory[];
+      const rawList: (MaterialCategory | null)[] = JSON.parse(json) as (MaterialCategory | null)[];
+      if (!Array.isArray(rawList)) {
+        return [];
+      }
+      const result: MaterialCategory[] = [];
+      for (const c of rawList) {
+        if (c === null || c === undefined || typeof c !== 'object') {
+          continue;
+        }
+        result.push({
+          name: typeof c.name === 'string' ? c.name : '',
+          itemIds: Array.isArray(c.itemIds) ? c.itemIds : [],
+          reason: typeof c.reason === 'string' ? c.reason : ''
+        });
+      }
+      return result;
     } catch (error) {
       return [];
     }
@@ -375,8 +397,11 @@ export class MaterialStore {
           catsOk = await StorageService.putStringChecked(KEY_CATEGORIES, JSON.stringify(nextCats));
         }
       }
-      const v: number = await MaterialStore.version();
-      const versionOk: boolean = await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
+      let versionOk: boolean = true;
+      if (itemsOk && catsOk) {
+        const v: number = await MaterialStore.version();
+        versionOk = await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
+      }
       ok = itemsOk && catsOk && versionOk;
     }).then(() => ok);
   }

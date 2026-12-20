@@ -43,6 +43,7 @@ export interface DocumentPickResult {
 export interface CameraPreviewResult {
   success: boolean;
   message: string;
+  token?: number;
 }
 
 // 进行中的相机预览会话句柄
@@ -60,6 +61,17 @@ export class DeviceService {
   private static previewState: CameraPreviewState | null = null;
   // 屏幕旋转/折叠形态变化时同步更新预览旋转角度
   private static displayChangeCallback: Callback<number> | null = null;
+  // 预览会话代次：并发启动/关闭时使过期的异步启动流程自行释放并放弃写入
+  private static previewGeneration: number = 0;
+
+  private static releasePhoto(photo: camera.Photo): void {
+    try {
+      const task: Promise<void> = photo.release();
+      task.catch(() => {});
+    } catch (error) {
+      // 忽略释放异常
+    }
+  }
 
   // 读取当前屏幕相对设备自然方向的顺时针旋转角度（0/90/180/270）
   private static displayRotationDegree(): number {
@@ -106,7 +118,11 @@ export class DeviceService {
   static async startCameraPreview(context: common.Context,
                                   surfaceId: string): Promise<CameraPreviewResult> {
     await DeviceService.closeCameraPreview();
+    const token: number = ++DeviceService.previewGeneration;
     const granted: boolean = await DeviceService.ensureCameraPermission(context);
+    if (DeviceService.previewGeneration !== token) {
+      return { success: false, message: t("相机预览已取消") };
+    }
     if (!granted) {
       return { success: false, message: t("未获得相机权限") };
     }
@@ -133,6 +149,10 @@ export class DeviceService {
 
       cameraInput = cameraManager.createCameraInput(device);
       await cameraInput.open();
+      if (DeviceService.previewGeneration !== token) {
+        await cameraInput.close();
+        return { success: false, message: t("相机预览已取消") };
+      }
       previewOutput = cameraManager.createPreviewOutput(previewProfile, surfaceId);
 
       if (photoProfile !== null) {
@@ -147,19 +167,25 @@ export class DeviceService {
         session.addOutput(photoOutput);
       }
       await session.commitConfig();
+      if (DeviceService.previewGeneration !== token) {
+        await DeviceService.releaseStartResources(session, photoOutput, previewOutput, cameraInput);
+        session = null;
+        photoOutput = null;
+        previewOutput = null;
+        cameraInput = null;
+        return { success: false, message: t("相机预览已取消") };
+      }
       // commitConfig 后、start 前设置预览旋转角度，适配平板与折叠屏展开态
       DeviceService.applyPreviewRotation(previewOutput);
-      if (DeviceService.displayChangeCallback === null) {
-        const cb: Callback<number> = (): void => {
-          const state: CameraPreviewState | null = DeviceService.previewState;
-          DeviceService.applyPreviewRotation(state !== null ? state.previewOutput : null);
-        };
-        DeviceService.displayChangeCallback = cb;
-        try {
-          display.on('change', cb);
-        } catch (e) { /* 忽略监听注册异常 */ }
-      }
       await session.start();
+      if (DeviceService.previewGeneration !== token) {
+        await DeviceService.releaseStartResources(session, photoOutput, previewOutput, cameraInput);
+        session = null;
+        photoOutput = null;
+        previewOutput = null;
+        cameraInput = null;
+        return { success: false, message: t("相机预览已取消") };
+      }
 
       DeviceService.previewState = {
         cameraInput: cameraInput,
@@ -168,7 +194,20 @@ export class DeviceService {
         receiver: null,
         session: session
       };
-      return { success: true, message: '' };
+      // 仅在预览真正启动成功后注册屏幕方向监听，避免启动失败时监听泄漏
+      if (DeviceService.displayChangeCallback === null) {
+        const cb: Callback<number> = (): void => {
+          const state: CameraPreviewState | null = DeviceService.previewState;
+          DeviceService.applyPreviewRotation(state !== null ? state.previewOutput : null);
+        };
+        DeviceService.displayChangeCallback = cb;
+        try {
+          display.on('change', cb);
+        } catch (e) {
+          DeviceService.displayChangeCallback = null;
+        }
+      }
+      return { success: true, message: '', token: token };
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] startCameraPreview failed: ${err.code} ${err.message}`);
@@ -209,8 +248,40 @@ export class DeviceService {
     return await DeviceService.takePhoto(context);
   }
 
+  // 当前预览会话代次，供调用方在异步操作后仅关闭自己持有的预览会话
+  static currentPreviewToken(): number {
+    return DeviceService.previewGeneration;
+  }
+
+  static async closeCameraPreviewIfToken(token: number): Promise<void> {
+    if (DeviceService.previewGeneration !== token) {
+      return;
+    }
+    await DeviceService.closeCameraPreview();
+  }
+
+  // 释放启动流程中尚未挂到 previewState 的局部资源
+  private static async releaseStartResources(session: camera.PhotoSession | null,
+    photoOutput: camera.PhotoOutput | null, previewOutput: camera.PreviewOutput | null,
+    cameraInput: camera.CameraInput | null): Promise<void> {
+    if (session !== null) {
+      try { await session.stop(); } catch (e) { /* 忽略释放异常 */ }
+      try { await session.release(); } catch (e) { /* 忽略释放异常 */ }
+    }
+    if (photoOutput !== null) {
+      try { await photoOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+    }
+    if (previewOutput !== null) {
+      try { await previewOutput.release(); } catch (e) { /* 忽略释放异常 */ }
+    }
+    if (cameraInput !== null) {
+      try { await cameraInput.close(); } catch (e) { /* 忽略释放异常 */ }
+    }
+  }
+
   // 关闭预览并释放全部相机资源（幂等）
   static async closeCameraPreview(): Promise<void> {
+    DeviceService.previewGeneration++;
     const state: CameraPreviewState | null = DeviceService.previewState;
     DeviceService.previewState = null;
     if (DeviceService.displayChangeCallback !== null) {
@@ -364,7 +435,7 @@ export class DeviceService {
       const atManager = abilityAccessCtrl.createAtManager();
       const permissions: Array<Permissions> = ['ohos.permission.CAMERA'];
       const result = await atManager.requestPermissionsFromUser(context, permissions);
-      return result.authResults[0] === 0;
+      return result.authResults.length > 0 && result.authResults[0] === 0;
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] camera permission failed: ${err.code}, ${err.message}`);
@@ -416,6 +487,17 @@ export class DeviceService {
     return new Promise<ArrayBuffer | null>((resolve: (value: ArrayBuffer | null) => void) => {
       let settled: boolean = false;
       let timer: number = -1;
+      let handler: ((err: BusinessError, photo: camera.Photo) => void) | null = null;
+      const detach = (): void => {
+        if (handler !== null) {
+          try {
+            photoOutput.off('photoAvailable', handler);
+          } catch (error) {
+            // 忽略注销异常
+          }
+          handler = null;
+        }
+      };
       const finish = (bytes: ArrayBuffer | null): void => {
         if (settled) {
           return;
@@ -424,13 +506,21 @@ export class DeviceService {
         if (timer >= 0) {
           clearTimeout(timer);
         }
+        detach();
         resolve(bytes);
       };
       timer = setTimeout(() => {
         finish(null);
       }, 10000);
-      photoOutput.on('photoAvailable', (err: BusinessError, photo: camera.Photo) => {
+      handler = (err: BusinessError, photo: camera.Photo): void => {
         if (err) {
+          if (photo !== undefined && photo !== null) {
+            DeviceService.releasePhoto(photo);
+          }
+          finish(null);
+          return;
+        }
+        if (photo === undefined || photo === null) {
           finish(null);
           return;
         }
@@ -443,7 +533,8 @@ export class DeviceService {
           try { await photo.release(); } catch (e) { /* 忽略释放异常 */ }
           finish(null);
         });
-      });
+      };
+      photoOutput.on('photoAvailable', handler);
       // 写入当前设备方向对应的拍照旋转角度，避免平板/折叠屏拍到侧向照片
       const rotation: camera.ImageRotation = DeviceService.photoRotation(photoOutput);
       photoOutput.capture({ rotation: rotation }).catch(() => {
@@ -472,6 +563,9 @@ export class DeviceService {
         finish(null);
       }, 10000);
       receiver.on('imageArrival', () => {
+        if (settled) {
+          return;
+        }
         receiver.readNextImage().then(async (img: image.Image) => {
           try {
             const bytes: ArrayBuffer | null =
@@ -583,7 +677,7 @@ export class DeviceService {
       const atManager = abilityAccessCtrl.createAtManager();
       const permissions: Array<Permissions> = ['ohos.permission.MICROPHONE'];
       const result = await atManager.requestPermissionsFromUser(context, permissions);
-      return result.authResults[0] === 0;
+      return result.authResults.length > 0 && result.authResults[0] === 0;
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] mic permission failed: ${err.code}, ${err.message}`);
@@ -763,6 +857,7 @@ export class DeviceService {
       const err = error as Error;
       const be = error as BusinessError;
       console.warn(`[FlowNote] copyUriToSandbox failed: ${be.code} ${be.message}`);
+      try { fileIo.unlinkSync(dest); } catch (cleanupError) { /* 忽略清理失败 */ }
       throw err;
     }
   }

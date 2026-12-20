@@ -7,7 +7,7 @@
 //            另提供 6 个功能级开关（features），精细控制各业务入口是否调用云端。
 
 import { StorageService } from './StorageService';
-import { SecretStore, SECRET_ALIAS_LLM_KEY } from './SecretStore';
+import { SecretStore, SECRET_ALIAS_LLM_KEY, SecretRead } from './SecretStore';
 
 export interface LLMFeatureFlags {
   captureTranslate: boolean;   // 采集后自动翻译
@@ -54,6 +54,14 @@ interface RawLLMConfig {
 const KEY_LLM_CONFIG: string = 'llm_config_json';
 
 export class LLMConfigService {
+  // 配置写入串行队列：避免并发保存交错导致旧密钥/旧配置覆盖新值
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = LLMConfigService.writeChain.then(task, task);
+    LLMConfigService.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   static defaultFeatures(): LLMFeatureFlags {
     return {
@@ -121,10 +129,17 @@ export class LLMConfigService {
     };
   }
 
-  static async save(config: LLMConfig): Promise<boolean> {
+  static save(config: LLMConfig): Promise<boolean> {
+    let ok: boolean = false;
+    return LLMConfigService.enqueue(async () => {
+      ok = await LLMConfigService.doSave(config);
+    }).then(() => ok);
+  }
+
+  private static async doSave(config: LLMConfig): Promise<boolean> {
     // 先保存密钥，失败则整体不写入，避免出现"配置已保存但密钥丢失"的假成功
     const key: string = config.apiKey.trim();
-    const previousKey: string = await SecretStore.get(SECRET_ALIAS_LLM_KEY);
+    const previousKey: SecretRead = await SecretStore.readForRollback(SECRET_ALIAS_LLM_KEY);
     const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_LLM_KEY, key);
     if (!keyOk) {
       return false;
@@ -141,8 +156,10 @@ export class LLMConfigService {
     };
     const saved: boolean = await StorageService.putStringChecked(KEY_LLM_CONFIG, JSON.stringify(safe));
     if (!saved) {
-      // 配置落盘失败时回滚已写入的密钥，避免只改了一半
-      await SecretStore.put(SECRET_ALIAS_LLM_KEY, previousKey);
+      // 配置落盘失败时回滚已写入的密钥；旧密钥读取状态未知时不贸然覆盖/删除真实密钥
+      if (previousKey.known) {
+        await SecretStore.put(SECRET_ALIAS_LLM_KEY, previousKey.value);
+      }
       return false;
     }
     return true;

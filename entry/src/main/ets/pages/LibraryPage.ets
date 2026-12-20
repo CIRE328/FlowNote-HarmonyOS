@@ -39,7 +39,7 @@ export struct LibraryPage {
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
         top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
     .opacity(this.language.length >= 0 ? 1 : 1)

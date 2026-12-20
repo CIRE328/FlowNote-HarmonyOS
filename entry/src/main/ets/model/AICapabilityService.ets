@@ -74,12 +74,19 @@ export class AICapabilityService {
     }
   }
 
+  private static localPath(uri: string): string {
+    return uri.startsWith('file://') ? uri.substring('file://'.length) : uri;
+  }
+
   // 直接识别一个 PixelMap 中的文字（供扫描件/图片型 PDF 逐页渲染 OCR 使用）。
   // directionDetection 可配置；首次识别为空时自动开启方向检测重试一次（兼容旋转/斜拍板书）。
   // 注意：不释放传入的 pixelMap，由调用方负责释放。
   static async recognizePixelMap(pixelMap: image.PixelMap,
                                  directionDetection: boolean = false): Promise<OcrResult> {
-    await AICapabilityService.ensureOcr();
+    const ready: boolean = await AICapabilityService.ensureOcr();
+    if (!ready) {
+      return { success: false, text: '', message: t("端侧 OCR 不可用：") + t("当前设备不支持端侧文字识别") };
+    }
     try {
       const visionInfo: textRecognition.VisionInfo = { pixelMap: pixelMap };
       const config: textRecognition.TextRecognitionConfiguration = {
@@ -106,14 +113,16 @@ export class AICapabilityService {
   // 识别图片（uri 来自底层相机拍照 / PhotoViewPicker）中的文字
   static async recognizeImage(uri: string,
                               directionDetection: boolean = false): Promise<OcrResult> {
-    await AICapabilityService.ensureOcr();
+    const ready: boolean = await AICapabilityService.ensureOcr();
+    if (!ready) {
+      return { success: false, text: '', message: t("端侧 OCR 不可用：") + t("当前设备不支持端侧文字识别") };
+    }
     let file: fileIo.File | null = null;
     let source: image.ImageSource | null = null;
     let pixelMap: image.PixelMap | null = null;
     try {
-      // 应用沙箱图片以 file:// 形式传入时，打开文件前去掉协议前缀
-      const openPath: string = uri.startsWith('file:///data/')
-        ? uri.substring('file://'.length) : uri;
+      // 本地图片以 file:// 形式传入时，打开文件前去掉协议前缀
+      const openPath: string = AICapabilityService.localPath(uri);
       file = fileIo.openSync(openPath, fileIo.OpenMode.READ_ONLY);
       source = image.createImageSource(file.fd);
       // 根据原图尺寸计算 desiredSize 上限，避免超大图一次性解码造成内存峰值过高
@@ -189,7 +198,7 @@ interface SliceResult {
   error: string;
 }
 
-const OFFLINE_SOURCE: string = t("导入音频 · 端侧离线转写");
+const OFFLINE_SOURCE_KEY: string = "导入音频 · 端侧离线转写";
 const OFFLINE_SAMPLE_RATE: number = 16000;
 const OFFLINE_SLICE_SECONDS: number = 56;
 const OFFLINE_SLICE_BYTES: number = OFFLINE_SLICE_SECONDS * OFFLINE_SAMPLE_RATE * 2;
@@ -203,7 +212,7 @@ export class OfflineAudioTranscriber {
   private static readFileBytes(path: string): Uint8Array | null {
     let file: fileIo.File | null = null;
     try {
-      const openPath: string = path.startsWith('file:///data/')
+      const openPath: string = path.startsWith('file://')
         ? path.substring('file://'.length) : path;
       file = fileIo.openSync(openPath, fileIo.OpenMode.READ_ONLY);
       const stat: fileIo.Stat = fileIo.statSync(file.fd);
@@ -479,7 +488,7 @@ export class OfflineAudioTranscriber {
                               options?: OfflineTranscribeOptions): Promise<OfflineTranscribeResult> {
     const started: number = Date.now();
     const base: OfflineTranscribeResult = {
-      ok: false, text: '', source: OFFLINE_SOURCE, error: '',
+      ok: false, text: '', source: t(OFFLINE_SOURCE_KEY), error: '',
       slices: 0, durationMs: 0, cancelled: false
     };
     if (!canIUse('SystemCapability.AI.SpeechRecognizer')) {
@@ -570,6 +579,7 @@ export class SpeechSession {
   private errorHandler: ((message: string) => void) | null = null;
   private stopping: boolean = false;
   private rotating: boolean = false;
+  private startToken: number = 0;
   private sessionSeq: number = 0;
   private rotateTimer: number = -1;
   private completeResolver: (() => void) | null = null;
@@ -690,7 +700,7 @@ export class SpeechSession {
       console.warn(`[FlowNote] ASR rotate finish failed: ${e.code}`);
     }
     await this.waitComplete(ASR_COMPLETE_TIMEOUT_MS);
-    if (this.engine === null || this.stopping) {
+    if (this.engine === null || this.stopping || this.engine !== engine) {
       this.rotating = false;
       return;
     }
@@ -707,19 +717,23 @@ export class SpeechSession {
   // onError 可选，识别异常时通知 UI 重置录音状态。
   async start(onUpdate: (text: string) => void,
               onError?: (message: string) => void): Promise<boolean> {
+    const token: number = ++this.startToken;
     try {
-      // 重复启动前先释放已有识别引擎，避免引擎与麦克风资源泄漏
+      // 重复启动前先释放已有识别引擎与定时器，避免引擎与麦克风资源泄漏
       if (this.engine !== null) {
-        const oldEngine = this.engine;
-        this.engine = null;
-        try {
-          oldEngine.shutdown();
-        } catch (shutdownError) {
-          // 忽略旧引擎释放异常
-        }
+        this.cleanupEngine();
       }
       // online: 1 = 离线（端侧）模式，当前仅支持离线
       const engine = await speechRecognizer.createEngine({ language: 'zh-CN', online: 1 });
+      // 创建期间若 stop()/cancel()/新一轮 start() 已发生，立即释放新引擎并放弃启动
+      if (token !== this.startToken) {
+        try {
+          engine.shutdown();
+        } catch (shutdownError) {
+          // 忽略释放异常
+        }
+        return false;
+      }
       this.engine = engine;
       this.collected = '';
       this.partial = '';
@@ -767,6 +781,10 @@ export class SpeechSession {
       };
       engine.setListener(listener);
 
+      if (token !== this.startToken) {
+        this.cleanupEngine();
+        return false;
+      }
       if (!this.startNewSession(engine)) {
         this.engine = null;
         try { engine.shutdown(); } catch (e) { /* 忽略 */ }
@@ -777,7 +795,9 @@ export class SpeechSession {
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] ASR start failed: ${e.code}, ${e.message}`);
-      this.engine = null;
+      if (token === this.startToken) {
+        this.engine = null;
+      }
       return false;
     }
   }
@@ -787,6 +807,7 @@ export class SpeechSession {
     if (this.stopping) {
       return this.collected;
     }
+    this.startToken++;
     this.stopping = true;
     this.clearRotateTimer();
     const engine = this.engine;
@@ -812,6 +833,7 @@ export class SpeechSession {
 
   // 取消放弃：直接 cancel() 并释放，不等待 onComplete，不保留未完成的中间结果
   async cancel(): Promise<string> {
+    this.startToken++;
     this.stopping = true;
     this.clearRotateTimer();
     const engine = this.engine;
@@ -867,6 +889,8 @@ export class TtsReader {
   private requestSeq: number = 0;
   // 引擎初始化代次与并发创建复用：shutdown 时自增代次，使在途创建完成后立即释放，避免泄漏
   private initToken: number = 0;
+  // 朗读会话代次：stop()/shutdown() 自增，使初始化期间的 speak/speakAll 在完成后放弃启动
+  private sessionToken: number = 0;
   private enginePromise: Promise<textToSpeech.TextToSpeechEngine | null> | null = null;
 
   isSpeaking(): boolean {
@@ -1084,8 +1108,12 @@ export class TtsReader {
     if (this.speaking) {
       this.stop();
     }
+    const token: number = ++this.sessionToken;
     this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
+    if (token !== this.sessionToken) {
+      return false;
+    }
     if (engine === null) {
       this.emit(TtsState.ERROR, t("当前设备不支持端侧语音朗读"));
       return false;
@@ -1112,8 +1140,12 @@ export class TtsReader {
     if (this.speaking) {
       this.stop();
     }
+    const token: number = ++this.sessionToken;
     this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
+    if (token !== this.sessionToken) {
+      return false;
+    }
     if (engine === null) {
       this.emit(TtsState.ERROR, t("当前设备不支持端侧语音朗读"));
       return false;
@@ -1133,6 +1165,7 @@ export class TtsReader {
   // 手动打断：停止当前播报并丢弃剩余分段
   stop(): void {
     const wasSpeaking: boolean = this.speaking;
+    this.sessionToken++;
     this.cancelled = true;
     this.generation++;
     this.speaking = false;

@@ -1159,7 +1159,16 @@ const EN_MAP: Record<string, string> = {
   "计划保存失败，请重试": "Failed to save plan. Please try again",
   "资料库同步失败，笔记已保存": "Material library sync failed; the note was saved",
   "页面上下文不可用，请重试": "Page context unavailable. Please try again.",
-  "已恢复 {0} 条笔记，但接力包清除失败，请重新发起接力": "Restored {0} notes, but failed to clear the relay package. Please send the relay again."
+  "已恢复 {0} 条笔记，但接力包清除失败，请重新发起接力": "Restored {0} notes, but failed to clear the relay package. Please send the relay again.",
+  "关闭": "Close",
+  "相机预览已取消": "Camera preview cancelled",
+  "当前设备不支持端侧文字识别": "This device does not support on-device text recognition",
+  "画布尚未就绪，请重试": "Canvas is not ready yet. Please try again",
+  "音频文件为空，无法转写": "Audio file is empty and cannot be transcribed",
+  "文件为空或读取失败": "File is empty or could not be read",
+  "每周期投入分钟数需为 10~2000 的整数": "Minutes per period must be an integer between 10 and 2000",
+  "本次回答未引用画像维度，未调整权重": "This answer did not cite profile dimensions, so weights were not adjusted",
+  "图片文件缺失或已失效，无法预览": "Image file is missing or invalid and cannot be previewed"
 };
 
 export function normalizeLanguage(lang: string | undefined): string {

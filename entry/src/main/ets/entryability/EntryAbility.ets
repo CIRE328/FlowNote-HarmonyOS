@@ -62,6 +62,9 @@ export default class EntryAbility extends UIAbility {
   private pendingStatusHasSync: boolean = false;
   private pendingStatusNoteCount: number = 0;
   private pendingStatusDeviceLabel: string = '';
+  // 冷启动接续时恢复设备覆盖设置前暂存的阅读位置
+  private pendingScrollValue: number = 0;
+  private pendingScrollFromCategory: string = '';
 
   // 应用启动：初始化数据 + 恢复可能的接续数据
   // 注意：生命周期方法签名必须保持 void，异步初始化放入独立方法
@@ -85,6 +88,20 @@ export default class EntryAbility extends UIAbility {
       }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'restore device override failed');
+    }
+    // 设备覆盖设置已恢复，使用生效设备名重算冷启动接续提示与待恢复阅读位置
+    if (this.pendingStatusReady) {
+      this.pendingStatusDeviceLabel = this.currentDeviceLabel();
+    }
+    if (this.pendingScrollValue > 0) {
+      const fromLabel: string = DeviceTypeService.categoryLabel(
+        DeviceTypeService.parseCategory(this.pendingScrollFromCategory));
+      if (fromLabel === this.currentDeviceLabel()) {
+        AppStorage.setOrCreate('flownote_pending_scroll', 0);
+        AppStorage.setOrCreate('flownote_pending_scroll', this.pendingScrollValue);
+      }
+      this.pendingScrollValue = 0;
+      this.pendingScrollFromCategory = '';
     }
     // 语言已恢复，再生成冷启动接续的界面提示文案
     this.applyPendingRestoreStatus();
@@ -358,9 +375,17 @@ export default class EntryAbility extends UIAbility {
           // 仅同类设备恢复像素滚动位置，跨设备屏幕尺寸不同不恢复，避免跳到错误位置
           const fromLabel: string = DeviceTypeService.categoryLabel(
             DeviceTypeService.parseCategory(pkg.fromCategory));
-          if (pkg.scrollOffset > 0 && fromLabel === currentLabel) {
-            AppStorage.setOrCreate('flownote_pending_scroll', 0);
-            AppStorage.setOrCreate('flownote_pending_scroll', pkg.scrollOffset);
+          if (pkg.scrollOffset > 0) {
+            if (this.dataInitialized) {
+              if (fromLabel === currentLabel) {
+                AppStorage.setOrCreate('flownote_pending_scroll', 0);
+                AppStorage.setOrCreate('flownote_pending_scroll', pkg.scrollOffset);
+              }
+            } else {
+              // 冷启动时设备覆盖值尚未从存储恢复，先暂存待 initData 恢复后再判断并应用
+              this.pendingScrollValue = pkg.scrollOffset;
+              this.pendingScrollFromCategory = pkg.fromCategory;
+            }
           }
         }
         // 只有本机存在该会话时才切换，避免 activeId 悬空

@@ -46,7 +46,12 @@ export class ProfileEngine {
     const masteryJson: string = await StorageService.getString('review_mastery', '{}');
     let mastery: Record<string, number> = {};
     try {
-      mastery = JSON.parse(masteryJson) as Record<string, number>;
+      const parsedMastery: Record<string, number> | null =
+        JSON.parse(masteryJson) as Record<string, number> | null;
+      if (parsedMastery !== null && typeof parsedMastery === 'object' &&
+        !Array.isArray(parsedMastery)) {
+        mastery = parsedMastery;
+      }
     } catch (error) {
       mastery = {};
     }

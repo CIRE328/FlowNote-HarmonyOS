@@ -49,10 +49,27 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
   }
 
+  // 打开 Preferences 前清理进程内缓存，避免卡片进程复用时读到主应用更新前的旧值
+  private async openStore(): Promise<preferences.Preferences | null> {
+    try {
+      await preferences.removePreferencesFromCache(this.context, STORE_NAME);
+    } catch (cacheError) {
+      // 清理缓存失败时仍尝试读取
+    }
+    try {
+      return await preferences.getPreferences(this.context, STORE_NAME);
+    } catch (error) {
+      return null;
+    }
+  }
+
   // 读取真实待复习数量：优先按本机会话与复习排程实时计算，避免仅依赖复习页写入的缓存
   private async readPending(): Promise<number> {
     try {
-      const store = await preferences.getPreferences(this.context, STORE_NAME);
+      const store: preferences.Preferences | null = await this.openStore();
+      if (store === null) {
+        return 0;
+      }
       const sessionsJson: string = await store.get(KEY_SESSIONS, '') as string;
       if (sessionsJson.length > 0) {
         const sessions: StudySession[] = StorageService.decodeSessions(sessionsJson);
@@ -94,7 +111,10 @@ export default class EntryFormAbility extends FormExtensionAbility {
   // 读取主应用保存的界面语言，供卡片同步显示语言
   private async readLang(): Promise<string> {
     try {
-      const store = await preferences.getPreferences(this.context, STORE_NAME);
+      const store: preferences.Preferences | null = await this.openStore();
+      if (store === null) {
+        return 'zh-CN';
+      }
       const lang: string = await store.get('language', 'zh-CN') as string;
       return lang === 'en-US' ? 'en-US' : 'zh-CN';
     } catch (error) {

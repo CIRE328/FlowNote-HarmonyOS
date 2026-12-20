@@ -32,6 +32,10 @@ export class Theme {
   static readonly TAB_BG_TRANSPARENT: Resource = $r('app.color.tab_bg_transparent');
   // 悬浮胶囊页签底部渐变遮罩色（页面背景色的半透明版本）
   static readonly TAB_GRADIENT_MASK: Resource = $r('app.color.tab_gradient_mask');
+  // 菜单按钮按压光晕（主色不同透明度，随深浅色模式资源自动适配）
+  static readonly PRIMARY_HALO_START: Resource = $r('app.color.primary_halo_start');
+  static readonly PRIMARY_HALO_MID: Resource = $r('app.color.primary_halo_mid');
+  static readonly PRIMARY_HALO_END: Resource = $r('app.color.primary_halo_end');
 
   // ===== 字号 =====
   static readonly FS_TITLE: number = 20;

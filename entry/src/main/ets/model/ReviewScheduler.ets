@@ -41,7 +41,12 @@ export class ReviewScheduler {
       return {};
     }
     try {
-      return JSON.parse(json) as Record<string, ReviewSchedule>;
+      const parsed: Record<string, ReviewSchedule> | null =
+        JSON.parse(json) as Record<string, ReviewSchedule> | null;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+      return {};
     } catch (error) {
       return {};
     }

@@ -111,6 +111,8 @@ export struct SettingsPanel {
   @State foldLive: string = '';
 
   private cancelFold: (() => void) | null = null;
+  // 用户已手动切换外观模式：过期的异步加载结果不得覆盖当前选择
+  private themeTouched: boolean = false;
 
   // 使用统计（作为验证数据的来源）
   private totalNotes(): number {
@@ -228,7 +230,11 @@ export struct SettingsPanel {
     this.override = DeviceTypeService.parseOverride(this.override);
     this.applyCategory();
     ThemeModeService.load().then((mode: string) => {
-      this.themeMode = mode;
+      if (!this.themeTouched) {
+        this.themeMode = mode;
+      }
+    }).catch(() => {
+      // 读取失败保留默认跟随系统
     });
     this.cancelFold = DeviceTypeService.registerFoldListener((status: number) => {
       this.foldLive = DeviceTypeService.foldLabel(status, true);
@@ -268,6 +274,7 @@ export struct SettingsPanel {
   private async chooseTheme(mode: string): Promise<void> {
     const normalized: string = ThemeModeService.parse(mode);
     const prevMode: string = this.themeMode;
+    this.themeTouched = true;
     const context = hostAbilityContext(this.getUIContext());
     this.themeMode = normalized;
     if (context !== null) {

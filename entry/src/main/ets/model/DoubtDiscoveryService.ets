@@ -121,7 +121,8 @@ export class DoubtDiscoveryService {
     const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, true, [], cancelKey);
     if (!result.ok) {
       // 用户主动取消时不再跑本地兜底，避免取消后仍弹出结果
-      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+      if (result.cancelled === true ||
+        (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey))) {
         return {
           ok: false, items: [], source: '', citation: '', usedDimensions: [],
           degraded: false, error: t('请求已取消'), cancelled: true
@@ -482,13 +483,14 @@ export class DoubtDiscoveryService {
       }
     }
 
-    // 去重（同一 quote 合并分数与原因）并按分数降序取 Top N
+    // 去重（同一 quote 合并原因，分数取较高值避免重复句分数膨胀）并按分数降序取 Top N
     const deduped: ScoredCandidate[] = [];
     for (const c of candidates) {
       let merged: boolean = false;
       for (const d of deduped) {
         if (d.quote === c.quote) {
-          d.score += c.score;
+          // 同一文本片段的分数代表同一组证据强度，不重复累加，避免重复普通句膨胀
+          d.score = Math.max(d.score, c.score);
           for (const r of c.reasons) {
             if (d.reasons.indexOf(r) < 0) {
               d.reasons.push(r);

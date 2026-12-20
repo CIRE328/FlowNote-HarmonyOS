@@ -102,7 +102,12 @@ export class LearnerProfileStore {
       return {};
     }
     try {
-      return JSON.parse(json) as Record<string, number>;
+      const parsed: Record<string, number> | null =
+        JSON.parse(json) as Record<string, number> | null;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+      return {};
     } catch (error) {
       return {};
     }

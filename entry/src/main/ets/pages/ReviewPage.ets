@@ -34,11 +34,18 @@ export struct ReviewPage {
   @State dueOnly: boolean = false;           // 只看今日到期/已到期卡片
   @State masteryBusyIds: string[] = [];      // 正在保存掌握度的卡片，防止连点
   @State reminderBusy: boolean = false;      // 复习提醒发送互斥
+  // 到期状态与倒计时刷新时钟：定时推动界面重算 Date.now() 相关展示
+  @State clockTick: number = Date.now();
   onGoNotes?: () => void;
   // 掌握度与排程落盘串行队列：快速连续点击时避免读改写互相覆盖
   private saveChain: Promise<void> = Promise.resolve();
   // 异步加载状态序号：仅最新一次加载允许写回，避免竞态覆盖
   private loadSeq: number = 0;
+  private clockTimer: number = -1;
+
+  private currentNow(): number {
+    return this.clockTick;
+  }
 
   private currentSession(): StudySession {
     for (const session of this.sessions) {
@@ -56,6 +63,16 @@ export struct ReviewPage {
   aboutToAppear(): void {
     this.generateCards();
     this.loadState();
+    this.clockTimer = setInterval(() => {
+      this.clockTick = Date.now();
+    }, 30000);
+  }
+
+  aboutToDisappear(): void {
+    if (this.clockTimer !== -1) {
+      clearInterval(this.clockTimer);
+      this.clockTimer = -1;
+    }
   }
 
   // 设置页清除数据后，按剩余笔记重新生成复习卡并重新读取掌握度
@@ -103,9 +120,23 @@ export struct ReviewPage {
     }
     let map: Record<string, number> = {};
     try {
-      map = JSON.parse(json) as Record<string, number>;
+      const parsed: Record<string, number> | null = JSON.parse(json) as Record<string, number> | null;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = parsed;
+      }
     } catch (error) {
       map = {};
+    }
+    let countsMap: Record<string, number> = {};
+    const countsJson: string = await StorageService.getString('review_counts_v1', '{}');
+    try {
+      const parsedCounts: Record<string, number> | null =
+        JSON.parse(countsJson) as Record<string, number> | null;
+      if (parsedCounts !== null && typeof parsedCounts === 'object' && !Array.isArray(parsedCounts)) {
+        countsMap = parsedCounts;
+      }
+    } catch (error) {
+      countsMap = {};
     }
     for (const card of this.cards) {
       const raw: number = map[card.id] ?? 0;
@@ -115,12 +146,16 @@ export struct ReviewPage {
       if (level > 0) {
         card.mastery = level;
       }
+      const rawCount: number = countsMap[card.id] ?? 0;
+      card.reviewCount = typeof rawCount === 'number' && isFinite(rawCount) &&
+        Math.floor(rawCount) === rawCount && rawCount > 0 ? rawCount : 0;
     }
     const schedules: Record<string, ReviewSchedule> = await ReviewScheduler.loadAll();
     if (seq !== this.loadSeq) {
       return;
     }
     this.schedules = schedules;
+    this.clockTick = Date.now();
     this.cards = [...this.cards];
     this.syncWidgetCount();
   }
@@ -158,6 +193,32 @@ export struct ReviewPage {
     return await StorageService.putStringChecked('review_mastery', JSON.stringify(next));
   }
 
+  // 合并保存复习次数，避免重建卡片或重启后归零
+  private async persistReviewCounts(counts: Record<string, number>): Promise<boolean> {
+    const json: string = await StorageService.getString('review_counts_v1', '{}');
+    let map: Record<string, number> = {};
+    try {
+      const parsed: Record<string, number> | null = JSON.parse(json) as Record<string, number> | null;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = parsed;
+      }
+    } catch (error) {
+      map = {};
+    }
+    const next: Record<string, number> = {};
+    for (const key of Object.keys(map)) {
+      if (typeof map[key] === 'number' && map[key] > 0) {
+        next[key] = map[key];
+      }
+    }
+    for (const key of Object.keys(counts)) {
+      if (counts[key] > 0) {
+        next[key] = counts[key];
+      }
+    }
+    return await StorageService.putStringChecked('review_counts_v1', JSON.stringify(next));
+  }
+
   private scheduleOf(card: ReviewCard): ReviewSchedule | null {
     const s: ReviewSchedule | undefined = this.schedules[card.id];
     return s !== undefined && s !== null ? s : null;
@@ -169,7 +230,7 @@ export struct ReviewPage {
   }
 
   private isDue(card: ReviewCard): boolean {
-    return ReviewScheduler.isDue(this.dueAt(card), Date.now());
+    return ReviewScheduler.isDue(this.dueAt(card), this.currentNow());
   }
 
   private dueCount(): number {
@@ -183,7 +244,7 @@ export struct ReviewPage {
   }
 
   private dueLabel(card: ReviewCard): string {
-    return ReviewScheduler.dueText(this.dueAt(card), Date.now());
+    return ReviewScheduler.dueText(this.dueAt(card), this.currentNow());
   }
 
   private filterDue(list: ReviewCard[]): ReviewCard[] {
@@ -206,16 +267,13 @@ export struct ReviewPage {
     }
     this.masteryBusyIds = [...this.masteryBusyIds, card.id];
     const now: number = Date.now();
-    const prevSchedules: Record<string, ReviewSchedule> = {};
-    for (const key of Object.keys(this.schedules)) {
-      prevSchedules[key] = this.schedules[key];
-    }
+    const prevSchedule: ReviewSchedule | null = this.scheduleOf(card);
     const prevMastery: number = card.mastery;
     const prevReviewCount: number = card.reviewCount;
     try {
       const quality: number = level >= 3 ? 4 : 2;
       const next: ReviewSchedule =
-        ReviewScheduler.grade(card.id, this.scheduleOf(card), quality, now);
+        ReviewScheduler.grade(card.id, prevSchedule, quality, now);
       const nextMap: Record<string, ReviewSchedule> = {};
       for (const key of Object.keys(this.schedules)) {
         nextMap[key] = this.schedules[key];
@@ -225,18 +283,18 @@ export struct ReviewPage {
       card.mastery = level;
       card.reviewCount = card.reviewCount + 1;
       this.cards = [...this.cards];
-      // 掌握度与排程在同一队列内顺序落盘，避免快速连点导致旧快照后写覆盖新值
-      const masterySnapshot: Record<string, number> = {};
-      for (const c of this.cards) {
-        if (c.mastery > 0) {
-          masterySnapshot[c.id] = c.mastery;
-        }
-      }
-      const scheduleSnapshot: Record<string, ReviewSchedule> = nextMap;
+      // 掌握度、排程与复习次数在同一队列内顺序落盘，仅合并本卡片变更，避免旧快照覆盖其他卡片
       await this.enqueueSave(async () => {
-        const masteryOk: boolean = await this.persistMastery(masterySnapshot);
-        const scheduleOk: boolean = await ReviewScheduler.saveAll(scheduleSnapshot);
-        if (!masteryOk || !scheduleOk) {
+        const masteryOnly: Record<string, number> = {};
+        masteryOnly[card.id] = level;
+        const countsOnly: Record<string, number> = {};
+        countsOnly[card.id] = card.reviewCount;
+        const masteryOk: boolean = await this.persistMastery(masteryOnly);
+        const countsOk: boolean = await this.persistReviewCounts(countsOnly);
+        const latest: Record<string, ReviewSchedule> = await ReviewScheduler.loadAll();
+        latest[card.id] = next;
+        const scheduleOk: boolean = await ReviewScheduler.saveAll(latest);
+        if (!masteryOk || !countsOk || !scheduleOk) {
           throw new Error('save review state failed');
         }
       });
@@ -248,10 +306,19 @@ export struct ReviewPage {
         duration: 2200
       });
     } catch (error) {
-      // 保存失败回滚内存状态，避免界面显示已记录但实际未落盘
+      // 保存失败仅回滚当前卡片，避免覆盖并发操作的其他卡片排程
       card.mastery = prevMastery;
       card.reviewCount = prevReviewCount;
-      this.schedules = prevSchedules;
+      const rolledBack: Record<string, ReviewSchedule> = {};
+      for (const key of Object.keys(this.schedules)) {
+        if (key !== card.id) {
+          rolledBack[key] = this.schedules[key];
+        }
+      }
+      if (prevSchedule !== null) {
+        rolledBack[card.id] = prevSchedule;
+      }
+      this.schedules = rolledBack;
       this.cards = [...this.cards];
       showToast(this.getUIContext(), { message: t("掌握度保存失败，请重试"), duration: 2200 });
     } finally {
@@ -270,6 +337,10 @@ export struct ReviewPage {
 
   // 开关状态需要先确认落盘成功，再提示开启/关闭结果
   private async setPushEnabled(isOn: boolean): Promise<void> {
+    // 值未变化时短路，避免异步加载回填触发 Toggle.onChange 造成多余写盘与虚假提示
+    if (isOn === this.pushEnabled) {
+      return;
+    }
     this.pushEnabled = isOn;
     const saved: boolean =
       await StorageService.putStringChecked('review_push_enabled', isOn ? 'true' : 'false');
@@ -376,7 +447,9 @@ export struct ReviewPage {
             .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.pushEnabled })
               .onChange((isOn: boolean) => {
-                this.setPushEnabled(isOn);
+                if (isOn !== this.pushEnabled) {
+                  this.setPushEnabled(isOn);
+                }
               })
           }
           .width('100%')
@@ -495,7 +568,7 @@ export struct ReviewPage {
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
         top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
     .opacity(this.language.length >= 0 ? 1 : 1)

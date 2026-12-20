@@ -107,6 +107,18 @@
     {
       "name": "tab_gradient_mask",
       "value": "#660F1115"
+    },
+    {
+      "name": "primary_halo_start",
+      "value": "#1F4C8DFF"
+    },
+    {
+      "name": "primary_halo_mid",
+      "value": "#0D4C8DFF"
+    },
+    {
+      "name": "primary_halo_end",
+      "value": "#004C8DFF"
     }
   ]
 }

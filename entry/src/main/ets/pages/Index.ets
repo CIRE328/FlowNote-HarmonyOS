@@ -9,20 +9,18 @@ import { DeviceTypeService, DeviceOverride } from '../model/DeviceTypeService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
 import { TipsPanel, SettingsPanel, HelpPanel, AboutPanel } from '../components/AppPanels';
-// 【临时验收入口】正式发布前移除该导入及菜单项
-import { TestPanel } from '../components/TestPanel';
 import { CapturePage } from './CapturePage';
 import { NotesPage } from './NotesPage';
 import { RelayPage } from './RelayPage';
 import { ReviewPage } from './ReviewPage';
 import { ProfilePage } from './ProfilePage';
 import { LibraryPage } from './LibraryPage';
-import { curves, SymbolGlyphModifier } from '@kit.ArkUI';
+import { curves, SymbolGlyphModifier, display } from '@kit.ArkUI';
 import { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import { SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
-const PAGE_TITLES: string[] = [
-  t("学习采集"), t("结构化笔记"), t("跨设备接力"), t("复习闭环"), t("学习者画像"), t("资料与目标")
+const PAGE_TITLE_KEYS: string[] = [
+  "学习采集", "结构化笔记", "跨设备接力", "复习闭环", "学习者画像", "资料与目标"
 ];
 
 @Entry
@@ -111,11 +109,6 @@ struct Index {
         value: t("关于"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.questionmark_circle')),
         action: () => { this.openPanel('about'); }
-      },
-      {
-        value: t("测试入口（临时）"),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.doc_text')),
-        action: () => { this.openPanel('test'); }
       }
     ];
   }
@@ -175,12 +168,12 @@ struct Index {
       // 原生线性渐变模糊（对应官方标题栏“渐变模糊”规范）：顶部模糊最强，向下逐渐消退，
       // 顶部不使用任何底色，仅通过越来越重的模糊保证标题可读并与内容自然衔接
       .linearGradientBlur(40, {
-        fractionStops: [[1, 0], [0.7, 0.08], [0, 0.14]],
+        fractionStops: this.headerBlurStops(),
         direction: GradientDirection.Bottom
       })
       // 鸿蒙官方悬浮胶囊页签样式：原生沉浸光感材质 + 渐变遮罩 + 官方默认尺寸与底部间距
       .barFloatingStyle({
-        barBottomMargin: Theme.TAB_BAR_MARGIN,
+        barBottomMargin: Theme.TAB_BAR_MARGIN + this.getUIContext().px2vp(this.avoidBottomPx),
         gradientMask: {
           maskColor: Theme.TAB_GRADIENT_MASK,
           maskHeight: 92
@@ -221,6 +214,23 @@ struct Index {
     })
   }
 
+  // 顶部渐变模糊范围按实际顶栏高度与屏幕高度计算，避免固定比例在不同屏高上偏差
+  private headerBlurStops(): Array<[number, number]> {
+    let peak: number = 0.14;
+    try {
+      const d: display.Display = display.getDefaultDisplaySync();
+      const screenHeightVp: number = this.getUIContext().px2vp(d.height);
+      const headerHeightVp: number = this.getUIContext().px2vp(this.avoidTopPx) +
+        Theme.HEADER_HEIGHT + Theme.HEADER_FADE;
+      if (screenHeightVp > 0 && headerHeightVp > 0) {
+        peak = Math.min(0.4, Math.max(0.08, headerHeightVp / screenHeightVp));
+      }
+    } catch (e) {
+      peak = 0.14;
+    }
+    return [[1, 0], [0.7, peak * 0.57], [0, peak]];
+  }
+
   // 顶部强调型大标题悬浮栏：左对齐大标题 + 最右侧圆形菜单按钮。
   // 遵循官方标题栏规范：Title_L（30vp Bold）大标题、标题区 72vp（含顶部 8vp 内边距），
   // 顶部不设底色，只依赖内容层的线性渐变模糊（linearGradientBlur），内容上滑时模糊逐渐加重。
@@ -228,7 +238,7 @@ struct Index {
   topHeader() {
     Column() {
       Row() {
-        Text(PAGE_TITLES[this.currentTab])
+        Text(t(PAGE_TITLE_KEYS[this.currentTab]))
           .fontSize(30)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -308,9 +318,9 @@ struct Index {
           center: ['50%', '50%'],
           radius: 25,
           colors: [
-            ['#1F0A59F7', 0],
-            ['#0D0A59F7', 0.6],
-            ['#000A59F7', 1]
+            [Theme.PRIMARY_HALO_START, 0],
+            [Theme.PRIMARY_HALO_MID, 0.6],
+            [Theme.PRIMARY_HALO_END, 1]
           ]
         })
         .opacity(this.menuPressed ? 0.55 : 0)
@@ -410,8 +420,6 @@ struct Index {
         HelpPanel()
       } else if (this.panelType === 'about') {
         AboutPanel({ language: this.language })
-      } else if (this.panelType === 'test') {
-        TestPanel()
       } else {
         TipsPanel({ language: this.language })
       }

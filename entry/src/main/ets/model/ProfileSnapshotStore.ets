@@ -29,6 +29,20 @@ export interface SnapshotInfo {
 
 export class ProfileSnapshotStore {
 
+  // 轻量哈希，避免把完整 review_mastery JSON 直接拼进签名导致超出 Preferences 单值大小限制
+  private static hashText(text: string): string {
+    let hash: number = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      hash = hash ^ text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    let hex: string = (hash >>> 0).toString(16);
+    while (hex.length < 8) {
+      hex = '0' + hex;
+    }
+    return hex;
+  }
+
   // 当前数据版本签名：任一来源变化都会让快照失效
   static async currentSignature(): Promise<string> {
     const c: number = await ConfirmedNoteStore.version();
@@ -37,9 +51,9 @@ export class ProfileSnapshotStore {
     const r: string = await StorageService.getString('review_mastery', '');
     // 界面语言变化会改变画像标签与 compact 文本，纳入签名避免返回旧语言快照
     const langMarker: string = currentLanguage();
-    // 掌握度没有独立版本号：直接把内容纳入签名，
-    // 避免「值变化但 JSON 长度不变」时漏掉重算（如 level 0→1 长度相同）
-    return c.toString() + '-' + m.toString() + '-' + k.toString() + '-' + r + '-' + langMarker;
+    // 掌握度没有独立版本号：用哈希+长度纳入签名，避免值变化漏检且控制签名长度
+    return c.toString() + '-' + m.toString() + '-' + k.toString() + '-' +
+      ProfileSnapshotStore.hashText(r) + '-' + r.length.toString() + '-' + langMarker;
   }
 
   // 读取本地快照（不重算）；不存在返回 null
@@ -49,7 +63,10 @@ export class ProfileSnapshotStore {
       return null;
     }
     try {
-      const parsed: LearnerProfile = JSON.parse(json) as LearnerProfile;
+      const parsed: LearnerProfile | null = JSON.parse(json) as LearnerProfile | null;
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
       return parsed;
     } catch (error) {
       return null;

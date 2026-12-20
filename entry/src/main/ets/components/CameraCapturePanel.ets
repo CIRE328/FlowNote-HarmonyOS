@@ -21,6 +21,8 @@ export struct CameraCapturePanel {
   @State capturing: boolean = false;
   private xController: XComponentController = new XComponentController();
   private disposed: boolean = false;
+  // 本面板持有的预览会话代次，异步关闭时只关闭自己的会话，避免误关新打开的预览
+  private ownerToken: number = -1;
 
   aboutToAppear(): void {
     this.disposed = false;
@@ -28,7 +30,15 @@ export struct CameraCapturePanel {
 
   aboutToDisappear(): void {
     this.disposed = true;
-    DeviceService.closeCameraPreview();
+    this.closeOwnedPreview();
+  }
+
+  private async closeOwnedPreview(): Promise<void> {
+    const token: number = this.ownerToken;
+    this.ownerToken = -1;
+    if (token >= 0) {
+      await DeviceService.closeCameraPreviewIfToken(token);
+    }
   }
 
   private async startPreview(): Promise<void> {
@@ -46,14 +56,17 @@ export struct CameraCapturePanel {
     }
     const res = await DeviceService.startCameraPreview(context, surfaceId);
     if (this.disposed) {
-      // 初始化完成前页面已关闭，立即释放相机资源
-      DeviceService.closeCameraPreview();
+      // 初始化完成前页面已关闭，立即释放本次成功启动的相机资源（不误关后续新会话）
+      if (res.success && res.token !== undefined) {
+        await DeviceService.closeCameraPreviewIfToken(res.token);
+      }
       return;
     }
     if (!res.success) {
       this.errorText = res.message;
       return;
     }
+    this.ownerToken = res.token !== undefined ? res.token : DeviceService.currentPreviewToken();
     this.previewReady = true;
   }
 
@@ -71,20 +84,20 @@ export struct CameraCapturePanel {
     const result: CaptureResult = await DeviceService.captureCameraPreview(context);
     this.capturing = false;
     if (this.disposed) {
-      await DeviceService.closeCameraPreview();
+      await this.closeOwnedPreview();
       return;
     }
     if (!result.success) {
       showToast(this.getUIContext(), { message: result.message, duration: 2200 });
       return;
     }
-    await DeviceService.closeCameraPreview();
+    await this.closeOwnedPreview();
     this.previewReady = false;
     this.onCapture(result);
   }
 
-  private cancel(): void {
-    DeviceService.closeCameraPreview();
+  private async cancel(): Promise<void> {
+    await this.closeOwnedPreview();
     this.onCancel();
   }
 

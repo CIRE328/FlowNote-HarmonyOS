@@ -37,9 +37,11 @@ export struct RelayPage {
   @State relayBusy: boolean = false;
   // 本页持有的分布式订阅会话，用于页面销毁时注销
   private subscribedSessionId: string = '';
+  private destroyed: boolean = false;
   onGoReview?: () => void;
 
   aboutToAppear(): void {
+    this.destroyed = false;
     // 目标设备按当前生效设备自动推荐
     this.target = RelayService.suggestTarget(this.effective());
     this.refreshLogs();
@@ -47,6 +49,7 @@ export struct RelayPage {
   }
 
   aboutToDisappear(): void {
+    this.destroyed = true;
     // 页面销毁时注销本页建立的分布式订阅，避免监听器与共享对象泄漏
     if (this.subscribedSessionId.length > 0) {
       DistributedSyncService.unsubscribe(this.subscribedSessionId);
@@ -256,7 +259,13 @@ export struct RelayPage {
             this.applyRemotePayload(payload, targetSessionId, actualLabel);
           });
         if (distOk) {
-          this.subscribedSessionId = pkg.distributedSessionId;
+          if (this.destroyed) {
+            // 订阅期间页面已销毁：立即注销，避免监听器与共享对象泄漏
+            DistributedSyncService.unsubscribe(pkg.distributedSessionId);
+            this.subscribedSessionId = '';
+          } else {
+            this.subscribedSessionId = pkg.distributedSessionId;
+          }
         }
       } else {
         console.warn('[FlowNote] host context unavailable, skip distributed subscribe');
@@ -600,7 +609,7 @@ export struct RelayPage {
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
         top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
     .opacity(this.language.length >= 0 ? 1 : 1)

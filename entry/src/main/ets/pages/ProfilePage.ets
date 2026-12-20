@@ -55,6 +55,8 @@ export struct ProfilePage {
   // 问答请求序号：仅最新一次发起的结果允许写回界面
   private qaSeq: number = 0;
   private qaCancelKey: string = '';
+  // 画像加载请求序号：仅最新一次加载结果允许写回界面
+  private profileLoadSeq: number = 0;
   // 需求 1：画像快照状态（是否命中本机缓存、生成时间、紧凑上下文长度）
   @State snapshotInfo: SnapshotInfo = {
     exists: false, generatedAt: 0, signature: '', compactLength: 0
@@ -102,9 +104,17 @@ export struct ProfilePage {
   }
 
   private async autoRefresh(): Promise<void> {
+    const seq: number = ++this.profileLoadSeq;
     const p: LearnerProfile = await ProfileSnapshotStore.refresh(this.sessions);
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
+    const info: SnapshotInfo = await ProfileSnapshotStore.info();
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
     this.profile = p;
-    this.snapshotInfo = await ProfileSnapshotStore.info();
+    this.snapshotInfo = info;
     this.selectedSlice = -1;
     this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
@@ -112,9 +122,17 @@ export struct ProfilePage {
 
   // 需求 1：读取本地画像快照；数据变化时自动重算并落盘
   private async reload(): Promise<void> {
+    const seq: number = ++this.profileLoadSeq;
     const p: LearnerProfile = await ProfileSnapshotStore.resolve(this.sessions);
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
+    const info: SnapshotInfo = await ProfileSnapshotStore.info();
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
     this.profile = p;
-    this.snapshotInfo = await ProfileSnapshotStore.info();
+    this.snapshotInfo = info;
     this.selectedSlice = -1;
     this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
@@ -122,9 +140,17 @@ export struct ProfilePage {
 
   // 用户主动「刷新画像」：强制重算并落盘
   private async forceRefresh(): Promise<void> {
+    const seq: number = ++this.profileLoadSeq;
     const p: LearnerProfile = await ProfileSnapshotStore.refresh(this.sessions);
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
+    const info: SnapshotInfo = await ProfileSnapshotStore.info();
+    if (seq !== this.profileLoadSeq) {
+      return;
+    }
     this.profile = p;
-    this.snapshotInfo = await ProfileSnapshotStore.info();
+    this.snapshotInfo = info;
     this.selectedSlice = -1;
     this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
@@ -355,13 +381,20 @@ export struct ProfilePage {
     if (this.feedbackBusy) {
       return;
     }
+    if (this.lastDims.length === 0) {
+      this.feedbackDone = true;
+      this.feedbackText = t("本次回答未引用画像维度，未调整权重");
+      return;
+    }
     this.feedbackBusy = true;
+    const applied: string[] = [];
     try {
       for (const key of this.lastDims) {
         const saved: boolean = await LearnerProfileStore.recordFeedback(key, useful);
         if (!saved) {
           throw new Error('record feedback failed');
         }
+        applied.push(key);
       }
       // 全部写入成功后才标记已反馈，避免保存失败时无法重试
       this.feedbackDone = true;
@@ -369,6 +402,10 @@ export struct ProfilePage {
         t("已记录：该建议无用，相关维度权重下调");
       await this.reload();
     } catch (error) {
+      // 中途失败时回滚已写入的维度反馈，避免部分生效
+      for (const key of applied) {
+        await LearnerProfileStore.recordFeedback(key, !useful);
+      }
       showToast(this.getUIContext(), { message: t("反馈记录失败，请重试"), duration: 1800 });
     } finally {
       this.feedbackBusy = false;
@@ -805,7 +842,7 @@ export struct ProfilePage {
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
         top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
-        bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
+        bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
     .opacity(this.language.length >= 0 ? 1 : 1)

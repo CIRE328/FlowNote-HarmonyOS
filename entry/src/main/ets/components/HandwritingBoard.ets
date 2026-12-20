@@ -23,6 +23,9 @@ export struct HandwritingBoard {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private drawing: boolean = false;
+  private activeTouchId: number = -1;
+  private lastX: number = 0;
+  private lastY: number = 0;
   private penColors: string[] = ['#212121', '#E53935', '#1E88E5', '#43A047', '#FB8C00'];
 
   @State hasInk: boolean = false;
@@ -82,23 +85,53 @@ export struct HandwritingBoard {
     });
   }
 
-  private handleTouch(event: TouchEvent): void {
-    if (event.touches.length === 0) {
-      return;
+  private findTouch(list: TouchObject[], id: number): TouchObject | null {
+    for (const touch of list) {
+      if (touch.id === id) {
+        return touch;
+      }
     }
-    const x: number = event.touches[0].x;
-    const y: number = event.touches[0].y;
+    return null;
+  }
+
+  private handleTouch(event: TouchEvent): void {
     if (event.type === TouchType.Down) {
+      if (event.changedTouches.length === 0) {
+        return;
+      }
+      const touch: TouchObject = event.changedTouches[0];
+      this.activeTouchId = touch.id;
+      this.lastX = touch.x;
+      this.lastY = touch.y;
       this.applyPenStyle();
       this.ctx.beginPath();
-      this.ctx.moveTo(x, y);
+      this.ctx.moveTo(touch.x, touch.y);
       this.drawing = true;
       this.hasInk = true;
-    } else if (event.type === TouchType.Move && this.drawing) {
-      this.ctx.lineTo(x, y);
+      return;
+    }
+    if (event.type === TouchType.Move) {
+      if (!this.drawing || this.activeTouchId < 0) {
+        return;
+      }
+      const touch: TouchObject | null = this.findTouch(event.touches, this.activeTouchId);
+      if (touch === null) {
+        return;
+      }
+      // 每次只描上一位置到当前位置的新线段，避免重复描整条路径导致掉帧
+      this.ctx.beginPath();
+      this.ctx.moveTo(this.lastX, this.lastY);
+      this.ctx.lineTo(touch.x, touch.y);
       this.ctx.stroke();
-    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-      this.drawing = false;
+      this.lastX = touch.x;
+      this.lastY = touch.y;
+      return;
+    }
+    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      if (this.activeTouchId < 0 || this.findTouch(event.changedTouches, this.activeTouchId) !== null) {
+        this.drawing = false;
+        this.activeTouchId = -1;
+      }
     }
   }
 
@@ -115,15 +148,26 @@ export struct HandwritingBoard {
     let file: fileIo.File | null = null;
     let path: string = '';
     try {
-      // 导出前在底层铺白色背景，避免 PNG 透明背景在深色卡片上显示异常
-      const canvasWidth: number = this.ctx.width > 0 ? this.ctx.width : 10000;
-      const canvasHeight: number = this.ctx.height > 0 ? this.ctx.height : 10000;
-      this.ctx.save();
-      this.ctx.globalCompositeOperation = 'destination-over';
-      this.ctx.fillStyle = '#FFFFFF';
-      this.ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-      this.ctx.restore();
-      const dataUrl: string = this.ctx.toDataURL('image/png');
+      // 导出前在底层铺白色背景，避免 PNG 透明背景在深色卡片上显示异常；
+      // 先用 getImageData 备份在屏像素，导出后无论成功失败都还原，避免永久改写画板
+      const canvasWidth: number = this.ctx.width;
+      const canvasHeight: number = this.ctx.height;
+      if (canvasWidth <= 0 || canvasHeight <= 0) {
+        showToast(this.getUIContext(), { message: t("画布尚未就绪，请重试"), duration: 1800 });
+        return;
+      }
+      const snapshot: ImageData = this.ctx.getImageData(0, 0, canvasWidth, canvasHeight);
+      let dataUrl: string = '';
+      try {
+        this.ctx.save();
+        this.ctx.globalCompositeOperation = 'destination-over';
+        this.ctx.fillStyle = '#FFFFFF';
+        this.ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+        dataUrl = this.ctx.toDataURL('image/png');
+      } finally {
+        this.ctx.restore();
+        this.ctx.putImageData(snapshot, 0, 0);
+      }
       const commaIndex: number = dataUrl.indexOf(',');
       const base64: string = commaIndex >= 0 ? dataUrl.substring(commaIndex + 1) : dataUrl;
       const helper = new util.Base64Helper();

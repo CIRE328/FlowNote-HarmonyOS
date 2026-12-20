@@ -23,15 +23,29 @@ class SyncPayload {
   payload: string = '';
 }
 
-// 订阅端句柄：保存共享对象与监听函数引用，便于正确注销
+// 订阅端句柄：保存共享对象、监听函数与全部回调引用，便于正确注销并支持多订阅方
 class SubscriberEntry {
   object: distributedDataObject.DataObject;
   listener: (sessionId: string, fields: Array<string>) => void;
+  callbacks: Array<(payload: string) => void>;
 
   constructor(obj: distributedDataObject.DataObject,
-    listener: (sessionId: string, fields: Array<string>) => void) {
+    listener: (sessionId: string, fields: Array<string>) => void,
+    callbacks: Array<(payload: string) => void>) {
     this.object = obj;
     this.listener = listener;
+    this.callbacks = callbacks;
+  }
+}
+
+// 同一 sessionId 的并发订阅请求：共享在途任务，同时累积全部订阅方回调，避免静默丢弃
+class PendingSubscribe {
+  task: Promise<boolean>;
+  callbacks: Array<(payload: string) => void>;
+
+  constructor(task: Promise<boolean>, callbacks: Array<(payload: string) => void>) {
+    this.task = task;
+    this.callbacks = callbacks;
   }
 }
 
@@ -39,8 +53,8 @@ export class DistributedSyncService {
   private static currentObject: distributedDataObject.DataObject | null = null;
   private static currentSessionId: string = '';
   private static subscribers: Map<string, SubscriberEntry> = new Map();
-  // 同一 sessionId 的并发订阅请求复用同一个在途 Promise，避免相互覆盖
-  private static pendingSubscribes: Map<string, Promise<boolean>> = new Map();
+  // 同一 sessionId 的并发订阅请求复用同一个在途任务，并累积全部回调
+  private static pendingSubscribes: Map<string, PendingSubscribe> = new Map();
 
   // 同步检查是否已获得分布式数据同步权限（不弹窗）
   static hasPermission(context: common.Context): boolean {
@@ -147,16 +161,24 @@ export class DistributedSyncService {
     if (sessionId.length === 0) {
       return false;
     }
-    const pending: Promise<boolean> | undefined = DistributedSyncService.pendingSubscribes.get(sessionId);
-    if (pending !== undefined) {
-      return await pending;
+    const existing: SubscriberEntry | undefined = DistributedSyncService.subscribers.get(sessionId);
+    if (existing !== undefined) {
+      existing.callbacks.push(onPayload);
+      return true;
     }
-    const task: Promise<boolean> = DistributedSyncService.doSubscribe(context, sessionId, onPayload);
-    DistributedSyncService.pendingSubscribes.set(sessionId, task);
+    const pending: PendingSubscribe | undefined = DistributedSyncService.pendingSubscribes.get(sessionId);
+    if (pending !== undefined) {
+      pending.callbacks.push(onPayload);
+      return await pending.task;
+    }
+    const callbacks: Array<(payload: string) => void> = [onPayload];
+    const task: Promise<boolean> = DistributedSyncService.doSubscribe(context, sessionId, callbacks);
+    const pendingEntry: PendingSubscribe = new PendingSubscribe(task, callbacks);
+    DistributedSyncService.pendingSubscribes.set(sessionId, pendingEntry);
     try {
       return await task;
     } finally {
-      if (DistributedSyncService.pendingSubscribes.get(sessionId) === task) {
+      if (DistributedSyncService.pendingSubscribes.get(sessionId) === pendingEntry) {
         DistributedSyncService.pendingSubscribes.delete(sessionId);
       }
     }
@@ -165,7 +187,7 @@ export class DistributedSyncService {
   private static async doSubscribe(
     context: common.UIAbilityContext,
     sessionId: string,
-    onPayload: (payload: string) => void
+    callbacks: Array<(payload: string) => void>
   ): Promise<boolean> {
     const granted: boolean = await DistributedSyncService.ensurePermission(context);
     if (!granted) {
@@ -194,13 +216,18 @@ export class DistributedSyncService {
           payload = src.payload;
         }
         if (payload.length > 0) {
-          onPayload(payload);
+          for (const callback of callbacks) {
+            callback(payload);
+          }
         }
       };
-      // 先加入会话，成功后再注册监听，避免 setSessionId 失败时监听器残留
-      await obj.setSessionId(sessionId);
+      // 先注册监听再加入会话，避免加入期间已同步过来的数据被漏掉
       obj.on('change', listener);
-      DistributedSyncService.subscribers.set(sessionId, new SubscriberEntry(obj, listener));
+      await obj.setSessionId(sessionId);
+      DistributedSyncService.subscribers.set(sessionId,
+        new SubscriberEntry(obj, listener, callbacks));
+      // 主动读取一次当前值，补齐注册监听前已到达或加入后立即同步的初始数据
+      listener(sessionId, ['payload']);
       return true;
     } catch (error) {
       const e = error as BusinessError;

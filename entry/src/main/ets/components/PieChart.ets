@@ -10,6 +10,7 @@ import { hostAbilityContext } from './SafeUi';
 
 const CHART_SIZE: number = 240;
 const RADIUS: number = 96;
+const INNER_RADIUS: number = 48;
 const CENTER: number = CHART_SIZE / 2;
 const SLICE_COLORS: string[] = [
   '#4C8DFF', '#0AA396', '#ED6F21', '#7C4DFF', '#E84026', '#47B85C', '#8A94A6'
@@ -103,7 +104,7 @@ export struct PieChart {
     }
     // 中心留白，形成环形，便于放置总量文字
     this.ctx.beginPath();
-    this.ctx.arc(CENTER, CENTER, 48, 0, Math.PI * 2);
+    this.ctx.arc(CENTER, CENTER, INNER_RADIUS, 0, Math.PI * 2);
     this.ctx.closePath();
     this.ctx.fillStyle = ring;
     this.ctx.fill();
@@ -113,7 +114,8 @@ export struct PieChart {
   private hitIndex(x: number, y: number): number {
     const dx: number = x - CENTER;
     const dy: number = y - CENTER;
-    if (Math.sqrt(dx * dx + dy * dy) > RADIUS) {
+    const distance: number = Math.sqrt(dx * dx + dy * dy);
+    if (distance > RADIUS || distance < INNER_RADIUS) {
       return -1;
     }
     let angle: number = Math.atan2(dy, dx) + Math.PI / 2;

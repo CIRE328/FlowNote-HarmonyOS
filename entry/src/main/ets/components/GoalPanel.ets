@@ -78,9 +78,14 @@ export struct GoalPanel {
       showToast(this.getUIContext(), { message: t("请填写目标名称"), duration: 1800 });
       return;
     }
-    const minutes: number = parseInt(this.goalMinutes, 10);
+    const rawMinutes: string = this.goalMinutes.trim();
+    if (!/^\d+$/.test(rawMinutes)) {
+      showToast(this.getUIContext(), { message: t("每周期投入分钟数需为 10~2000 的整数"), duration: 2200 });
+      return;
+    }
+    const minutes: number = parseInt(rawMinutes, 10);
     if (isNaN(minutes) || minutes < 10 || minutes > 2000) {
-      showToast(this.getUIContext(), { message: t("每周期投入分钟数需为 10~2000 的数字"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("每周期投入分钟数需为 10~2000 的整数"), duration: 2200 });
       return;
     }
     this.adding = true;
@@ -144,6 +149,12 @@ export struct GoalPanel {
   }
 
   private async removeGoal(id: string): Promise<void> {
+    if (this.goalBusyId === id) {
+      // 删除目标时取消其进行中的计划生成，避免完成后继续写入已删除目标的计划
+      this.goalSeq++;
+      CloudLLMService.cancel('goal-plan');
+      this.goalBusyId = '';
+    }
     const removed: boolean = await GoalStore.removeGoal(id);
     if (!removed) {
       showToast(this.getUIContext(), { message: t("目标删除失败，请重试"), duration: 1800 });
@@ -262,6 +273,7 @@ export struct GoalPanel {
           .width('100%').margin({ top: 4 })
           TextInput({ placeholder: t("每周期可投入分钟数"), text: this.goalMinutes })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
+            .type(InputType.Number)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 8 })
             .onChange((v: string) => { this.goalMinutes = v; })

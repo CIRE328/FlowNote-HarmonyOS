@@ -13,7 +13,7 @@ import { t } from './I18nService';
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { StorageService } from './StorageService';
-import { SecretStore, SECRET_ALIAS_SEARCH_KEY } from './SecretStore';
+import { SecretStore, SECRET_ALIAS_SEARCH_KEY, SecretRead } from './SecretStore';
 
 export interface WebSearchHit {
   title: string;
@@ -55,6 +55,14 @@ const KEY_ENDPOINT: string = 'flownote_search_endpoint';
 const MAX_HITS: number = 4;
 
 export class WebSearchService {
+  // 检索配置写入串行队列：避免并发保存交错导致回滚覆盖新值
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = WebSearchService.writeChain.then(task, task);
+    WebSearchService.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   static async endpoint(): Promise<string> {
     return (await StorageService.getString(KEY_ENDPOINT, '')).trim();
@@ -69,12 +77,19 @@ export class WebSearchService {
     return endpoint.trim().toLowerCase().startsWith('https://');
   }
 
-  static async configure(endpoint: string, apiKey: string): Promise<boolean> {
+  static configure(endpoint: string, apiKey: string): Promise<boolean> {
+    let ok: boolean = false;
+    return WebSearchService.enqueue(async () => {
+      ok = await WebSearchService.doConfigure(endpoint, apiKey);
+    }).then(() => ok);
+  }
+
+  private static async doConfigure(endpoint: string, apiKey: string): Promise<boolean> {
     const ep: string = endpoint.trim();
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       return false;
     }
-    const previousKey: string = await SecretStore.get(SECRET_ALIAS_SEARCH_KEY);
+    const previousKey: SecretRead = await SecretStore.readForRollback(SECRET_ALIAS_SEARCH_KEY);
     const previousEndpoint: string = await StorageService.getString(KEY_ENDPOINT, '');
     const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, apiKey.trim());
     if (!keyOk) {
@@ -82,21 +97,26 @@ export class WebSearchService {
     }
     const saved: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, ep);
     if (!saved) {
-      // 端点保存失败时回滚密钥与旧端点，避免半保存状态
-      await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, previousKey);
+      // 端点保存失败时回滚密钥与旧端点；旧密钥读取状态未知时不贸然覆盖/删除真实密钥
+      if (previousKey.known) {
+        await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, previousKey.value);
+      }
       await StorageService.putStringChecked(KEY_ENDPOINT, previousEndpoint);
       return false;
     }
     return true;
   }
 
-  static async clear(): Promise<boolean> {
-    const endpointCleared: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, '');
-    if (!endpointCleared) {
-      return false;
-    }
-    await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
-    return true;
+  static clear(): Promise<boolean> {
+    let ok: boolean = false;
+    return WebSearchService.enqueue(async () => {
+      const endpointCleared: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, '');
+      if (!endpointCleared) {
+        return;
+      }
+      await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
+      ok = true;
+    }).then(() => ok);
   }
 
   // 把命中结果拼成给大模型看的「公开资料摘录」，并明确标注来源
@@ -209,12 +229,7 @@ export class WebSearchService {
           endpoint: endpoint
         };
       }
-      let raw: string = '';
-      if (typeof response.result === 'string') {
-        raw = response.result;
-      } else {
-        raw = JSON.stringify(response.result);
-      }
+      const raw: string = WebSearchService.rawResponseText(response.result);
       const hits: WebSearchHit[] = WebSearchService.parseHits(raw);
       if (hits.length === 0) {
         return { ok: false, hits: [], reason: t("检索端点未返回可解析的结果"), endpoint: endpoint };
@@ -253,12 +268,7 @@ export class WebSearchService {
         };
         const response: http.HttpResponse = await request.request(url, options);
         if (response.responseCode === 200) {
-          let raw: string = '';
-          if (typeof response.result === 'string') {
-            raw = response.result;
-          } else {
-            raw = JSON.stringify(response.result);
-          }
+          const raw: string = WebSearchService.rawResponseText(response.result);
           const hits: WebSearchHit[] = WebSearchService.parseRss(raw);
           if (hits.length > 0) {
             return {
@@ -280,6 +290,21 @@ export class WebSearchService {
       }
     }
     return { ok: false, hits: [], reason: lastReason + t("，本次不联网"), endpoint: t("内置搜索（必应 RSS）") };
+  }
+
+  private static rawResponseText(result: Object | string | ArrayBuffer | undefined | null): string {
+    if (typeof result === 'string') {
+      return result;
+    }
+    if (result === undefined || result === null) {
+      return '';
+    }
+    try {
+      const serialized: string | undefined = JSON.stringify(result);
+      return serialized !== undefined ? serialized : '';
+    } catch (error) {
+      return '';
+    }
   }
 
   // 解析必应 RSS：<item><title>..</title><link>..</link><description>..</description></item>
@@ -319,31 +344,38 @@ export class WebSearchService {
   private static parseHits(raw: string): WebSearchHit[] {
     let items: RawItem[] = [];
     try {
-      const payload: RawPayload = JSON.parse(raw) as RawPayload;
-      if (payload.results !== undefined && payload.results !== null) {
-        items = payload.results;
-      } else if (payload.data !== undefined && payload.data !== null) {
-        items = payload.data;
-      } else if (payload.items !== undefined && payload.items !== null) {
-        items = payload.items;
-      } else if (payload.organic !== undefined && payload.organic !== null) {
-        items = payload.organic;
+      const rawPayload: RawPayload | null = JSON.parse(raw) as RawPayload | null;
+      if (rawPayload === null || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+        return [];
+      }
+      if (Array.isArray(rawPayload.results)) {
+        items = rawPayload.results;
+      } else if (Array.isArray(rawPayload.data)) {
+        items = rawPayload.data;
+      } else if (Array.isArray(rawPayload.items)) {
+        items = rawPayload.items;
+      } else if (Array.isArray(rawPayload.organic)) {
+        items = rawPayload.organic;
       }
     } catch (error) {
       return [];
     }
     const hits: WebSearchHit[] = [];
-    for (const item of items) {
+    for (const rawItem of items) {
       if (hits.length >= MAX_HITS) {
         break;
       }
-      const title: string = item.title !== undefined ? item.title
-        : (item.name !== undefined ? item.name : '');
-      const url: string = item.url !== undefined ? item.url
-        : (item.link !== undefined ? item.link : '');
-      let snippet: string = item.snippet !== undefined ? item.snippet
-        : (item.content !== undefined ? item.content : '');
-      if (snippet.length === 0 && item.description !== undefined) {
+      if (rawItem === null || rawItem === undefined || typeof rawItem !== 'object') {
+        continue;
+      }
+      const item: RawItem = rawItem;
+      const title: string = typeof item.title === 'string' ? item.title
+        : (typeof item.name === 'string' ? item.name : '');
+      const url: string = typeof item.url === 'string' ? item.url
+        : (typeof item.link === 'string' ? item.link : '');
+      let snippet: string = typeof item.snippet === 'string' ? item.snippet
+        : (typeof item.content === 'string' ? item.content : '');
+      if (snippet.length === 0 && typeof item.description === 'string') {
         snippet = item.description;
       }
       if (title.length === 0 && snippet.length === 0) {

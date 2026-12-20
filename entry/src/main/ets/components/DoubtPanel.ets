@@ -14,10 +14,15 @@ import { ProfileDim } from '../model/LearnerProfile';
 @Component
 export struct DoubtPanel {
   @StorageProp('flownote_lang') language: string = 'zh-CN';
-  @Prop result: DoubtResult = DoubtPanel.emptyResult();
+  @Prop @Watch('onResultChange') result: DoubtResult = DoubtPanel.emptyResult();
   onDecide?: (item: DoubtItem, adopt: boolean) => void;
   onClose?: () => void;
   @State handledIds: string[] = [];
+
+  // 父组件下发新一轮疑点结果时清空已处理记录，避免残留状态影响展示
+  onResultChange(): void {
+    this.handledIds = [];
+  }
 
   static emptyResult(): DoubtResult {
     return {
@@ -65,6 +70,16 @@ export struct DoubtPanel {
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .layoutWeight(1)
+        if (this.onClose) {
+          Button(t("关闭"))
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_SECONDARY)
+            .backgroundColor(Theme.CARD)
+            .height(28)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
+            .onClick(() => { if (this.onClose) { this.onClose(); } })
+        }
       }
       .width('100%')
       .margin({ top: Theme.SP_MD, bottom: Theme.SP_SM })
@@ -165,6 +180,7 @@ export struct DoubtPanel {
                     .fontSize(Theme.FS_TINY)
                     .height(30)
                     .layoutWeight(1)
+                    .fontColor(Theme.ON_PRIMARY)
                     .backgroundColor(Theme.WARNING)
                     .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => {

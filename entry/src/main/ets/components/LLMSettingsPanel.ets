@@ -22,33 +22,33 @@ interface FeatureItem {
 const FEATURE_ITEMS: FeatureItem[] = [
   {
     key: 'captureTranslate',
-    title: t("采集后自动翻译"),
-    desc: t("关闭后不再自动生成译文笔记（无本地翻译替代）")
+    title: "采集后自动翻译",
+    desc: "关闭后不再自动生成译文笔记（无本地翻译替代）"
   },
   {
     key: 'audioTranscribe',
-    title: t("音频云端转写"),
-    desc: t("关闭后仅使用端侧离线转写（仅中文、单段 ≤56s）")
+    title: "音频云端转写",
+    desc: "关闭后仅使用端侧离线转写（仅中文、单段 ≤56s）"
   },
   {
     key: 'doubtDiscovery',
-    title: t("疑点发现"),
-    desc: t("关闭后改用端侧规则与学习统计（无深层语义追问）")
+    title: "疑点发现",
+    desc: "关闭后改用端侧规则与学习统计（无深层语义追问）"
   },
   {
     key: 'materialOrganize',
-    title: t("资料整理与摘要"),
-    desc: t("关闭后改用端侧关键词聚簇与抽取式摘要（无外文摘要）")
+    title: "资料整理与摘要",
+    desc: "关闭后改用端侧关键词聚簇与抽取式摘要（无外文摘要）"
   },
   {
     key: 'goalPlan',
-    title: t("目标与学习计划"),
-    desc: t("关闭后改用本地排期算法（按时长、复习与画像分配）")
+    title: "目标与学习计划",
+    desc: "关闭后改用本地排期算法（按时长、复习与画像分配）"
   },
   {
     key: 'profileQA',
-    title: t("画像问答与技能编排"),
-    desc: t("关闭后无法发起自由问答与端云工具调用")
+    title: "画像问答与技能编排",
+    desc: "关闭后无法发起自由问答与端云工具调用"
   }
 ];
 
@@ -76,6 +76,19 @@ export struct LLMSettingsPanel {
   private loadTask: Promise<void> = Promise.resolve();
   // 用户在加载完成前已切换过总开关/子功能：加载结果不得覆盖用户刚做的选择
   private userChangedToggles: boolean = false;
+  // 加载序号与已编辑字段：避免过期加载结果覆盖用户输入
+  private loadSeq: number = 0;
+  private dirtyFields: string[] = [];
+
+  private markDirty(field: string): void {
+    if (this.dirtyFields.indexOf(field) < 0) {
+      this.dirtyFields.push(field);
+    }
+  }
+
+  private isDirty(field: string): boolean {
+    return this.dirtyFields.indexOf(field) >= 0;
+  }
 
   aboutToAppear(): void {
     // ArkUI 生命周期签名保持 void，异步读取拆到独立方法（与 ReviewPage 一致）
@@ -85,6 +98,7 @@ export struct LLMSettingsPanel {
   private onDataReset(): void {
     // 数据已被清空：丢弃旧状态并重新读取（此时应为空配置）
     this.userChangedToggles = false;
+    this.dirtyFields = [];
     this.resultText = '';
     this.resultOk = false;
     this.searchResultText = '';
@@ -95,14 +109,34 @@ export struct LLMSettingsPanel {
   }
 
   private async loadConfig(): Promise<void> {
+    const seq: number = ++this.loadSeq;
     const config: LLMConfig = await LLMConfigService.load();
+    if (seq !== this.loadSeq) {
+      return;
+    }
     const endpoint: string = await WebSearchService.endpoint();
+    if (seq !== this.loadSeq) {
+      return;
+    }
     const searchKey: string = await WebSearchService.apiKey();
-    this.baseUrl = config.baseUrl;
-    this.apiKey = config.apiKey;
-    this.model = config.model;
-    this.searchEndpoint = endpoint;
-    this.searchKey = searchKey;
+    if (seq !== this.loadSeq) {
+      return;
+    }
+    if (!this.isDirty('baseUrl')) {
+      this.baseUrl = config.baseUrl;
+    }
+    if (!this.isDirty('apiKey')) {
+      this.apiKey = config.apiKey;
+    }
+    if (!this.isDirty('model')) {
+      this.model = config.model;
+    }
+    if (!this.isDirty('searchEndpoint')) {
+      this.searchEndpoint = endpoint;
+    }
+    if (!this.isDirty('searchKey')) {
+      this.searchKey = searchKey;
+    }
     if (!this.userChangedToggles) {
       this.llmEnabled = config.enabled;
       this.features = config.features;
@@ -332,7 +366,8 @@ export struct LLMSettingsPanel {
       if (result.ok) {
         this.resultText = t("连接成功（") + result.latencyMs.toString() + ' ms）：' +
           result.content.substring(0, 40);
-        await LLMConfigService.save(config);
+        // 测试成功后保存当前最新输入，避免覆盖测试期间用户刚修改的配置
+        await LLMConfigService.save(this.current());
       } else {
         this.resultOk = false;
         this.resultText = t("连接失败：") + result.error;
@@ -504,7 +539,7 @@ export struct LLMSettingsPanel {
               ForEach(FEATURE_ITEMS, (item: FeatureItem, index: number) => {
                 Column() {
                   Row() {
-                    Text(item.title)
+                    Text(t(item.title))
                       .fontSize(Theme.FS_BODY)
                       .fontColor(this.llmEnabled ? Theme.TEXT : Theme.TEXT_HINT)
                     Blank()
@@ -519,7 +554,7 @@ export struct LLMSettingsPanel {
                   }
                   .width('100%')
                   .alignItems(VerticalAlign.Center)
-                  Text(item.desc)
+                  Text(t(item.desc))
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.TEXT_HINT)
                     .width('100%')
@@ -564,7 +599,7 @@ export struct LLMSettingsPanel {
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
-            .onChange((value: string) => { this.baseUrl = value; })
+            .onChange((value: string) => { this.baseUrl = value; this.markDirty('baseUrl'); })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
           Text(t("示例：https://api.deepseek.com"))
             .fontSize(Theme.FS_TINY)
@@ -589,7 +624,7 @@ export struct LLMSettingsPanel {
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
             .type(InputType.Password)
-            .onChange((value: string) => { this.apiKey = value; })
+            .onChange((value: string) => { this.apiKey = value; this.markDirty('apiKey'); })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
           Text(t("示例：sk-..."))
             .fontSize(Theme.FS_TINY)
@@ -613,7 +648,7 @@ export struct LLMSettingsPanel {
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
-            .onChange((value: string) => { this.model = value; })
+            .onChange((value: string) => { this.model = value; this.markDirty('model'); })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
           Text(t("示例：deepseek-flash"))
             .fontSize(Theme.FS_TINY)
@@ -704,7 +739,7 @@ export struct LLMSettingsPanel {
             .fontSize(Theme.FS_BODY)
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
-            .onChange((value: string) => { this.searchEndpoint = value; })
+            .onChange((value: string) => { this.searchEndpoint = value; this.markDirty('searchEndpoint'); })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
           Text(t("示例：https://your-search-endpoint/search"))
             .fontSize(Theme.FS_TINY)
@@ -729,7 +764,7 @@ export struct LLMSettingsPanel {
             .backgroundColor(Theme.INPUT_BG)
             .borderRadius(Theme.RADIUS_MD)
             .type(InputType.Password)
-            .onChange((value: string) => { this.searchKey = value; })
+            .onChange((value: string) => { this.searchKey = value; this.markDirty('searchKey'); })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
           Text(t("示例：Bearer Key"))
             .fontSize(Theme.FS_TINY)
