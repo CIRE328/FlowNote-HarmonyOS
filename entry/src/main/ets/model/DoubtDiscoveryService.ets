@@ -22,6 +22,7 @@ import { ProfileSnapshotStore } from './ProfileSnapshotStore';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
 import { NlpService, NlpAnalysis } from './NlpService';
 import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
+import { MaterialStore } from './MaterialStore';
 import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
 
 // 单条疑点建议
@@ -88,7 +89,7 @@ export class DoubtDiscoveryService {
 
   // 对指定笔记做疑点发现
   static async discover(note: NoteItem, sessions: StudySession[],
-                        config: LLMConfig): Promise<DoubtResult> {
+                        config: LLMConfig, cancelKey: string = ''): Promise<DoubtResult> {
     // 需求 1：读取本地画像快照（命中则不重算），画像作用于疑点推测
     const profile: LearnerProfile = await ProfileSnapshotStore.resolve(sessions);
     const bundle: PromptBundle = PromptBuilder.doubt(note.text, profile);
@@ -104,8 +105,15 @@ export class DoubtDiscoveryService {
       return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, reason);
     }
 
-    const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, true);
+    const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, true, [], cancelKey);
     if (!result.ok) {
+      // 用户主动取消时不再跑本地兜底，避免取消后仍弹出结果
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return {
+          ok: false, items: [], source: '', citation: '', usedDimensions: [],
+          degraded: false, error: '请求已取消'
+        };
+      }
       return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, result.error);
     }
 
@@ -130,7 +138,8 @@ export class DoubtDiscoveryService {
     } catch (error) {
       return [];
     }
-    if (payload.items === undefined || payload.items === null) {
+    // 模型返回结构可能不符合约定：逐层做类型守卫，避免抛异常导致整次发现失败
+    if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.items)) {
       return [];
     }
 
@@ -140,9 +149,12 @@ export class DoubtDiscoveryService {
       if (result.length >= 3) {
         break;
       }
-      const quote: string = rawItem.quote !== undefined ? rawItem.quote.trim() : '';
-      const reason: string = rawItem.reason !== undefined ? rawItem.reason.trim() : '';
-      const suggestion: string = rawItem.suggestion !== undefined ? rawItem.suggestion.trim() : '';
+      if (rawItem === null || typeof rawItem !== 'object') {
+        continue;
+      }
+      const quote: string = typeof rawItem.quote === 'string' ? rawItem.quote.trim() : '';
+      const reason: string = typeof rawItem.reason === 'string' ? rawItem.reason.trim() : '';
+      const suggestion: string = typeof rawItem.suggestion === 'string' ? rawItem.suggestion.trim() : '';
       // 硬校验：quote 必须是笔记原文连续子串，且长度 >= 2
       if (quote.length < 2 || note.text.indexOf(quote) < 0) {
         continue;
@@ -150,7 +162,7 @@ export class DoubtDiscoveryService {
       if (reason.length === 0) {
         continue;
       }
-      let dim: string = rawItem.dimension !== undefined ? rawItem.dimension.trim() : '';
+      let dim: string = typeof rawItem.dimension === 'string' ? rawItem.dimension.trim() : '';
       if (ProfileDim.all().indexOf(dim) < 0) {
         dim = ProfileDim.WEAK;
       }
@@ -553,6 +565,12 @@ export class DoubtDiscoveryService {
     for (const session of sessions) {
       for (const note of session.notes) {
         if (note.id === item.noteId) {
+          // 已入库的笔记被采纳为疑点后，需同步移出已确认库，避免"已入库"与"待确认"状态不一致
+          if (note.verify === VerifyState.CONFIRMED || note.verify === VerifyState.CORRECTED) {
+            await ConfirmedNoteStore.remove(note.id);
+            // 同步移除入库时的资料库镜像，避免资料库仍保留「已入库」内容
+            await MaterialStore.remove(note.id);
+          }
           note.verify = VerifyState.DOUBT;
           const line: string = '【AI 疑点 · 用户采纳】"' + item.quote + '" → ' + item.reason;
           note.editHistory = note.editHistory.length > 0

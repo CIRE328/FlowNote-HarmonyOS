@@ -94,6 +94,14 @@ const KEY_CATEGORIES: string = 'flownote_material_cats_json';
 const KEY_VERSION: string = 'flownote_materials_version';
 
 export class MaterialStore {
+  // 资料库写操作串行队列：避免"读-改-写"并发时后写覆盖先写
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = MaterialStore.writeChain.then(task, task);
+    MaterialStore.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   static async all(): Promise<MaterialItem[]> {
     const json: string = await StorageService.getString(KEY_ITEMS, '');
@@ -120,53 +128,66 @@ export class MaterialStore {
       }
       return result;
     } catch (error) {
+      // 解析失败时保留原始资料库备份，避免后续写入直接覆盖
+      await StorageService.putString('flownote_materials_corrupt', json);
       return [];
     }
   }
 
-  static async add(item: MaterialItem): Promise<void> {
+  private static async addUnlocked(item: MaterialItem): Promise<void> {
     const list: MaterialItem[] = await MaterialStore.all();
     list.push(item);
     await StorageService.putString(KEY_ITEMS, JSON.stringify(list));
     await MaterialStore.bumpVersion();
   }
 
+  static add(item: MaterialItem): Promise<void> {
+    return MaterialStore.enqueue(async () => {
+      await MaterialStore.addUnlocked(item);
+    });
+  }
+
   // 笔记确认入库/修正时，确保资料库中存在对应条目；已存在则同步最新正文
-  static async ensureFromNote(note: NoteItem, course: string, scene: string): Promise<void> {
-    const list: MaterialItem[] = await MaterialStore.all();
-    for (const m of list) {
-      if (m.id === note.id) {
-        if (m.content !== note.text) {
-          await MaterialStore.update({
-            id: m.id,
-            title: m.title,
-            content: note.text,
-            course: m.course,
-            scene: m.scene,
-            lang: m.lang,
-            origin: m.origin,
-            category: m.category,
-            summary: m.summary,
-            mediaUri: m.mediaUri,
-            createdAt: m.createdAt
-          });
+  static ensureFromNote(note: NoteItem, course: string, scene: string): Promise<void> {
+    return MaterialStore.enqueue(async () => {
+      const list: MaterialItem[] = await MaterialStore.all();
+      for (let i = 0; i < list.length; i++) {
+        const m: MaterialItem = list[i];
+        if (m.id === note.id) {
+          if (m.content !== note.text) {
+            list[i] = {
+              id: m.id,
+              title: m.title,
+              content: note.text,
+              course: m.course,
+              scene: m.scene,
+              lang: m.lang,
+              origin: m.origin,
+              category: m.category,
+              summary: m.summary,
+              mediaUri: m.mediaUri,
+              createdAt: m.createdAt
+            };
+            await StorageService.putString(KEY_ITEMS, JSON.stringify(list));
+            await MaterialStore.bumpVersion();
+          }
+          return;
         }
-        return;
       }
-    }
-    const hasImage: boolean = note.mediaType === MediaType.IMAGE && note.mediaUri.length > 0;
-    await MaterialStore.add({
-      id: note.id,
-      title: note.sourceLabel() + ' · ' + note.timeText(),
-      content: note.text,
-      course: course.trim(),
-      scene: scene === StudyScene.AFTER_CLASS ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS,
-      lang: MaterialLang.ZH,
-      origin: MaterialStore.originForNoteSource(note.source),
-      category: '',
-      summary: '',
-      mediaUri: hasImage ? note.mediaUri : '',
-      createdAt: Date.now()
+      const hasImage: boolean = note.mediaType === MediaType.IMAGE && note.mediaUri.length > 0;
+      await MaterialStore.addUnlocked({
+        id: note.id,
+        title: note.sourceLabel() + ' · ' + note.timeText(),
+        content: note.text,
+        course: course.trim(),
+        scene: scene === StudyScene.AFTER_CLASS ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS,
+        lang: MaterialLang.ZH,
+        origin: MaterialStore.originForNoteSource(note.source),
+        category: '',
+        summary: '',
+        mediaUri: hasImage ? note.mediaUri : '',
+        createdAt: Date.now()
+      });
     });
   }
 
@@ -187,50 +208,55 @@ export class MaterialStore {
   }
 
   // 用户修改标题/分类/课程/场景/语言后保存（需求 2「允许用户修改」）
-  static async update(item: MaterialItem): Promise<void> {
-    const list: MaterialItem[] = await MaterialStore.all();
-    const next: MaterialItem[] = [];
-    for (const m of list) {
-      if (m.id === item.id) {
-        next.push(item);
-      } else {
-        next.push(m);
+  static update(item: MaterialItem): Promise<void> {
+    return MaterialStore.enqueue(async () => {
+      const list: MaterialItem[] = await MaterialStore.all();
+      const next: MaterialItem[] = [];
+      for (const m of list) {
+        if (m.id === item.id) {
+          next.push(item);
+        } else {
+          next.push(m);
+        }
       }
-    }
-    await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
-    await MaterialStore.bumpVersion();
+      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
+      await MaterialStore.bumpVersion();
+    });
   }
 
   // 批量写回分类结果：把每个分类下的 itemIds 对应资料的 category 更新
-  static async applyCategories(categories: MaterialCategory[]): Promise<void> {
-    const list: MaterialItem[] = await MaterialStore.all();
-    const next: MaterialItem[] = [];
-    for (const m of list) {
-      let cat: string = m.category;
-      for (const c of categories) {
-        for (const id of c.itemIds) {
-          if (id === m.id) {
-            cat = c.name;
+  // 未出现在任何分类中的资料视为「未分类」，清空旧分类，保证「移出分类」真正生效
+  static applyCategories(categories: MaterialCategory[]): Promise<void> {
+    return MaterialStore.enqueue(async () => {
+      const list: MaterialItem[] = await MaterialStore.all();
+      const next: MaterialItem[] = [];
+      for (const m of list) {
+        let cat: string = '';
+        for (const c of categories) {
+          for (const id of c.itemIds) {
+            if (id === m.id) {
+              cat = c.name;
+            }
           }
         }
+        next.push({
+          id: m.id,
+          title: m.title,
+          content: m.content,
+          course: m.course,
+          scene: m.scene,
+          lang: m.lang,
+          origin: m.origin,
+          category: cat,
+          summary: m.summary,
+          mediaUri: m.mediaUri ?? '',
+          createdAt: m.createdAt
+        });
       }
-      next.push({
-        id: m.id,
-        title: m.title,
-        content: m.content,
-        course: m.course,
-        scene: m.scene,
-        lang: m.lang,
-        origin: m.origin,
-        category: cat,
-        summary: m.summary,
-        mediaUri: m.mediaUri ?? '',
-        createdAt: m.createdAt
-      });
-    }
-    await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
-    await StorageService.putString(KEY_CATEGORIES, JSON.stringify(categories));
-    await MaterialStore.bumpVersion();
+      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
+      await StorageService.putString(KEY_CATEGORIES, JSON.stringify(categories));
+      await MaterialStore.bumpVersion();
+    });
   }
 
   static async categories(): Promise<MaterialCategory[]> {
@@ -245,22 +271,58 @@ export class MaterialStore {
     }
   }
 
-  static async remove(id: string): Promise<void> {
-    const list: MaterialItem[] = await MaterialStore.all();
-    const next: MaterialItem[] = [];
-    for (const m of list) {
-      if (m.id !== id) {
-        next.push(m);
-      }
-    }
-    await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
-    await MaterialStore.bumpVersion();
+  static remove(id: string): Promise<void> {
+    return MaterialStore.removeMany([id]);
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_ITEMS, '');
-    await StorageService.putString(KEY_CATEGORIES, '');
-    await MaterialStore.bumpVersion();
+  // 批量删除资料，并同步清理已保存分类中的失效 itemId
+  static removeMany(ids: string[]): Promise<void> {
+    if (ids.length === 0) {
+      return Promise.resolve();
+    }
+    return MaterialStore.enqueue(async () => {
+      const list: MaterialItem[] = await MaterialStore.all();
+      const next: MaterialItem[] = [];
+      for (const m of list) {
+        if (ids.indexOf(m.id) < 0) {
+          next.push(m);
+        }
+      }
+      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
+      // 清理分类中指向已删除资料的 id
+      const cats: MaterialCategory[] = await MaterialStore.categories();
+      if (cats.length > 0) {
+        const nextCats: MaterialCategory[] = [];
+        let changed: boolean = false;
+        for (const c of cats) {
+          const keepIds: string[] = [];
+          for (const id of c.itemIds) {
+            if (ids.indexOf(id) < 0) {
+              keepIds.push(id);
+            } else {
+              changed = true;
+            }
+          }
+          if (keepIds.length > 0) {
+            nextCats.push({ name: c.name, itemIds: keepIds, reason: c.reason });
+          } else {
+            changed = true;
+          }
+        }
+        if (changed) {
+          await StorageService.putString(KEY_CATEGORIES, JSON.stringify(nextCats));
+        }
+      }
+      await MaterialStore.bumpVersion();
+    });
+  }
+
+  static clear(): Promise<void> {
+    return MaterialStore.enqueue(async () => {
+      await StorageService.putString(KEY_ITEMS, '');
+      await StorageService.putString(KEY_CATEGORIES, '');
+      await MaterialStore.bumpVersion();
+    });
   }
 
   // 按场景/语言统计，供画像引擎使用

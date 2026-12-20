@@ -2,14 +2,17 @@
 // 环节 2：逐条核对与修正。
 // 主界面只保留确认 / 修正 / 找疑点等核心操作；说明性文字统一收进「功能说明」。
 
-import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil } from '../model/DataModels';
+import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil, MediaType } from '../model/DataModels';
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { MaterialStore } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { TtsReader, TtsState } from '../model/AICapabilityService';
+import { DeviceService } from '../model/DeviceService';
+import { common } from '@kit.AbilityKit';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
+import { CloudLLMService } from '../model/CloudLLMService';
 import { DoubtDiscoveryService, DoubtItem, DoubtResult } from '../model/DoubtDiscoveryService';
 import { Theme } from '../components/Theme';
 import { NoteCard } from '../components/CommonComponents';
@@ -36,6 +39,7 @@ export struct NotesPage {
   };
   @State doubtBusy: boolean = false;
   @State confirmBusy: boolean = false;
+  @State correctionBusy: boolean = false;
   @State bilingualOnly: boolean = false;   // 原文-译文对照阅读模式
   // 接力恢复时下发的目标滚动位置，变化后自动滚动
   @StorageLink('flownote_pending_scroll') @Watch('onPendingScroll') pendingScroll: number = 0;
@@ -56,6 +60,7 @@ export struct NotesPage {
 
   aboutToDisappear(): void {
     this.tts.shutdown();
+    CloudLLMService.cancel('doubt-discover');
   }
 
   // 读取已入库 id，供卡片显示「已入库」状态
@@ -139,35 +144,50 @@ export struct NotesPage {
 
   // 修正同样是「用户确认后的内容」，也要入库
   private async submitCorrection(): Promise<void> {
-    if (this.correctionText.trim().length === 0) {
+    if (this.correctionBusy) {
+      return;
+    }
+    const trimmed: string = this.correctionText.trim();
+    if (trimmed.length === 0) {
       promptAction.showToast({ message: '修正内容不能为空', duration: 2000 });
       return;
     }
-    const session: StudySession = this.currentSession();
-    for (const note of session.notes) {
-      if (note.id === this.correctionTarget) {
-        note.applyCorrection(this.correctionText.trim());
-        note.confidence = 1;
-        if (!note.hasTags()) {
-          await AIService.enrichTags([note], session.createdAt + note.timestamp);
+    this.correctionBusy = true;
+    try {
+      const session: StudySession = this.currentSession();
+      for (const note of session.notes) {
+        if (note.id === this.correctionTarget) {
+          note.applyCorrection(trimmed);
+          // 内容未变时 applyCorrection 不会改状态，这里补成已核对，避免"已入库但未核对"
+          if (note.verify !== VerifyState.CORRECTED) {
+            note.verify = VerifyState.CONFIRMED;
+          }
+          note.confidence = 1;
+          if (!note.hasTags()) {
+            await AIService.enrichTags([note], session.createdAt + note.timestamp);
+          }
+          await ConfirmedNoteStore.put(note, session.id, session.course,
+            session.scene, session.createdAt);
+          await MaterialStore.ensureFromNote(note, session.course, session.scene);
+          break;
         }
-        await ConfirmedNoteStore.put(note, session.id, session.course,
-          session.scene, session.createdAt);
-        await MaterialStore.ensureFromNote(note, session.course, session.scene);
-        break;
       }
+      this.showCorrection = false;
+      this.sessions = [...this.sessions];
+      await StorageService.saveSessions(this.sessions);
+      await this.loadConfirmed();
+      await ProfileSnapshotStore.refresh(this.sessions);
+      promptAction.showToast({ message: '修正已保存并入库，画像已更新', duration: 2000 });
+    } finally {
+      this.correctionBusy = false;
     }
-    this.showCorrection = false;
-    this.sessions = [...this.sessions];
-    await StorageService.saveSessions(this.sessions);
-    await this.loadConfirmed();
-    await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: '修正已留痕并入库，画像已更新', duration: 2000 });
   }
 
   // 撤销入库（用户可控）：从数据库移除并重算画像
   private async revokeNote(note: NoteItem): Promise<void> {
     await ConfirmedNoteStore.remove(note.id);
+    // 入库时镜像进资料库的条目同步移除，保证「入库状态」与资料库/画像资料维度一致
+    await MaterialStore.remove(note.id);
     note.verify = VerifyState.UNCHECKED;
     this.sessions = [...this.sessions];
     await StorageService.saveSessions(this.sessions);
@@ -210,6 +230,11 @@ export struct NotesPage {
     session.notes = next;
     await ConfirmedNoteStore.remove(note.id);
     await MaterialStore.remove(note.id);
+    // 回收该笔记独占的沙箱媒体文件（拍照/相册副本/录音/导入文档），避免残留占用空间
+    if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE) {
+      const context = getContext(this) as common.UIAbilityContext;
+      DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
+    }
     this.sessions = [...this.sessions];
     await StorageService.saveSessions(this.sessions);
     await this.loadConfirmed();
@@ -226,7 +251,12 @@ export struct NotesPage {
     promptAction.showToast({ message: '正在结合画像分析疑点…', duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
-      const result: DoubtResult = await DoubtDiscoveryService.discover(note, this.sessions, config);
+      CloudLLMService.resetCancel('doubt-discover');
+      const result: DoubtResult = await DoubtDiscoveryService.discover(note, this.sessions, config,
+        'doubt-discover');
+      if (result.error === '请求已取消') {
+        return;
+      }
       this.doubtResult = result;
       this.showDoubt = true;
     } catch (error) {
@@ -240,8 +270,13 @@ export struct NotesPage {
   private async decideDoubt(item: DoubtItem, adopt: boolean): Promise<void> {
     const changed: boolean = await DoubtDiscoveryService.apply(item, adopt, this.sessions);
     if (changed) {
+      if (adopt) {
+        // 采纳为疑点后笔记不再处于已入库状态，资料库镜像条目同步移除，避免状态不一致
+        await MaterialStore.remove(item.noteId);
+      }
       this.sessions = [...this.sessions];
       await StorageService.saveSessions(this.sessions);
+      await this.loadConfirmed();
     }
     // 反馈回流后重算画像，形成「画像 → 疑点 → 确认 → 画像」循环
     await ProfileSnapshotStore.refresh(this.sessions);

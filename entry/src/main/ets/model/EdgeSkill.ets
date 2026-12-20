@@ -189,7 +189,7 @@ export class SkillExecutor {
     }
 
     if (call.name === 'edge_ocr') {
-      return await SkillExecutor.runOcr(call, spec, args);
+      return await SkillExecutor.runOcr(call, spec, args, ctx);
     }
     if (call.name === 'edge_nlp_terms') {
       return await SkillExecutor.runNlp(call, spec, args);
@@ -201,10 +201,27 @@ export class SkillExecutor {
   }
 
   private static async runOcr(call: SkillCall, spec: EdgeSkillSpec,
-                             args: Record<string, string>): Promise<SkillResult> {
+                             args: Record<string, string>,
+                             ctx: SkillContext): Promise<SkillResult> {
     const uri: string = args['uri'] !== undefined ? args['uri'] : '';
     if (uri.length === 0) {
       return SkillExecutor.fail(call, spec, '缺少 uri 参数');
+    }
+    // 仅允许识别本机会话笔记中已存在的图片，防止模型诱导读取任意本地文件
+    let allowed: boolean = false;
+    for (const s of ctx.sessions) {
+      for (const n of s.notes) {
+        if (n.mediaUri.length > 0 && n.mediaUri === uri) {
+          allowed = true;
+          break;
+        }
+      }
+      if (allowed) {
+        break;
+      }
+    }
+    if (!allowed) {
+      return SkillExecutor.fail(call, spec, '仅支持识别本机笔记中已有的图片');
     }
     const result = await AICapabilityService.recognizeImage(uri);
     if (!result.success) {
@@ -291,7 +308,8 @@ export class SkillExecutor {
     }
     const parts: string[] = [];
     for (const source of [NoteSource.AUDIO, NoteSource.OCR, NoteSource.HANDWRITING,
-                          NoteSource.PHOTO, NoteSource.RECORDING]) {
+                          NoteSource.PHOTO, NoteSource.RECORDING, NoteSource.DOCUMENT,
+                          NoteSource.MEDIA, NoteSource.TRANSLATION, NoteSource.MANUAL]) {
       const label: string = SkillExecutor.sourceLabel(source);
       if (counts[label] !== undefined) {
         parts.push(label + ' ' + counts[label].toString() + ' 条');
@@ -322,6 +340,18 @@ export class SkillExecutor {
     }
     if (source === NoteSource.RECORDING) {
       return '现场录音';
+    }
+    if (source === NoteSource.DOCUMENT) {
+      return '文档解析';
+    }
+    if (source === NoteSource.MEDIA) {
+      return '音视频';
+    }
+    if (source === NoteSource.TRANSLATION) {
+      return '翻译';
+    }
+    if (source === NoteSource.MANUAL) {
+      return '手动存疑';
     }
     return '手写笔记';
   }

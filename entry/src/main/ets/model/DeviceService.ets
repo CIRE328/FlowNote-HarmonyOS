@@ -637,22 +637,38 @@ export class DeviceService {
     }
   }
 
-  // 停止录音并释放资源
+  // 停止录音并释放资源（异常路径也必须释放 recorder 与文件句柄）
   static async stopRecording(handle: RecorderHandle): Promise<CaptureResult> {
+    let stopped: boolean = false;
+    let message: string = '';
     try {
       await handle.recorder.stop();
-      await handle.recorder.release();
-      fileIo.closeSync(handle.file);
-      return {
-        success: true,
-        uri: handle.filePath,
-        mediaType: 'audio',
-        message: '录音已保存'
-      };
+      stopped = true;
     } catch (error) {
       const err = error as BusinessError;
-      return { success: false, uri: '', mediaType: 'audio', message: '停止录音失败：' + err.message };
+      message = err.message !== undefined ? err.message : '未知错误';
     }
+    try {
+      await handle.recorder.release();
+    } catch (releaseError) {
+      // 释放失败继续关闭文件
+    }
+    try {
+      fileIo.closeSync(handle.file);
+    } catch (closeError) {
+      // 句柄可能已关闭
+    }
+    if (!stopped) {
+      // 停止失败时清理不完整的录音文件
+      DeviceService.removeSandboxFile(handle.filePath);
+      return { success: false, uri: '', mediaType: 'audio', message: '停止录音失败：' + message };
+    }
+    return {
+      success: true,
+      uri: handle.filePath,
+      mediaType: 'audio',
+      message: '录音已保存'
+    };
   }
 
   // ------------------------------------------------------------------
@@ -704,7 +720,24 @@ export class DeviceService {
   // 把 document URI 拷贝到应用沙箱，返回沙箱路径。
   // PDFKit 的 loadDocument 与 zlib 解压都要求「应用沙箱路径」，document URI 不能直接用。
   static copyUriToSandbox(context: common.Context, uri: string, suffix: string): string {
-    const dest: string = context.filesDir + '/import_' + Date.now().toString() + suffix;
+    // 只接受「点 + 1~8 位字母数字」的扩展名，防止 URI 中的特殊字符拼出越界路径
+    let ext: string = suffix.toLowerCase();
+    let validExt: boolean = ext.length >= 2 && ext.length <= 9 && ext.charAt(0) === '.';
+    if (validExt) {
+      for (let i = 1; i < ext.length; i++) {
+        const c: string = ext.charAt(i);
+        const isAlnum: boolean = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (!isAlnum) {
+          validExt = false;
+          break;
+        }
+      }
+    }
+    if (!validExt) {
+      ext = '.bin';
+    }
+    const dest: string = context.filesDir + '/import_' + Date.now().toString() + '_' +
+      Math.floor(Math.random() * 100000).toString() + ext;
     const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     try {
       fileIo.copyFileSync(srcFile.fd, dest);
@@ -712,6 +745,40 @@ export class DeviceService {
       fileIo.closeSync(srcFile);
     }
     return dest;
+  }
+
+  // 删除沙箱内导入的临时文件（解析失败或记录被清理时调用）
+  static removeSandboxFile(path: string): void {
+    if (path.length === 0) {
+      return;
+    }
+    try {
+      fileIo.unlinkSync(path);
+    } catch (error) {
+      // 文件不存在或已被清理，忽略
+    }
+  }
+
+  // 删除应用沙箱内的媒体文件：仅当路径确实位于本应用 filesDir 下时才删除
+  static removeSandboxMedia(uri: string, filesDir: string): void {
+    if (uri.length === 0 || filesDir.length === 0) {
+      return;
+    }
+    let path: string = uri;
+    if (path.startsWith('file://')) {
+      path = path.substring('file://'.length);
+    }
+    const prefix: string = filesDir.endsWith('/') ? filesDir : filesDir + '/';
+    if (path.startsWith(prefix)) {
+      DeviceService.removeSandboxFile(path);
+    }
+  }
+
+  // 批量清理媒体文件（笔记删除、数据清除时调用）
+  static removeSandboxMediaList(uris: string[], filesDir: string): void {
+    for (const uri of uris) {
+      DeviceService.removeSandboxMedia(uri, filesDir);
+    }
   }
 }
 

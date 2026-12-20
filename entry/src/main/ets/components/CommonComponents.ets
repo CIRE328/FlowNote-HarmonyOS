@@ -55,7 +55,8 @@ export struct VerifyTag {
 // 单个笔记卡片：展示正文、时间码、来源标注、置信度、术语标签、校验状态、修正历史
 @Component
 export struct NoteCard {
-  @Prop note: NoteItem;
+  // 使用 @ObjectLink 观察 NoteItem 的属性变化（确认/修正后原地更新状态能即时刷新）
+  @ObjectLink note: NoteItem;
   @Prop index: number;
   @Prop inDb: boolean = false;         // 是否已进入「已确认记录数据库」
   @Prop sceneLabel: string = '课堂';   // 需求 4：课堂 / 课下
@@ -67,6 +68,12 @@ export struct NoteCard {
   onDoubt?: () => void;       // 结合画像主动发现疑难点（云端生成）
   onDelete?: () => void;      // 删除这条笔记
   @State showHistory: boolean = false;
+
+  // 已入库状态同时参考笔记自身状态（@ObjectLink 可响应确认/修正/撤销的即时变化）
+  private isInDb(): boolean {
+    return this.inDb || this.note.verify === VerifyState.CONFIRMED ||
+      this.note.verify === VerifyState.CORRECTED;
+  }
 
   build() {
     Column() {
@@ -266,12 +273,12 @@ export struct NoteCard {
 
       // 需求 5：每条记录都保留「确认无误 / 我要修正」
       Row() {
-        Button(this.inDb ? '已入库' : '确认无误并入库')
+        Button(this.isInDb() ? '已入库' : '确认无误并入库')
           .fontSize(Theme.FS_SMALL)
           .height(34)
           .layoutWeight(1)
-          .fontColor(this.inDb ? Theme.TEXT_HINT : Theme.ON_PRIMARY)
-          .backgroundColor(this.inDb ? Theme.BG : Theme.SUCCESS)
+          .fontColor(this.isInDb() ? Theme.TEXT_HINT : Theme.ON_PRIMARY)
+          .backgroundColor(this.isInDb() ? Theme.BG : Theme.SUCCESS)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { if (this.onConfirm) { this.onConfirm(); } })
         Blank().width(8)
@@ -287,7 +294,7 @@ export struct NoteCard {
       .width('100%')
       .margin({ top: Theme.SP_MD })
 
-      if (this.inDb) {
+      if (this.isInDb()) {
         Row() {
           Text('✓ 已入库 · 参与画像')
             .fontSize(Theme.FS_TINY)
@@ -314,7 +321,7 @@ export struct NoteCard {
         .margin({ top: Theme.SP_SM })
 
       // 删除这条笔记（已入库时不可删除，需先撤销入库）
-      if (!this.inDb) {
+      if (!this.isInDb()) {
         Button('删除笔记')
           .fontSize(Theme.FS_SMALL)
           .height(34)

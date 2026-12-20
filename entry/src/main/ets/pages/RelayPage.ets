@@ -126,18 +126,25 @@ export struct RelayPage {
     }
     const actualLabel = DeviceTypeService.categoryLabel(this.effective());
     const fromLabel = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(pkg.fromCategory));
-    const restored = RelayService.restoreSessions(pkg);
-
-    // 合并恢复：保留本机已有会话与本地独有笔记，避免直接覆盖造成数据丢失
-    if (restored !== null && restored.length > 0) {
-      const merged: StudySession[] = RelayService.mergeSessions(this.sessions, restored, actualLabel);
-      this.sessions = merged;
-      try {
-        await StorageService.saveSessions(merged);
-        await ConfirmedNoteStore.syncFromSessions(merged);
-      } catch (err) {
-        console.warn('[FlowNote] receiveRelay save failed');
+    let restored: StudySession[] | null = null;
+    try {
+      restored = RelayService.restoreSessions(pkg);
+      // 合并恢复：保留本机已有会话与本地独有笔记，避免直接覆盖造成数据丢失
+      if (restored !== null && restored.length > 0) {
+        const merged: StudySession[] = RelayService.mergeSessions(this.sessions, restored, actualLabel);
+        this.sessions = merged;
+        try {
+          await StorageService.saveSessions(merged);
+          await ConfirmedNoteStore.syncFromSessions(merged);
+        } catch (err) {
+          console.warn('[FlowNote] receiveRelay save failed');
+        }
       }
+    } catch (err) {
+      // 数据版本不兼容或字段异常时终止本次接收，避免页面卡在无反馈状态
+      console.warn('[FlowNote] receiveRelay parse/merge failed');
+      promptAction.showToast({ message: '接力包数据异常，无法恢复，请重新发起接力', duration: 2400 });
+      return;
     }
     // 只有本机存在该会话时才切换，避免 activeId 悬空导致界面展示无关会话
     if (RelayService.hasSession(this.sessions, pkg.sessionId)) {
@@ -199,11 +206,18 @@ export struct RelayPage {
 
   // 订阅回调：收到其他设备的最新会话数据后合并并持久化
   private applyRemotePayload(payload: string, targetSessionId: string, deviceLabel: string): void {
-    const remote: StudySession[] | null = RelayService.decodeSessions(payload);
-    if (remote === null || remote.length === 0) {
+    let remote: StudySession[] | null = null;
+    let merged: StudySession[] = [];
+    try {
+      remote = RelayService.decodeSessions(payload);
+      if (remote === null || remote.length === 0) {
+        return;
+      }
+      merged = RelayService.mergeSessions(this.sessions, remote, deviceLabel);
+    } catch (err) {
+      console.warn('[FlowNote] applyRemotePayload failed');
       return;
     }
-    const merged: StudySession[] = RelayService.mergeSessions(this.sessions, remote, deviceLabel);
     this.sessions = merged;
     StorageService.saveSessions(merged);
     ConfirmedNoteStore.syncFromSessions(merged);

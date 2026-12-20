@@ -6,9 +6,15 @@ import { formBindingData, FormExtensionAbility, formInfo, formProvider } from '@
 import { Want } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { StudySession, ReviewCard } from '../model/DataModels';
+import { StorageService } from '../model/StorageService';
+import { AIService } from '../model/AIService';
+import { ReviewScheduler, ReviewSchedule } from '../model/ReviewScheduler';
 
 const STORE_NAME: string = 'flownote_store';
 const KEY_PENDING: string = 'widget_pending_count';
+const KEY_SESSIONS: string = 'sessions_json';
+const KEY_SCHEDULE: string = 'review_schedule_v1';
 
 // 卡片数据契约（ArkTS 要求对象字面量对应显式声明的接口）
 interface ReviewFormData {
@@ -41,10 +47,40 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
   }
 
-  // 从 Preferences 读取待复习数量（主应用写入字符串）
+  // 读取真实待复习数量：优先按本机会话与复习排程实时计算，避免仅依赖复习页写入的缓存
   private async readPending(): Promise<number> {
     try {
       const store = await preferences.getPreferences(this.context, STORE_NAME);
+      const sessionsJson: string = await store.get(KEY_SESSIONS, '') as string;
+      if (sessionsJson.length > 0) {
+        const sessions: StudySession[] = StorageService.decodeSessions(sessionsJson);
+        const cards: ReviewCard[] = [];
+        for (const s of sessions) {
+          const list: ReviewCard[] = AIService.generateReviewCards(s.notes);
+          for (const c of list) {
+            cards.push(c);
+          }
+        }
+        const schedRaw: string = await store.get(KEY_SCHEDULE, '') as string;
+        let schedules: Record<string, ReviewSchedule> = {};
+        if (schedRaw.length > 0) {
+          try {
+            schedules = JSON.parse(schedRaw) as Record<string, ReviewSchedule>;
+          } catch (parseError) {
+            schedules = {};
+          }
+        }
+        const now: number = Date.now();
+        let count: number = 0;
+        for (const card of cards) {
+          const sch: ReviewSchedule | undefined = schedules[card.id];
+          const dueAt: number = sch !== undefined && sch !== null ? sch.dueAt : 0;
+          if (ReviewScheduler.isDue(dueAt, now)) {
+            count++;
+          }
+        }
+        return count;
+      }
       const raw: string = await store.get(KEY_PENDING, '0') as string;
       const value: number = Number.parseInt(raw, 10);
       return Number.isNaN(value) ? 0 : value;

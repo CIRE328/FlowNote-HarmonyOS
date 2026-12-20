@@ -12,6 +12,7 @@ import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore,
          emptyPlanResult } from '../model/GoalStore';
 import { GoalPlanService } from '../model/GoalPlanService';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
+import { CloudLLMService } from '../model/CloudLLMService';
 import { promptAction } from '@kit.ArkUI';
 
 @Component
@@ -32,10 +33,15 @@ export struct GoalPanel {
   @State goalNote: string = '';
   @State goalBusyId: string = '';
   @State goalResult: PlanResult = emptyPlanResult();
+  @State goalResultGoalId: string = '';
   @State goalExpandedId: string = '';
 
   aboutToAppear(): void {
     this.loadGoals();
+  }
+
+  aboutToDisappear(): void {
+    CloudLLMService.cancel('goal-plan');
   }
 
   // 设置页清除数据后，重新读取目标与计划
@@ -57,36 +63,44 @@ export struct GoalPanel {
     return this.sessions.length > 0 ? this.sessions[0].course : '';
   }
 
+  private adding: boolean = false;
+
   private async addGoal(): Promise<void> {
+    if (this.adding) {
+      return;
+    }
     if (this.goalTitle.trim().length === 0) {
       promptAction.showToast({ message: '请填写目标名称', duration: 1800 });
       return;
     }
-    let minutes: number = parseInt(this.goalMinutes, 10);
-    if (isNaN(minutes) || minutes < 10) {
-      minutes = 60;
+    const minutes: number = parseInt(this.goalMinutes, 10);
+    if (isNaN(minutes) || minutes < 10 || minutes > 2000) {
+      promptAction.showToast({ message: '每周期投入分钟数需为 10~2000 的数字', duration: 2200 });
+      return;
     }
-    if (minutes > 2000) {
-      minutes = 2000;
+    this.adding = true;
+    try {
+      const goal: StudyGoal = {
+        id: 'goal-' + Date.now().toString() + '-' + Math.floor(Math.random() * 1000).toString(),
+        title: this.goalTitle.trim(),
+        course: this.goalCourse.trim().length > 0 ? this.goalCourse.trim() : this.currentCourse(),
+        scene: this.goalScene,
+        period: this.goalPeriod,
+        minutesPerPeriod: minutes,
+        note: this.goalNote.trim(),
+        createdAt: Date.now(),
+        done: false
+      };
+      await GoalStore.addGoal(goal);
+      this.goalTitle = '';
+      this.goalCourse = '';
+      this.goalNote = '';
+      this.goalShowAdd = false;
+      await this.loadGoals();
+      promptAction.showToast({ message: '目标已保存', duration: 1800 });
+    } finally {
+      this.adding = false;
     }
-    const goal: StudyGoal = {
-      id: 'goal-' + Date.now().toString(),
-      title: this.goalTitle.trim(),
-      course: this.goalCourse.trim().length > 0 ? this.goalCourse.trim() : this.currentCourse(),
-      scene: this.goalScene,
-      period: this.goalPeriod,
-      minutesPerPeriod: minutes,
-      note: this.goalNote.trim(),
-      createdAt: Date.now(),
-      done: false
-    };
-    await GoalStore.addGoal(goal);
-    this.goalTitle = '';
-    this.goalCourse = '';
-    this.goalNote = '';
-    this.goalShowAdd = false;
-    await this.loadGoals();
-    promptAction.showToast({ message: '目标已保存', duration: 1800 });
   }
 
   private async toggleDone(goal: StudyGoal): Promise<void> {
@@ -99,8 +113,29 @@ export struct GoalPanel {
     await this.loadGoals();
   }
 
+  private confirmRemoveGoal(goal: StudyGoal): void {
+    AlertDialog.show({
+      title: '删除目标',
+      message: '删除「' + goal.title + '」将同时移除它的历史计划，确定删除吗？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: Theme.DANGER,
+        action: () => { this.removeGoal(goal.id); }
+      }
+    });
+  }
+
   private async removeGoal(id: string): Promise<void> {
     await GoalStore.removeGoal(id);
+    if (this.goalExpandedId === id) {
+      this.goalExpandedId = '';
+    }
     await this.loadGoals();
   }
 
@@ -110,14 +145,16 @@ export struct GoalPanel {
       return;
     }
     this.goalBusyId = goal.id;
+    this.goalResultGoalId = goal.id;
+    this.goalExpandedId = goal.id;
     this.goalResult = emptyPlanResult();
     promptAction.showToast({ message: '正在结合画像生成计划…', duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
-      const result: PlanResult = await GoalPlanService.generate(goal, this.sessions, config);
+      CloudLLMService.resetCancel('goal-plan');
+      const result: PlanResult = await GoalPlanService.generate(goal, this.sessions, config, 'goal-plan');
       this.goalResult = result;
       await this.loadGoals();
-      this.goalExpandedId = goal.id;
     } catch (error) {
       const failed: PlanResult = emptyPlanResult();
       failed.error = '生成失败，请重试';
@@ -262,14 +299,14 @@ export struct GoalPanel {
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
               .backgroundColor(Theme.DANGER_LIGHT).fontColor(Theme.DANGER)
               .borderRadius(Theme.RADIUS_MD)
-              .onClick(() => { this.removeGoal(goal.id); })
+              .onClick(() => { this.confirmRemoveGoal(goal); })
           }
           .width('100%').margin({ top: Theme.SP_SM })
 
           // 历史计划（可回看）
           if (this.goalExpandedId === goal.id) {
             Column() {
-              if (this.goalResult.error.length > 0) {
+              if (this.goalResultGoalId === goal.id && this.goalResult.error.length > 0) {
                 Text(this.goalResult.error)
                   .fontSize(Theme.FS_TINY).fontColor(Theme.DANGER)
                   .width('100%').margin({ bottom: 6 })

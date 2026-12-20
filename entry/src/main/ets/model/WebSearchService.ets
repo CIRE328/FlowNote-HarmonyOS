@@ -11,7 +11,6 @@
 
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { promptAction } from '@kit.ArkUI';
 import { StorageService } from './StorageService';
 import { SecretStore, SECRET_ALIAS_SEARCH_KEY } from './SecretStore';
 
@@ -52,7 +51,6 @@ interface RawPayload {
 }
 
 const KEY_ENDPOINT: string = 'flownote_search_endpoint';
-const KEY_APIKEY: string = 'flownote_search_key';
 const MAX_HITS: number = 4;
 
 export class WebSearchService {
@@ -62,28 +60,29 @@ export class WebSearchService {
   }
 
   static async apiKey(): Promise<string> {
-    const secureKey: string = (await SecretStore.get(SECRET_ALIAS_SEARCH_KEY)).trim();
-    if (secureKey.length > 0) {
-      return secureKey;
-    }
-    // 旧版本明文密钥迁移：转存系统安全存储并清除 Preferences 中的明文
-    const legacyKey: string = (await StorageService.getString(KEY_APIKEY, '')).trim();
-    if (legacyKey.length > 0) {
-      await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, legacyKey);
-      await StorageService.putString(KEY_APIKEY, '');
-    }
-    return legacyKey;
+    return (await SecretStore.get(SECRET_ALIAS_SEARCH_KEY)).trim();
   }
 
-  static async configure(endpoint: string, apiKey: string): Promise<void> {
-    await StorageService.putString(KEY_ENDPOINT, endpoint.trim());
-    await StorageService.putString(KEY_APIKEY, '');
-    await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, apiKey.trim());
+  // 检索端点同样必须使用 https://，避免密钥与检索词明文传输
+  static isHttpsEndpoint(endpoint: string): boolean {
+    return endpoint.trim().toLowerCase().startsWith('https://');
+  }
+
+  static async configure(endpoint: string, apiKey: string): Promise<boolean> {
+    const ep: string = endpoint.trim();
+    if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
+      return false;
+    }
+    const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, apiKey.trim());
+    if (!keyOk) {
+      return false;
+    }
+    await StorageService.putString(KEY_ENDPOINT, ep);
+    return true;
   }
 
   static async clear(): Promise<void> {
     await StorageService.putString(KEY_ENDPOINT, '');
-    await StorageService.putString(KEY_APIKEY, '');
     await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
   }
 
@@ -110,6 +109,12 @@ export class WebSearchService {
     const started: number = Date.now();
     const ep: string = endpoint.trim();
     const key: string = apiKey.trim();
+    if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
+      return {
+        ok: false, latencyMs: 0,
+        message: '为了你的数据安全请配置服务地址为以https://开头'
+      };
+    }
     const probe: string = 'HarmonyOS';
     const outcome: WebSearchOutcome = ep.length > 0
       ? await WebSearchService.customSearch(probe, ep, key)
@@ -130,44 +135,45 @@ export class WebSearchService {
     };
   }
 
-  static async search(query: string): Promise<WebSearchOutcome> {
+  static async search(query: string, shouldCancel?: () => boolean): Promise<WebSearchOutcome> {
     const endpoint: string = await WebSearchService.endpoint();
     const q: string = query.trim();
     if (q.length === 0) {
       return { ok: false, hits: [], reason: '检索关键词为空', endpoint: endpoint };
     }
+    if (shouldCancel !== undefined && shouldCancel()) {
+      return { ok: false, hits: [], reason: '请求已取消', endpoint: endpoint };
+    }
     // 未配置自定义端点时，走内置搜索（必应 RSS），用户无需配置即可联网检索
     if (endpoint.length === 0) {
-      return await WebSearchService.builtinSearch(q);
+      return await WebSearchService.builtinSearch(q, shouldCancel);
     }
     const key: string = await WebSearchService.apiKey();
     const custom: WebSearchOutcome = await WebSearchService.customSearch(q, endpoint, key);
     if (custom.ok) {
       return custom;
     }
-    // 自定义端点不可用：提示用户并自动回退内置必应 RSS
-    const fallback: WebSearchOutcome = await WebSearchService.builtinSearch(q);
-    if (fallback.ok) {
-      promptAction.showToast({
-        message: '自定义检索端点不可用，已自动回退内置必应搜索',
-        duration: 2400
-      });
-      return {
-        ok: true,
-        hits: fallback.hits,
-        reason: '自定义端点不可用（' + custom.reason + '），已自动回退' + fallback.reason,
-        endpoint: fallback.endpoint
-      };
+    if (shouldCancel !== undefined && shouldCancel()) {
+      return { ok: false, hits: [], reason: '请求已取消', endpoint: endpoint };
     }
+    // 用户显式配置了自定义端点时，失败后不再静默改发到内置必应：
+    // 避免把查询词发给用户未配置的第三方服务，与隐私预期不符
     return {
       ok: false, hits: [],
-      reason: '自定义端点不可用（' + custom.reason + '）；' + fallback.reason,
+      reason: '自定义端点不可用（' + custom.reason + '），未自动回退内置必应搜索',
       endpoint: endpoint
     };
   }
 
   // 自定义检索端点：GET ?q=关键词，兼容 results/data/items/organic 四种 JSON 结构
   private static async customSearch(q: string, endpoint: string, key: string): Promise<WebSearchOutcome> {
+    if (!WebSearchService.isHttpsEndpoint(endpoint)) {
+      return {
+        ok: false, hits: [],
+        reason: '为了你的数据安全请配置服务地址为以https://开头',
+        endpoint: endpoint
+      };
+    }
     const separator: string = endpoint.indexOf('?') >= 0 ? '&' : '?';
     const url: string = endpoint + separator + 'q=' + encodeURIComponent(q);
     const request: http.HttpRequest = http.createHttp();
@@ -211,13 +217,16 @@ export class WebSearchService {
   }
 
   // 内置搜索：必应 RSS（无需 Key）。先试国内可直连的 cn.bing.com，失败再试 www.bing.com。
-  private static async builtinSearch(q: string): Promise<WebSearchOutcome> {
+  private static async builtinSearch(q: string, shouldCancel?: () => boolean): Promise<WebSearchOutcome> {
     const urls: string[] = [
       'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(q),
       'https://www.bing.com/search?format=rss&q=' + encodeURIComponent(q)
     ];
     let lastReason: string = '内置搜索未返回可解析的结果';
     for (const url of urls) {
+      if (shouldCancel !== undefined && shouldCancel()) {
+        return { ok: false, hits: [], reason: '请求已取消', endpoint: '内置搜索（必应 RSS）' };
+      }
       const request: http.HttpRequest = http.createHttp();
       try {
         const options: http.HttpRequestOptions = {

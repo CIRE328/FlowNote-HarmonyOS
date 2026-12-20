@@ -33,6 +33,14 @@ const KEY_VERSION: string = 'flownote_confirmed_db_version';
 const EXCERPT_MAX: number = 60;
 
 export class ConfirmedNoteStore {
+  // 写操作串行队列，避免并发确认时读-改-写互相覆盖
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = ConfirmedNoteStore.writeChain.then(task, task);
+    ConfirmedNoteStore.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   static async all(): Promise<ConfirmedRecord[]> {
     const json: string = await StorageService.getString(KEY_DB, '');
@@ -41,8 +49,9 @@ export class ConfirmedNoteStore {
     }
     try {
       const list: ConfirmedRecord[] = JSON.parse(json) as ConfirmedRecord[];
-      return list;
+      return Array.isArray(list) ? list : [];
     } catch (error) {
+      await StorageService.putString('flownote_confirmed_db_corrupt', json);
       return [];
     }
   }
@@ -62,9 +71,8 @@ export class ConfirmedNoteStore {
     return false;
   }
 
-  // 由一条已确认/已修正的笔记构造证据记录并入库（同 id 覆盖）
-  static async put(note: NoteItem, sessionId: string, course: string,
-                   scene: string, sessionCreatedAt: number): Promise<void> {
+  private static async putUnlocked(note: NoteItem, sessionId: string, course: string,
+                                   scene: string, sessionCreatedAt: number): Promise<void> {
     const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
     const excerpt: string = note.text.length > EXCERPT_MAX
       ? note.text.substring(0, EXCERPT_MAX) : note.text;
@@ -102,40 +110,57 @@ export class ConfirmedNoteStore {
     await ConfirmedNoteStore.bumpVersion();
   }
 
-  static async remove(noteId: string): Promise<void> {
-    const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
-    const next: ConfirmedRecord[] = [];
-    for (const r of list) {
-      if (r.noteId !== noteId) {
-        next.push(r);
-      }
-    }
-    await StorageService.putString(KEY_DB, JSON.stringify(next));
-    await ConfirmedNoteStore.bumpVersion();
+  // 由一条已确认/已修正的笔记构造证据记录并入库（同 id 覆盖）
+  static put(note: NoteItem, sessionId: string, course: string,
+             scene: string, sessionCreatedAt: number): Promise<void> {
+    return ConfirmedNoteStore.enqueue(async () => {
+      await ConfirmedNoteStore.putUnlocked(note, sessionId, course, scene, sessionCreatedAt);
+    });
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_DB, '');
-    await ConfirmedNoteStore.bumpVersion();
+  static remove(noteId: string): Promise<void> {
+    return ConfirmedNoteStore.enqueue(async () => {
+      const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+      const next: ConfirmedRecord[] = [];
+      for (const r of list) {
+        if (r.noteId !== noteId) {
+          next.push(r);
+        }
+      }
+      await StorageService.putString(KEY_DB, JSON.stringify(next));
+      await ConfirmedNoteStore.bumpVersion();
+    });
+  }
+
+  static clear(): Promise<void> {
+    return ConfirmedNoteStore.enqueue(async () => {
+      await StorageService.putString(KEY_DB, '');
+      await ConfirmedNoteStore.bumpVersion();
+    });
   }
 
   // 接力/接续后补齐衍生数据：源端已确认的笔记在目标端补写入已确认记录与资料库
-  static async syncFromSessions(sessions: StudySession[]): Promise<void> {
-    const existing: ConfirmedRecord[] = await ConfirmedNoteStore.all();
-    const existingIds: string[] = [];
-    for (const r of existing) {
-      existingIds.push(r.noteId);
-    }
-    for (const session of sessions) {
-      for (const note of session.notes) {
-        if (note.verify !== VerifyState.CONFIRMED || existingIds.indexOf(note.id) >= 0) {
-          continue;
-        }
-        await ConfirmedNoteStore.put(note, session.id, session.course, session.scene, session.createdAt);
-        await MaterialStore.ensureFromNote(note, session.course, session.scene);
-        existingIds.push(note.id);
+  static syncFromSessions(sessions: StudySession[]): Promise<void> {
+    return ConfirmedNoteStore.enqueue(async () => {
+      const existing: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+      const existingIds: string[] = [];
+      for (const r of existing) {
+        existingIds.push(r.noteId);
       }
-    }
+      for (const session of sessions) {
+        for (const note of session.notes) {
+          const inDbState: boolean = note.verify === VerifyState.CONFIRMED ||
+            note.verify === VerifyState.CORRECTED;
+          if (!inDbState || existingIds.indexOf(note.id) >= 0) {
+            continue;
+          }
+          await ConfirmedNoteStore.putUnlocked(note, session.id, session.course, session.scene,
+            session.createdAt);
+          await MaterialStore.ensureFromNote(note, session.course, session.scene);
+          existingIds.push(note.id);
+        }
+      }
+    });
   }
 
   // 版本戳：画像快照据此判断是否需要重算（避免每次调用都全量统计，减少上下文开销）

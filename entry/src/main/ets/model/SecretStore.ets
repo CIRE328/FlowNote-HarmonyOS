@@ -2,8 +2,7 @@
 // 敏感凭据（API Key 等）安全存储：使用系统 @kit.AssetStoreKit（Asset Store）加密保存，
 // 不再以明文写入 Preferences。
 //  - 每条凭据以 alias 区分，仅在设备首次解锁后可读（DEVICE_FIRST_UNLOCKED）；
-//  - 读取失败/不存在时返回空串，不抛异常；
-//  - 旧版本残留在 Preferences 中的明文密钥由各业务服务在读取时迁移并清除。
+//  - 读取失败/不存在时返回空串，不抛异常。
 
 import { asset } from '@kit.AssetStoreKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -31,23 +30,42 @@ export class SecretStore {
     return attr;
   }
 
+  private static secretAttr(alias: string, secret: string): asset.AssetMap {
+    const attr: asset.AssetMap = SecretStore.aliasAttr(alias);
+    attr.set(asset.Tag.SECRET, SecretStore.encode(secret));
+    attr.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
+    return attr;
+  }
+
   // 保存（覆盖）一条凭据；secret 为空时视为删除
+  // 非破坏式更新：替换失败时尽量恢复旧值，避免密钥被静默清空
   static async put(alias: string, secret: string): Promise<boolean> {
     if (secret.length === 0) {
       await SecretStore.remove(alias);
       return true;
     }
-    await SecretStore.remove(alias);
     try {
-      const attr: asset.AssetMap = SecretStore.aliasAttr(alias);
-      attr.set(asset.Tag.SECRET, SecretStore.encode(secret));
-      attr.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
-      await asset.add(attr);
+      await asset.add(SecretStore.secretAttr(alias, secret));
       return true;
-    } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[FlowNote] SecretStore.put failed: ${err.code} ${err.message}`);
-      return false;
+    } catch (firstError) {
+      // 多数情况是已存在同名凭据：备份旧值后替换
+      const existing: string = await SecretStore.get(alias);
+      await SecretStore.remove(alias);
+      try {
+        await asset.add(SecretStore.secretAttr(alias, secret));
+        return true;
+      } catch (error) {
+        const err = error as BusinessError;
+        console.error(`[FlowNote] SecretStore.put failed: ${err.code} ${err.message}`);
+        if (existing.length > 0) {
+          try {
+            await asset.add(SecretStore.secretAttr(alias, existing));
+          } catch (restoreError) {
+            console.error('[FlowNote] SecretStore.put restore previous secret failed');
+          }
+        }
+        return false;
+      }
     }
   }
 

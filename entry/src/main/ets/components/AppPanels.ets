@@ -146,7 +146,7 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearAllInformation();
+      const ok = await DataResetService.clearAllInformation(getContext(this) as common.UIAbilityContext);
       if (ok) {
         // 设备校正与外观设置本身已被清除，运行时状态同步回到默认值
         this.override = DeviceOverride.AUTO;
@@ -178,7 +178,7 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearLearningData();
+      const ok = await DataResetService.clearLearningData(getContext(this) as common.UIAbilityContext);
       if (ok) {
         this.resetRuntimeState();
         promptAction.showToast({ message: '已删除笔记、接力与复习进度', duration: 2200 });

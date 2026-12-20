@@ -9,6 +9,7 @@ export enum NoteSource {
   AUDIO = 'audio',
   OCR = 'ocr',
   HANDWRITING = 'handwriting',
+  MANUAL = 'manual',        // 用户手动标记的存疑点
   PHOTO = 'photo',          // 真实拍照/选图采集
   RECORDING = 'recording',  // 真实录音采集
   DOCUMENT = 'document',    // 导入文档（PDF/Word/PPT）端侧解析
@@ -54,7 +55,7 @@ export class SceneUtil {
     return [StudyScene.IN_CLASS, StudyScene.AFTER_CLASS];
   }
 
-  // 兼容旧数据：未知值一律按「课堂」处理
+  // 场景值归一化：未知值一律按「课堂」处理
   static normalize(raw: string): string {
     return raw === StudyScene.AFTER_CLASS ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS;
   }
@@ -117,6 +118,9 @@ export class NoteItem {
     }
     if (this.source === NoteSource.TRANSLATION) {
       return '翻译';
+    }
+    if (this.source === NoteSource.MANUAL) {
+      return '手动存疑';
     }
     return '手写笔记';
   }

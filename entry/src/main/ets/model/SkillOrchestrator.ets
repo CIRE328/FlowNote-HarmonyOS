@@ -23,8 +23,8 @@ const TOOL_UNSUPPORTED_HINTS: string[] = [
 
 export interface SkillRunOptions {
   onProgress?: (stage: string) => void;
-  // 有副作用技能执行前的可控校验：返回 false 时跳过执行并如实回传
-  confirmSideEffect?: (skillName: string, title: string) => boolean;
+  // 有副作用技能执行前的可控校验：返回 false 时跳过执行并如实回传；支持异步确认对话框
+  confirmSideEffect?: (skillName: string, title: string) => boolean | Promise<boolean>;
   // 取消键：传入后可通过 CloudLLMService.cancel(key) 立即中断本轮编排
   cancelKey?: string;
 }
@@ -140,15 +140,17 @@ export class SkillOrchestrator {
         const call: SkillCall = SkillOrchestrator.toCall(toolCall);
         const spec = EdgeSkillRegistry.find(call.name);
         const title: string = spec !== null ? spec.title : call.name;
-        // 有副作用的技能（如设备朗读）先经调用方校验
-        if (spec !== null && spec.sideEffect === true && options !== undefined &&
-          options.confirmSideEffect !== undefined) {
-          const allowed: boolean = options.confirmSideEffect(call.name, title);
+        // 有副作用的技能（如设备朗读）必须经调用方确认；未提供确认回调时默认拒绝
+        if (spec !== null && spec.sideEffect === true) {
+          let allowed: boolean = false;
+          if (options !== undefined && options.confirmSideEffect !== undefined) {
+            allowed = await options.confirmSideEffect(call.name, title);
+          }
           if (!allowed) {
             skillNotes.push('用户未允许执行「' + title + '」');
             const denied: LLMMessage = {
               role: 'tool',
-              content: '用户已拒绝执行该有副作用的端侧技能：' + call.name + '，请勿假设已执行。',
+              content: '用户已拒绝或未确认执行该有副作用的端侧技能：' + call.name + '，请勿假设已执行。',
               tool_call_id: call.id,
               name: call.name
             };

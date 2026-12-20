@@ -107,7 +107,9 @@ export class MaterialOrganizeService {
 
     // 需求 2：可选联网检索。关键词由用户资料标题组成，不上传笔记全文
     const query: string = MaterialOrganizeService.buildQuery(materials, profile);
-    const search: WebSearchOutcome = await WebSearchService.search(query);
+    const isCancelled = (): boolean => cancelKey.length > 0 &&
+      CloudLLMService.isCancelled(cancelKey);
+    const search: WebSearchOutcome = await WebSearchService.search(query, isCancelled);
     if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
       const canceled: OrganizeResult = emptyOrganizeResult();
       canceled.error = '请求已取消';
@@ -132,6 +134,11 @@ export class MaterialOrganizeService {
 
     const parsed: OrganizeResult = MaterialOrganizeService.parse(result.content, materials,
       citation, bundle.usedDimensions);
+    if (!parsed.ok) {
+      // 模型返回非法 JSON：改用端侧整理并如实标注，而不是把空分类标成云端结果
+      return await MaterialOrganizeService.localFallback(materials, profile, citation, dims,
+        '模型返回内容无法解析', search.reason);
+    }
     // 联网状态以「本机是否真的检索到结果」为准，不采信模型自报，杜绝假联网
     parsed.webUsed = search.ok && search.hits.length > 0;
     parsed.webSources = [];
@@ -201,7 +208,18 @@ export class MaterialOrganizeService {
     try {
       payload = JSON.parse(cleaned) as RawOrganizePayload;
     } catch (error) {
-      result.error = '模型返回不是合法 JSON，请重试或改用端侧规则分类';
+      result.ok = false;
+      result.degraded = true;
+      result.source = '端侧关键词聚簇/抽取式摘要';
+      result.error = '模型返回不是合法 JSON，已改用端侧规则分类';
+      return MaterialOrganizeService.fillUncategorized(result, materials);
+    }
+
+    if (payload === null || typeof payload !== 'object') {
+      result.ok = false;
+      result.degraded = true;
+      result.source = '端侧关键词聚簇/抽取式摘要';
+      result.error = '模型返回结构异常，已改用端侧规则分类';
       return MaterialOrganizeService.fillUncategorized(result, materials);
     }
 
@@ -211,19 +229,25 @@ export class MaterialOrganizeService {
     }
     const used: string[] = [];
 
-    if (payload.categories !== undefined && payload.categories !== null) {
+    if (Array.isArray(payload.categories)) {
       let count: number = 0;
       for (const c of payload.categories) {
         if (count >= 6) {
           break;
         }
-        const name: string = c.name !== undefined ? c.name.trim() : '';
+        if (c === null || typeof c !== 'object') {
+          continue;
+        }
+        const name: string = typeof c.name === 'string' ? c.name.trim() : '';
         if (name.length === 0) {
           continue;
         }
         const ids: string[] = [];
-        if (c.itemIds !== undefined && c.itemIds !== null) {
+        if (Array.isArray(c.itemIds)) {
           for (const id of c.itemIds) {
+            if (typeof id !== 'string') {
+              continue;
+            }
             // 只接受真实存在的 id，且不允许重复归类
             if (knownIds.indexOf(id) >= 0 && used.indexOf(id) < 0 && ids.indexOf(id) < 0) {
               ids.push(id);
@@ -234,7 +258,7 @@ export class MaterialOrganizeService {
         if (ids.length === 0) {
           continue;   // 空分类不展示
         }
-        const reason: string = c.reason !== undefined ? c.reason.trim() : '';
+        const reason: string = typeof c.reason === 'string' ? c.reason.trim() : '';
         result.categories.push({
           name: name.length > 10 ? name.substring(0, 10) : name,
           itemIds: ids,
@@ -245,30 +269,36 @@ export class MaterialOrganizeService {
     }
 
     // 需求 6：外文资料的中文摘要与术语对照，只接受真实 id
-    if (payload.foreign !== undefined && payload.foreign !== null) {
+    if (Array.isArray(payload.foreign)) {
       for (const f of payload.foreign) {
         if (result.foreignNotes.length >= 6) {
           break;
         }
-        const id: string = f.itemId !== undefined ? f.itemId : '';
+        if (f === null || typeof f !== 'object') {
+          continue;
+        }
+        const id: string = typeof f.itemId === 'string' ? f.itemId : '';
         if (knownIds.indexOf(id) < 0) {
           continue;
         }
-        const zh: string = f.zhSummary !== undefined ? f.zhSummary.trim() : '';
+        const zh: string = typeof f.zhSummary === 'string' ? f.zhSummary.trim() : '';
         if (zh.length === 0) {
           continue;
         }
         let line: string = '【外文资料摘要 · 云端生成】' + id + '：' +
           (zh.length > 160 ? zh.substring(0, 160) : zh);
-        if (f.terms !== undefined && f.terms !== null) {
+        if (Array.isArray(f.terms)) {
           const pairs: string[] = [];
           let t: number = 0;
           for (const term of f.terms) {
             if (t >= 3) {
               break;
             }
-            const en: string = term.en !== undefined ? term.en.trim() : '';
-            const cn: string = term.zh !== undefined ? term.zh.trim() : '';
+            if (term === null || typeof term !== 'object') {
+              continue;
+            }
+            const en: string = typeof term.en === 'string' ? term.en.trim() : '';
+            const cn: string = typeof term.zh === 'string' ? term.zh.trim() : '';
             if (en.length > 0 && cn.length > 0) {
               pairs.push(en + ' → ' + cn);
               t++;

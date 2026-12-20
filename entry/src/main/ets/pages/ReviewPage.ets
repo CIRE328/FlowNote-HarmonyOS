@@ -17,7 +17,8 @@ import { common } from '@kit.AbilityKit';
 
 @Component
 export struct ReviewPage {
-  @StorageLink('flownote_sessions') sessions: StudySession[] = [];
+  // 监听会话变化：笔记页确认/修正/删除后自动按最新笔记重建复习卡
+  @StorageLink('flownote_sessions') @Watch('onSessionsChange') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
   @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
@@ -28,9 +29,10 @@ export struct ReviewPage {
   @State schedules: Record<string, ReviewSchedule> = {};   // 间隔重复排程（按 cardId）
   @State pushEnabled: boolean = true;
   @State showAnswer: Record<string, boolean> = {};
-  @State refreshKey: number = 0;
   @State dueOnly: boolean = false;           // 只看今日到期/已到期卡片
   onGoNotes?: () => void;
+  // 掌握度与排程落盘串行队列：快速连续点击时避免读改写互相覆盖
+  private saveChain: Promise<void> = Promise.resolve();
 
   private currentSession(): StudySession {
     for (const session of this.sessions) {
@@ -56,9 +58,28 @@ export struct ReviewPage {
     this.loadState();
   }
 
+  // 会话数据变化（如确认/修正/删除笔记）后同步重建卡片，无需手动点「重新生成」
+  onSessionsChange(): void {
+    this.generateCards();
+    this.loadState();
+  }
+
+  private enqueueSave(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = this.saveChain.then(task, task);
+    this.saveChain = next.then(() => {}, () => {});
+    return next;
+  }
+
   private generateCards(): void {
-    const session = this.currentSession();
-    this.cards = AIService.generateReviewCards(session.notes);
+    // 覆盖全部会话，与目标计划对「今日到期卡」的统计口径保持一致
+    const all: ReviewCard[] = [];
+    for (const session of this.sessions) {
+      const cards: ReviewCard[] = AIService.generateReviewCards(session.notes);
+      for (const c of cards) {
+        all.push(c);
+      }
+    }
+    this.cards = all;
   }
 
   // 加载持久化的掌握度、排程与推送开关（重启后保留，体现反馈闭环）
@@ -90,14 +111,31 @@ export struct ReviewPage {
   }
 
   // 保存掌握度（掌握度回流：下次生成卡片时恢复）
-  private async saveMastery(): Promise<void> {
-    const map: Record<string, number> = {};
-    for (const card of this.cards) {
-      if (card.mastery > 0) {
-        map[card.id] = card.mastery;
+  // 在已有记录基础上增量合并，只更新本次卡片，避免覆盖其他会话/已删除会话仍需要的记录
+  private async persistMastery(masters: Record<string, number>): Promise<void> {
+    const json: string = await StorageService.getString('review_mastery', '{}');
+    let map: Record<string, number> = {};
+    try {
+      const parsed = JSON.parse(json) as Record<string, number>;
+      if (parsed !== null && typeof parsed === 'object') {
+        map = parsed;
+      }
+    } catch (error) {
+      map = {};
+    }
+    // 重建 map：保留其他卡片记录，并写入本次快照中的掌握度
+    const next: Record<string, number> = {};
+    for (const key of Object.keys(map)) {
+      if (map[key] > 0) {
+        next[key] = map[key];
       }
     }
-    await StorageService.putString('review_mastery', JSON.stringify(map));
+    for (const key of Object.keys(masters)) {
+      if (masters[key] > 0) {
+        next[key] = masters[key];
+      }
+    }
+    await StorageService.putString('review_mastery', JSON.stringify(next));
   }
 
   private scheduleOf(card: ReviewCard): ReviewSchedule | null {
@@ -156,8 +194,18 @@ export struct ReviewPage {
     card.mastery = level;
     card.reviewCount = card.reviewCount + 1;
     this.cards = [...this.cards];
-    await this.saveMastery();
-    await ReviewScheduler.saveAll(this.schedules);
+    // 掌握度与排程在同一队列内顺序落盘，避免快速连点导致旧快照后写覆盖新值
+    const masterySnapshot: Record<string, number> = {};
+    for (const c of this.cards) {
+      if (c.mastery > 0) {
+        masterySnapshot[c.id] = c.mastery;
+      }
+    }
+    const scheduleSnapshot: Record<string, ReviewSchedule> = nextMap;
+    await this.enqueueSave(async () => {
+      await this.persistMastery(masterySnapshot);
+      await ReviewScheduler.saveAll(scheduleSnapshot);
+    });
     await this.syncWidgetCount();
     promptAction.showToast({
       message: level >= 3
@@ -489,8 +537,12 @@ export struct ReviewPage {
           .backgroundColor(Theme.PRIMARY_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => {
-            this.showAnswer[card.id] = !(this.showAnswer[card.id] === true);
-            this.refreshKey = this.refreshKey + 1;
+            const next: Record<string, boolean> = {};
+            for (const key of Object.keys(this.showAnswer)) {
+              next[key] = this.showAnswer[key];
+            }
+            next[card.id] = !(this.showAnswer[card.id] === true);
+            this.showAnswer = next;
           })
         Blank()
         Button('需巩固')

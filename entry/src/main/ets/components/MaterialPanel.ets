@@ -47,6 +47,12 @@ export struct MaterialPanel {
   @State libImportBusy: boolean = false;
   // 整理请求序号：仅最新一次发起的结果允许写回界面
   private libRunSeq: number = 0;
+  private idSeq: number = 0;
+
+  private nextMaterialId(): string {
+    this.idSeq++;
+    return 'mat-' + Date.now().toString() + '-' + this.idSeq.toString();
+  }
 
   aboutToAppear(): void {
     this.loadItems();
@@ -86,34 +92,44 @@ export struct MaterialPanel {
     return this.sessions.length > 0 ? this.sessions[0].course : '';
   }
 
+  private adding: boolean = false;
+
   // 新增资料（粘贴文本 / 由采集端侧 OCR 得到的文本）
   private async addItem(): Promise<void> {
+    if (this.adding) {
+      return;
+    }
     if (this.libTitle.trim().length === 0 || this.libContent.trim().length === 0) {
       promptAction.showToast({ message: '请填写标题与内容', duration: 1800 });
       return;
     }
-    const item: MaterialItem = {
-      id: 'mat-' + Date.now().toString(),
-      title: this.libTitle.trim(),
-      content: this.libContent.trim(),
-      course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
-      scene: this.libScene,
-      lang: this.libLang,
-      origin: MaterialOrigin.PASTE,
-      category: '',
-      summary: '',
-      mediaUri: '',
-      createdAt: Date.now()
-    };
-    await MaterialStore.add(item);
-    // 需求 1：资料也是画像数据源，刷新本地快照
-    await ProfileSnapshotStore.refresh(this.sessions);
-    this.libTitle = '';
-    this.libContent = '';
-    this.libCourse = '';
-    this.libShowAdd = false;
-    await this.loadItems();
-    promptAction.showToast({ message: '资料已保存到本机，画像已更新', duration: 1800 });
+    this.adding = true;
+    try {
+      const item: MaterialItem = {
+        id: this.nextMaterialId(),
+        title: this.libTitle.trim(),
+        content: this.libContent.trim(),
+        course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
+        scene: this.libScene,
+        lang: this.libLang,
+        origin: MaterialOrigin.PASTE,
+        category: '',
+        summary: '',
+        mediaUri: '',
+        createdAt: Date.now()
+      };
+      await MaterialStore.add(item);
+      // 需求 1：资料也是画像数据源，刷新本地快照
+      await ProfileSnapshotStore.refresh(this.sessions);
+      this.libTitle = '';
+      this.libContent = '';
+      this.libCourse = '';
+      this.libShowAdd = false;
+      await this.loadItems();
+      promptAction.showToast({ message: '资料已保存到本机，画像已更新', duration: 1800 });
+    } finally {
+      this.adding = false;
+    }
   }
 
   // 从文件导入资料：PDF / Word / PPT 走端侧解析，TXT / MD 直接读取，解析出的文本落入资料库
@@ -146,12 +162,20 @@ export struct MaterialPanel {
     let kindMsg: string = '文本导入成功';
     try {
       if (suffix === 'txt' || suffix === 'md') {
+        const stat: fileIo.Stat = fileIo.statSync(sandboxPath);
+        if (stat.size > 2 * 1024 * 1024) {
+          this.libImportBusy = false;
+          DeviceService.removeSandboxFile(sandboxPath);
+          promptAction.showToast({ message: '文本文件超过 2MB，暂不支持导入', duration: 2400 });
+          return;
+        }
         text = fileIo.readTextSync(sandboxPath);
         kindMsg = '文本导入成功';
       } else {
         const parsed = await DocumentParseService.parse(sandboxPath, suffix);
         if (!parsed.success || parsed.text.trim().length === 0) {
           this.libImportBusy = false;
+          DeviceService.removeSandboxFile(sandboxPath);
           if (suffix === 'pdf') {
             AlertDialog.show({
               title: 'PDF 识别失败',
@@ -173,10 +197,13 @@ export struct MaterialPanel {
       }
     } catch (error) {
       this.libImportBusy = false;
+      DeviceService.removeSandboxFile(sandboxPath);
       promptAction.showToast({ message: '解析文件失败', duration: 2200 });
       return;
     }
     this.libImportBusy = false;
+    // 资料库只保存解析后的文本，导入临时文件用完即删
+    DeviceService.removeSandboxFile(sandboxPath);
     if (text.trim().length === 0) {
       promptAction.showToast({ message: '未从文件中解析到文字内容', duration: 2400 });
       return;
@@ -187,7 +214,7 @@ export struct MaterialPanel {
     const dot: number = picked.fileName.lastIndexOf('.');
     const title: string = dot > 0 ? picked.fileName.substring(0, dot) : picked.fileName;
     const item: MaterialItem = {
-      id: 'mat-' + Date.now().toString(),
+      id: this.nextMaterialId(),
       title: title.length > 0 ? title : '导入资料',
       content: text.trim(),
       course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
@@ -601,7 +628,7 @@ export struct MaterialPanel {
           .backgroundColor(Theme.CARD).borderRadius(Theme.RADIUS_LG)
           .border({ width: 1, color: Theme.DIVIDER })
           .margin({ bottom: Theme.SP_SM })
-        }, (c: MaterialCategory) => c.name + '-' + c.itemIds.length.toString())
+        }, (c: MaterialCategory, idx: number) => 'cat_' + idx.toString())
 
         // 长文本端侧抽取式摘要
         if (this.libResult.summaries.length > 0) {

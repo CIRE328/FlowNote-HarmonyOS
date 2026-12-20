@@ -430,7 +430,9 @@ export class ProfileEngine {
       } else if (d.key === ProfileDim.SCENE) {
         dominantScene = head;
       } else if (d.key === ProfileDim.TERM) {
-        topTerms = d.slices[0].label + '、' + (d.slices.length > 1 ? d.slices[1].label : '');
+        topTerms = d.slices.length > 1
+          ? d.slices[0].label + '、' + d.slices[1].label
+          : d.slices[0].label;
       } else if (d.key === ProfileDim.WEAK) {
         topWeak = head;
       } else if (d.key === ProfileDim.TIME) {

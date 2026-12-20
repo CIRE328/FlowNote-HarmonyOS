@@ -79,11 +79,16 @@ export struct HandwritingBoard {
 
   // 导出为 PNG 文件，返回可被 Image 组件使用的 uri
   private async save(): Promise<void> {
+    if (this.saving) {
+      return;
+    }
     if (!this.hasInk) {
       promptAction.showToast({ message: '还没有书写内容', duration: 1600 });
       return;
     }
     this.saving = true;
+    let file: fileIo.File | null = null;
+    let path: string = '';
     try {
       const dataUrl: string = this.ctx.toDataURL('image/png');
       const commaIndex: number = dataUrl.indexOf(',');
@@ -95,19 +100,27 @@ export struct HandwritingBoard {
       );
 
       const context = getContext(this) as common.UIAbilityContext;
-      const path: string = context.filesDir + '/handwriting_' + Date.now().toString() + '.png';
-      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
+      path = context.filesDir + '/handwriting_' + Date.now().toString() + '_' +
+        Math.floor(Math.random() * 100000).toString() + '.png';
+      file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
       fileIo.writeSync(file.fd, buffer);
-      fileIo.closeSync(file);
 
       if (this.onSave) {
         this.onSave('file://' + path);
       }
     } catch (error) {
       const e = error as BusinessError;
+      if (path.length > 0) {
+        try { fileIo.unlinkSync(path); } catch (cleanupError) { /* 忽略清理失败 */ }
+      }
       promptAction.showToast({ message: '保存失败：' + e.message, duration: 2200 });
+    } finally {
+      // 无论写入成功与否都关闭文件句柄，避免泄漏
+      if (file !== null) {
+        try { fileIo.closeSync(file); } catch (closeError) { /* 忽略 */ }
+      }
+      this.saving = false;
     }
-    this.saving = false;
   }
 
   build() {

@@ -5,10 +5,13 @@
 //      学习者画像快照与校准、云端大模型与检索配置、设备校正设置。
 // 约束：两档都只操作本机存储，不发起任何网络请求，也不影响云端账号内的数据。
 
+import { common } from '@kit.AbilityKit';
 import { StorageService, KEY_RELAY_PACKAGE, KEY_RELAY_LOG } from './StorageService';
 import { ConfirmedNoteStore } from './ConfirmedNoteStore';
 import { ProfileSnapshotStore } from './ProfileSnapshotStore';
 import { SecretStore, SECRET_ALIAS_LLM_KEY, SECRET_ALIAS_SEARCH_KEY } from './SecretStore';
+import { MaterialStore } from './MaterialStore';
+import { DeviceService } from './DeviceService';
 
 // 复习页的掌握度与桌面卡片待复习数（键定义在 ReviewPage，此处集中清除）
 const KEY_REVIEW_MASTERY: string = 'review_mastery';
@@ -18,8 +21,32 @@ const KEY_WIDGET_PENDING: string = 'widget_pending_count';
 export class DataResetService {
 
   // 仅删除笔记、接力记录与复习进度；保留资料库、目标与计划、画像校准、云端配置与设备设置
-  static async clearLearningData(): Promise<boolean> {
+  static async clearLearningData(context?: common.Context): Promise<boolean> {
     try {
+      // 笔记镜像进资料库的条目必须一并移除，否则「删除笔记」后资料库仍保留原文，
+      // 跨设备接力时的资料找回还会把它们重新还原成笔记
+      const sessions = await StorageService.loadSessions();
+      const records = await ConfirmedNoteStore.all();
+      const noteIds: string[] = [];
+      const mediaUris: string[] = [];
+      for (const session of sessions) {
+        for (const note of session.notes) {
+          noteIds.push(note.id);
+          if (note.mediaUri.length > 0) {
+            mediaUris.push(note.mediaUri);
+          }
+        }
+      }
+      for (const record of records) {
+        if (noteIds.indexOf(record.noteId) < 0) {
+          noteIds.push(record.noteId);
+        }
+      }
+      await MaterialStore.removeMany(noteIds);
+      if (context !== undefined && mediaUris.length > 0) {
+        DeviceService.removeSandboxMediaList(mediaUris, context.filesDir);
+      }
+
       await StorageService.saveSessions([]);
       // 已确认入库记录单独落库，必须同步清空，否则笔记页仍显示「已入库」
       await ConfirmedNoteStore.clear();
@@ -39,9 +66,35 @@ export class DataResetService {
   }
 
   // 清除本机全部信息（清空 Preferences 文件 + 删除系统安全存储中的 API 密钥）
-  static async clearAllInformation(): Promise<boolean> {
+  static async clearAllInformation(context?: common.Context): Promise<boolean> {
+    if (context !== undefined) {
+      // 清空存储前先回收笔记与资料引用的沙箱媒体文件，避免残留占用空间
+      try {
+        const mediaUris: string[] = [];
+        const sessions = await StorageService.loadSessions();
+        for (const session of sessions) {
+          for (const note of session.notes) {
+            if (note.mediaUri.length > 0) {
+              mediaUris.push(note.mediaUri);
+            }
+          }
+        }
+        const materials = await MaterialStore.all();
+        for (const m of materials) {
+          if (m.mediaUri.length > 0) {
+            mediaUris.push(m.mediaUri);
+          }
+        }
+        DeviceService.removeSandboxMediaList(mediaUris, context.filesDir);
+      } catch (error) {
+        // 媒体清理失败不阻断主流程
+      }
+    }
     await SecretStore.remove(SECRET_ALIAS_LLM_KEY);
     await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
-    return await StorageService.clearAll();
+    const ok: boolean = await StorageService.clearAll();
+    // 标记演示数据已播种，避免清空后重启再次灌入演示会话
+    await StorageService.putString('flownote_demo_seeded', '1');
+    return ok;
   }
 }

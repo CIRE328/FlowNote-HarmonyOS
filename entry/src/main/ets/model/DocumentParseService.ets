@@ -26,6 +26,15 @@ export interface DocumentParseResult {
 }
 
 const MAX_OCR_PAGES: number = 12;
+// 文字层提取页数上限：超长 PDF 只处理前若干页，避免一次性读完造成卡顿与内存压力
+const MAX_TEXT_PAGES: number = 300;
+// 单个 OOXML 文本节点文件读取上限（20MB）
+const MAX_XML_BYTES: number = 20 * 1024 * 1024;
+
+interface SlideFile {
+  name: string;
+  num: number;
+}
 
 export class DocumentParseService {
 
@@ -55,17 +64,40 @@ export class DocumentParseService {
         };
       }
       const count: number = doc.getPageCount();
+      const textPageCount: number = Math.min(count, MAX_TEXT_PAGES);
       let text: string = '';
-      for (let i = 0; i < count; i++) {
-        const page: pdfService.PdfPage = doc.getPage(i);
-        text += page.getTextContent();
-        text += '\n';
-        page.release();
+      let failedPages: number = 0;
+      for (let i = 0; i < textPageCount; i++) {
+        let page: pdfService.PdfPage | null = null;
+        try {
+          page = doc.getPage(i);
+          text += page.getTextContent();
+          text += '\n';
+        } catch (pageError) {
+          // 单页提取异常只跳过该页，不丢弃整份文档已提取的文本
+          failedPages++;
+        } finally {
+          if (page !== null) {
+            try { page.release(); } catch (e) { /* 释放失败忽略 */ }
+          }
+        }
       }
       if (text.trim().length > 0) {
+        let body: string = text.trim();
+        if (count > textPageCount) {
+          body += '\n…（共 ' + count.toString() + ' 页，仅解析前 ' + textPageCount.toString() + ' 页）';
+        }
+        let message: string = 'PDF 解析成功（' + textPageCount.toString() + ' 页';
+        if (count > textPageCount) {
+          message += '，共 ' + count.toString() + ' 页仅解析前 ' + textPageCount.toString() + ' 页';
+        }
+        if (failedPages > 0) {
+          message += '，' + failedPages.toString() + ' 页提取失败已跳过';
+        }
+        message += '）';
         return {
-          success: true, text: text.trim(), kind: 'pdf', ocrUsed: false,
-          message: 'PDF 解析成功（' + count.toString() + ' 页）'
+          success: true, text: body, kind: 'pdf', ocrUsed: false,
+          message: message
         };
       }
       // 文字层为空：判定为扫描件/图片型 PDF，逐页渲染后走端侧 OCR
@@ -148,8 +180,13 @@ export class DocumentParseService {
     const extractDir: string = path + '_x';
     try {
       await zlib.decompressFile(path, extractDir);
-      const xml: string = fileIo.readTextSync(extractDir + '/' + entry);
-      const text: string = DocumentParseService.extractTags(xml, tag);
+      const xml: string | null = DocumentParseService.readXmlText(extractDir + '/' + entry);
+      if (xml === null) {
+        DocumentParseService.cleanup(extractDir);
+        return { success: false, text: '', kind: kind, message: '文档正文过大，暂不支持解析', ocrUsed: false };
+      }
+      // 按段落拆分后分别抽取文本并换行拼接，保留段落边界，避免正文粘连
+      const text: string = DocumentParseService.extractParagraphs(xml, 'w:p', tag);
       DocumentParseService.cleanup(extractDir);
       if (text.trim().length === 0) {
         return { success: false, text: '', kind: kind, message: '未解析到正文文字（可能为纯图片/扫描件）', ocrUsed: false };
@@ -169,15 +206,28 @@ export class DocumentParseService {
       await zlib.decompressFile(path, extractDir);
       const slidesDir: string = extractDir + '/ppt/slides';
       const files: string[] = fileIo.listFileSync(slidesDir);
-      let text: string = '';
-      let found: number = 0;
+      // listFileSync 返回顺序不保证按页码自然序（slide10 会排在 slide2 前），需按数字后缀排序
+      const slides: SlideFile[] = [];
       for (const name of files) {
         if (name.startsWith('slide') && name.endsWith('.xml')) {
-          const xml: string = fileIo.readTextSync(slidesDir + '/' + name);
-          text += DocumentParseService.extractTags(xml, 'a:t');
-          text += '\n';
-          found++;
+          const num: number = Number.parseInt(name.substring('slide'.length, name.length - '.xml'.length), 10);
+          if (!Number.isNaN(num)) {
+            slides.push({ name: name, num: num });
+          }
         }
+      }
+      slides.sort((a: SlideFile, b: SlideFile) => a.num - b.num);
+      let text: string = '';
+      let found: number = 0;
+      for (const slide of slides) {
+        const xml: string | null = DocumentParseService.readXmlText(slidesDir + '/' + slide.name);
+        if (xml === null) {
+          continue;
+        }
+        // 按段落拆分，保留每页文本的段落换行
+        text += DocumentParseService.extractParagraphs(xml, 'a:p', 'a:t');
+        text += '\n';
+        found++;
       }
       DocumentParseService.cleanup(extractDir);
       if (text.trim().length === 0) {
@@ -191,6 +241,32 @@ export class DocumentParseService {
     }
   }
 
+  // 读取解压出的 XML 文本；超过大小上限返回 null，避免一次性读入超大文件
+  private static readXmlText(path: string): string | null {
+    try {
+      const stat: fileIo.Stat = fileIo.statSync(path);
+      if (stat.size > MAX_XML_BYTES) {
+        return null;
+      }
+      return fileIo.readTextSync(path);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // 按段落标签拆分 XML，分别抽取文本节点后用换行拼接，保留段落结构
+  private static extractParagraphs(xml: string, paragraphTag: string, textTag: string): string {
+    const segments: string[] = xml.split('</' + paragraphTag + '>');
+    const lines: string[] = [];
+    for (const segment of segments) {
+      const line: string = DocumentParseService.extractTags(segment, textTag).trim();
+      if (line.length > 0) {
+        lines.push(line);
+      }
+    }
+    return lines.join('\n');
+  }
+
   // 正则抽取 <tag ...>内容</tag> 的文本内容
   private static extractTags(xml: string, tag: string): string {
     const pattern: RegExp = new RegExp('<' + tag + '[^>]*>([^<]*)</' + tag + '>', 'g');
@@ -200,7 +276,9 @@ export class DocumentParseService {
       text += m[1];
       m = pattern.exec(xml);
     }
-    return text;
+    // 解码 OOXML 中常见的 XML 实体
+    return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
   }
 
   // 递归删除解压目录（解压出的临时文件用完即清）

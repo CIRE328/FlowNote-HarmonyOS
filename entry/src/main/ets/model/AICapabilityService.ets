@@ -1022,10 +1022,11 @@ export class TtsReader {
     if (text.trim().length === 0) {
       return false;
     }
-    this.stateListener = onState !== undefined ? onState : null;
+    // 先停止旧播报再绑定新监听器，避免旧请求的 STOPPED 事件误报给新调用方
     if (this.speaking) {
       this.stop();
     }
+    this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
     if (engine === null) {
       this.emit(TtsState.ERROR, '当前设备不支持端侧语音朗读');
@@ -1050,10 +1051,10 @@ export class TtsReader {
     if (text.trim().length === 0) {
       return false;
     }
-    this.stateListener = onState !== undefined ? onState : null;
     if (this.speaking) {
       this.stop();
     }
+    this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
     if (engine === null) {
       this.emit(TtsState.ERROR, '当前设备不支持端侧语音朗读');

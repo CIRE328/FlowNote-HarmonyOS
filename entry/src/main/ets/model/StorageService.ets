@@ -6,7 +6,7 @@
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
-import { StudySession, NoteItem, NoteSource, VerifyState, MediaType, StudyScene } from './DataModels';
+import { StudySession, NoteItem, NoteSource, VerifyState, MediaType, StudyScene, SceneUtil } from './DataModels';
 
 const STORE_NAME: string = 'flownote_store';
 const KEY_SESSIONS: string = 'sessions_json';
@@ -39,12 +39,20 @@ interface RawSession {
   course: string;
   createdAt: number;
   device: string;
-  scene?: string;      // 可选：兼容 1.2.0 及更早版本保存的数据
+  scene: string;
   notes: RawNote[];
 }
 
 export class StorageService {
   private static dataStore: preferences.Preferences | null = null;
+  // 所有写操作串行执行，避免连续保存时旧快照后落盘覆盖新数据
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueueWrite(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = StorageService.writeChain.then(task, task);
+    StorageService.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   // 初始化：获取 Preferences 实例。需在 UIAbility 的 onCreate 中调用。
   static async init(context: common.Context): Promise<void> {
@@ -61,8 +69,9 @@ export class StorageService {
     if (StorageService.dataStore === null) {
       return [];
     }
+    let json: string = '';
     try {
-      const json: string = await StorageService.dataStore.get(KEY_SESSIONS, '') as string;
+      json = await StorageService.dataStore.get(KEY_SESSIONS, '') as string;
       if (json.length === 0) {
         return [];
       }
@@ -71,23 +80,40 @@ export class StorageService {
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] load sessions failed: ${err.code}, ${err.message}`);
+      // 解析失败时保留原始数据备份，避免下一次保存把损坏但可人工恢复的数据直接覆盖
+      if (json.length > 0) {
+        try {
+          await StorageService.dataStore.put('sessions_json_corrupt', json);
+          await StorageService.dataStore.flush();
+        } catch (backupError) {
+          console.error('[FlowNote] backup corrupt sessions failed');
+        }
+      }
       return [];
     }
   }
 
-  // 保存全部会话
-  static async saveSessions(sessions: StudySession[]): Promise<void> {
-    if (StorageService.dataStore === null) {
-      return;
-    }
+  // 保存全部会话（快照在调用时生成，写入按调用顺序串行落盘）
+  static saveSessions(sessions: StudySession[]): Promise<void> {
+    let snapshot: string = '';
     try {
-      const rawList: RawSession[] = StorageService.serialize(sessions);
-      await StorageService.dataStore.put(KEY_SESSIONS, JSON.stringify(rawList));
-      await StorageService.dataStore.flush();
+      snapshot = JSON.stringify(StorageService.serialize(sessions));
     } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[FlowNote] save sessions failed: ${err.code}, ${err.message}`);
+      console.error('[FlowNote] serialize sessions failed');
+      return Promise.resolve();
     }
+    return StorageService.enqueueWrite(async () => {
+      if (StorageService.dataStore === null) {
+        return;
+      }
+      try {
+        await StorageService.dataStore.put(KEY_SESSIONS, snapshot);
+        await StorageService.dataStore.flush();
+      } catch (error) {
+        const err = error as BusinessError;
+        console.error(`[FlowNote] save sessions failed: ${err.code}, ${err.message}`);
+      }
+    });
   }
 
   // ===== 接力功能复用能力 =====
@@ -102,17 +128,19 @@ export class StorageService {
   }
 
   // 通用字符串 KV（设备覆盖设置、接力包、接力日志）
-  static async putString(key: string, value: string): Promise<void> {
-    if (StorageService.dataStore === null) {
-      return;
-    }
-    try {
-      await StorageService.dataStore.put(key, value);
-      await StorageService.dataStore.flush();
-    } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[FlowNote] putString failed: ${err.code}, ${err.message}`);
-    }
+  static putString(key: string, value: string): Promise<void> {
+    return StorageService.enqueueWrite(async () => {
+      if (StorageService.dataStore === null) {
+        return;
+      }
+      try {
+        await StorageService.dataStore.put(key, value);
+        await StorageService.dataStore.flush();
+      } catch (error) {
+        const err = error as BusinessError;
+        console.error(`[FlowNote] putString failed: ${err.code}, ${err.message}`);
+      }
+    });
   }
 
   static async getString(key: string, defaultValue: string = ''): Promise<string> {
@@ -130,18 +158,21 @@ export class StorageService {
 
   // 清除全部本地数据（会话、接力包、日志、掌握度、覆盖设置等）
   static async clearAll(): Promise<boolean> {
-    if (StorageService.dataStore === null) {
-      return false;
-    }
-    try {
-      await StorageService.dataStore.clear();
-      await StorageService.dataStore.flush();
-      return true;
-    } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[FlowNote] clearAll failed: ${err.code}, ${err.message}`);
-      return false;
-    }
+    let ok: boolean = false;
+    await StorageService.enqueueWrite(async () => {
+      if (StorageService.dataStore === null) {
+        return;
+      }
+      try {
+        await StorageService.dataStore.clear();
+        await StorageService.dataStore.flush();
+        ok = true;
+      } catch (error) {
+        const err = error as BusinessError;
+        console.error(`[FlowNote] clearAll failed: ${err.code}, ${err.message}`);
+      }
+    });
+    return ok;
   }
 
   private static serialize(sessions: StudySession[]): RawSession[] {
@@ -179,30 +210,104 @@ export class StorageService {
 
   private static deserialize(rawList: RawSession[]): StudySession[] {
     const result: StudySession[] = [];
+    if (!Array.isArray(rawList)) {
+      return result;
+    }
     for (const raw of rawList) {
-      const session = new StudySession(raw.id, raw.title, raw.course, raw.createdAt, raw.device);
-      // 旧数据没有 scene 字段，按「课堂」兜底，保证接力包/偏好设置向后兼容
-      session.scene = raw.scene === StudyScene.AFTER_CLASS
-        ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS;
-      for (const rawNote of raw.notes) {
-        const note = new NoteItem(
-          rawNote.id,
-          rawNote.text,
-          rawNote.source as NoteSource,
-          rawNote.sourceRef,
-          rawNote.timestamp,
-          rawNote.confidence
-        );
-        note.originalText = rawNote.originalText;
-        note.verify = rawNote.verify as VerifyState;
-        note.mediaUri = rawNote.mediaUri ?? '';
-        note.mediaType = (rawNote.mediaType as MediaType) ?? MediaType.NONE;
-        note.editHistory = rawNote.editHistory ?? '';
-        note.tags = rawNote.tags ?? '';
-        session.notes.push(note);
+      try {
+        if (raw == null || typeof raw.id !== 'string') {
+          continue;
+        }
+        const session = new StudySession(raw.id, raw.title ?? '', raw.course ?? '',
+          raw.createdAt ?? 0, raw.device ?? '');
+        // 场景缺失/非法时统一归一化，避免下游读取 undefined
+        session.scene = SceneUtil.normalize(typeof raw.scene === 'string' ? raw.scene : '');
+        const rawNotes: RawNote[] = Array.isArray(raw.notes) ? raw.notes : [];
+        for (const rawNote of rawNotes) {
+          if (rawNote == null || typeof rawNote.id !== 'string') {
+            continue;
+          }
+          const source: NoteSource = StorageService.parseSource(rawNote.source);
+          const note = new NoteItem(
+            rawNote.id,
+            rawNote.text ?? '',
+            source,
+            rawNote.sourceRef ?? '',
+            rawNote.timestamp ?? 0,
+            rawNote.confidence ?? 0.95
+          );
+          note.originalText = rawNote.originalText ?? note.text;
+          // 校验状态缺失/非法时保留构造函数按置信度给出的默认值
+          const verify: VerifyState | null = StorageService.parseVerify(rawNote.verify);
+          if (verify !== null) {
+            note.verify = verify;
+          }
+          note.mediaUri = rawNote.mediaUri ?? '';
+          note.mediaType = StorageService.parseMediaType(rawNote.mediaType);
+          note.editHistory = rawNote.editHistory ?? '';
+          note.tags = rawNote.tags ?? '';
+          session.notes.push(note);
+        }
+        result.push(session);
+      } catch (error) {
+        console.error('[FlowNote] skip corrupt session during deserialize');
       }
-      result.push(session);
     }
     return result;
+  }
+
+  private static parseSource(raw: string | undefined): NoteSource {
+    switch (raw) {
+      case 'audio':
+        return NoteSource.AUDIO;
+      case 'ocr':
+        return NoteSource.OCR;
+      case 'handwriting':
+        return NoteSource.HANDWRITING;
+      case 'manual':
+        return NoteSource.MANUAL;
+      case 'photo':
+        return NoteSource.PHOTO;
+      case 'recording':
+        return NoteSource.RECORDING;
+      case 'document':
+        return NoteSource.DOCUMENT;
+      case 'media':
+        return NoteSource.MEDIA;
+      case 'translation':
+        return NoteSource.TRANSLATION;
+      default:
+        return NoteSource.HANDWRITING;
+    }
+  }
+
+  private static parseVerify(raw: string | undefined): VerifyState | null {
+    switch (raw) {
+      case 'confirmed':
+        return VerifyState.CONFIRMED;
+      case 'corrected':
+        return VerifyState.CORRECTED;
+      case 'doubt':
+        return VerifyState.DOUBT;
+      case 'unchecked':
+        return VerifyState.UNCHECKED;
+      default:
+        return null;
+    }
+  }
+
+  private static parseMediaType(raw: string | undefined): MediaType {
+    switch (raw) {
+      case 'image':
+        return MediaType.IMAGE;
+      case 'audio':
+        return MediaType.AUDIO;
+      case 'video':
+        return MediaType.VIDEO;
+      case 'document':
+        return MediaType.DOCUMENT;
+      default:
+        return MediaType.NONE;
+    }
   }
 }

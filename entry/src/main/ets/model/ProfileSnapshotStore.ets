@@ -16,7 +16,6 @@ import { LearnerProfileStore } from './LearnerProfile';
 import { ConfirmedNoteStore } from './ConfirmedNoteStore';
 import { MaterialStore } from './MaterialStore';
 import { ProfileEngine } from './ProfileEngine';
-
 const KEY_SNAPSHOT: string = 'flownote_profile_snapshot_json';
 const KEY_SIGNATURE: string = 'flownote_profile_signature';
 
@@ -48,16 +47,6 @@ export class ProfileSnapshotStore {
     }
     try {
       const parsed: LearnerProfile = JSON.parse(json) as LearnerProfile;
-      // 兼容 1.2.0 快照（没有 compact / 计数字段）
-      if (parsed.compact === undefined || parsed.compact.length === 0) {
-        parsed.compact = ProfileEngine.compact(parsed);
-      }
-      if (parsed.confirmedNoteCount === undefined) {
-        parsed.confirmedNoteCount = parsed.noteCount;
-      }
-      if (parsed.materialCount === undefined) {
-        parsed.materialCount = 0;
-      }
       return parsed;
     } catch (error) {
       return null;
@@ -77,9 +66,12 @@ export class ProfileSnapshotStore {
 
   // 强制重算并落盘（用户点「刷新画像」或数据变化后调用）
   static async refresh(sessions: StudySession[]): Promise<LearnerProfile> {
+    // 记录构建前的签名；若构建期间数据又变化，则不写入当前签名，让下次读取时重新计算
+    const before: string = await ProfileSnapshotStore.currentSignature();
     const profile: LearnerProfile = await ProfileEngine.build(sessions);
     await StorageService.putString(KEY_SNAPSHOT, JSON.stringify(profile));
-    await StorageService.putString(KEY_SIGNATURE, await ProfileSnapshotStore.currentSignature());
+    const after: string = await ProfileSnapshotStore.currentSignature();
+    await StorageService.putString(KEY_SIGNATURE, before === after ? after : '');
     return profile;
   }
 

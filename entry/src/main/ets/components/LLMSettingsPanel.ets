@@ -66,26 +66,62 @@ export struct LLMSettingsPanel {
   @State searchTesting: boolean = false;
   @State searchResultText: string = '';
   @State searchResultOk: boolean = false;
+  // 设置页清除全部信息后自增：重新加载配置，避免面板残留旧值并在后续操作时写回
+  @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
+
+  // 首次加载任务：自动保存必须等它完成，避免用空字段覆盖已保存配置/删除密钥
+  private loadTask: Promise<void> | null = null;
+  // 用户在加载完成前已切换过总开关/子功能：加载结果不得覆盖用户刚做的选择
+  private userChangedToggles: boolean = false;
 
   aboutToAppear(): void {
     // ArkUI 生命周期签名保持 void，异步读取拆到独立方法（与 ReviewPage 一致）
-    this.loadConfig();
+    this.loadTask = this.loadConfig();
+  }
+
+  private onDataReset(): void {
+    // 数据已被清空：丢弃旧状态并重新读取（此时应为空配置）
+    this.userChangedToggles = false;
+    this.resultText = '';
+    this.resultOk = false;
+    this.searchResultText = '';
+    this.searchResultOk = false;
+    this.testing = false;
+    this.searchTesting = false;
+    this.loadTask = this.loadConfig();
   }
 
   private async loadConfig(): Promise<void> {
     const config: LLMConfig = await LLMConfigService.load();
-    this.llmEnabled = config.enabled;
+    const endpoint: string = await WebSearchService.endpoint();
+    const searchKey: string = await WebSearchService.apiKey();
     this.baseUrl = config.baseUrl;
     this.apiKey = config.apiKey;
     this.model = config.model;
-    this.features = config.features;
-    this.searchEndpoint = await WebSearchService.endpoint();
-    this.searchKey = await WebSearchService.apiKey();
+    this.searchEndpoint = endpoint;
+    this.searchKey = searchKey;
+    if (!this.userChangedToggles) {
+      this.llmEnabled = config.enabled;
+      this.features = config.features;
+    }
   }
 
   private async saveSearchConfig(): Promise<void> {
-    await WebSearchService.configure(this.searchEndpoint, this.searchKey);
-    this.searchEndpoint = this.searchEndpoint.trim();
+    const ep: string = this.searchEndpoint.trim();
+    if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
+      this.searchResultOk = false;
+      this.searchResultText = '为了你的数据安全请配置服务地址为以https://开头';
+      await this.showHttpsDialog();
+      return;
+    }
+    const ok: boolean = await WebSearchService.configure(ep, this.searchKey);
+    if (!ok) {
+      this.searchResultOk = false;
+      this.searchResultText = '检索配置保存失败，请重试';
+      promptAction.showToast({ message: '检索配置保存失败，请重试', duration: 1800 });
+      return;
+    }
+    this.searchEndpoint = ep;
     this.searchKey = this.searchKey.trim();
     promptAction.showToast({ message: '检索端点已保存', duration: 1800 });
   }
@@ -100,9 +136,16 @@ export struct LLMSettingsPanel {
   }
 
   private async testSearchConnection(): Promise<void> {
+    const ep: string = this.searchEndpoint.trim();
+    if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
+      this.searchResultOk = false;
+      this.searchResultText = '为了你的数据安全请配置服务地址为以https://开头';
+      await this.showHttpsDialog();
+      return;
+    }
     this.searchTesting = true;
     this.searchResultText = '正在连接…';
-    const result = await WebSearchService.testConnection(this.searchEndpoint, this.searchKey);
+    const result = await WebSearchService.testConnection(ep, this.searchKey);
     this.searchTesting = false;
     this.searchResultOk = result.ok;
     this.searchResultText = result.message;
@@ -141,11 +184,21 @@ export struct LLMSettingsPanel {
       await this.showHttpsDialog();
       return;
     }
-    await LLMConfigService.save(this.current());
+    const saved: boolean = await LLMConfigService.save(this.current());
+    if (!saved) {
+      this.resultOk = false;
+      this.resultText = '密钥保存失败，请重试';
+      promptAction.showToast({ message: '密钥保存失败，请重试', duration: 1800 });
+      return;
+    }
     promptAction.showToast({ message: '配置已保存到本机', duration: 1600 });
   }
 
   private async autoSave(): Promise<void> {
+    // 先等待初始配置加载完成，确保 baseUrl/apiKey/model 不是初始空值
+    if (this.loadTask !== null) {
+      await this.loadTask;
+    }
     const url: string = this.baseUrl.trim();
     if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
       return;
@@ -195,11 +248,13 @@ export struct LLMSettingsPanel {
         return;
     }
     this.features = next;
+    this.userChangedToggles = true;
     this.autoSave();
   }
 
   private restoreAllFeatures(): void {
     this.features = LLMConfigService.defaultFeatures();
+    this.userChangedToggles = true;
     this.autoSave();
     promptAction.showToast({ message: '已恢复全部功能为开启', duration: 1600 });
   }
@@ -228,6 +283,7 @@ export struct LLMSettingsPanel {
         result.content.substring(0, 40);
       await LLMConfigService.save(config);
     } else {
+      this.resultOk = false;
       this.resultText = '连接失败：' + result.error;
     }
   }
@@ -240,6 +296,7 @@ export struct LLMSettingsPanel {
     this.apiKey = '';
     this.model = base.model;
     this.features = base.features;
+    this.userChangedToggles = false;
     this.resultOk = false;
     this.resultText = '已清除本机 API 配置';
     promptAction.showToast({ message: '已清除 API 配置', duration: 1600 });
@@ -274,7 +331,12 @@ export struct LLMSettingsPanel {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.llmEnabled })
-            .onChange((isOn: boolean) => { this.llmEnabled = isOn; })
+            .onChange((isOn: boolean) => {
+              this.llmEnabled = isOn;
+              this.userChangedToggles = true;
+              // 与子功能开关保持一致：切换后立即持久化，避免离开面板后状态丢失
+              this.autoSave();
+            })
         }
         .width('100%')
         .margin({ bottom: Theme.SP_MD })

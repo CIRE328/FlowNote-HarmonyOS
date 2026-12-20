@@ -308,7 +308,12 @@ export class CloudLLMService {
               return CloudLLMService.fail(CloudLLMService.explainHttp(code, raw), code, started);
             }
           } else {
-            const parsed: ChatResponseBody = JSON.parse(raw) as ChatResponseBody;
+            let parsed: ChatResponseBody;
+            try {
+              parsed = JSON.parse(raw) as ChatResponseBody;
+            } catch (parseError) {
+              return CloudLLMService.fail('服务端返回内容格式异常（非合法 JSON）', code, started);
+            }
             if (parsed.error !== undefined && parsed.error !== null) {
               const message: string = parsed.error.message !== undefined
                 ? parsed.error.message : '服务端返回错误';
@@ -392,17 +397,19 @@ export class CloudLLMService {
 
   // 翻译：走 /chat/completions，只要求输出译文本身。
   // 界面须标注「云端生成」，且译文作为待核对笔记（非直接入库）。
-  static async translate(text: string, targetLang: string, config: LLMConfig): Promise<LLMResult> {
+  static async translate(text: string, targetLang: string, config: LLMConfig,
+                         cancelKey: string = ''): Promise<LLMResult> {
     const messages: LLMMessage[] = [
       { role: 'system', content: '你是翻译助手，只输出译文本身，不要加解释、注释、原文或引号。' },
       { role: 'user', content: '请把下面这段内容翻译成' + targetLang + '：\n\n' + text }
     ];
-    return await CloudLLMService.chat(messages, config);
+    return await CloudLLMService.chat(messages, config, false, [], cancelKey);
   }
 
   // 音频转写：OpenAI 兼容 /audio/transcriptions（multipart/form-data）。
   // 数据诚实：多数国产服务商（如 DeepSeek）不提供该接口，失败会如实返回错误，不填充假结果。
-  static async transcribeAudio(filePath: string, config: LLMConfig): Promise<LLMResult> {
+  static async transcribeAudio(filePath: string, config: LLMConfig,
+                               cancelKey: string = ''): Promise<LLMResult> {
     const started: number = Date.now();
     if (!config.enabled) {
       return CloudLLMService.fail('云端大模型已关闭，可在「大模型」设置中开启', 0, started);
@@ -412,6 +419,10 @@ export class CloudLLMService {
     }
     if (!LLMConfigService.ready(config)) {
       return CloudLLMService.fail('配置不完整：请填写服务地址、API Key 与模型名', 0, started);
+    }
+    const entry: ActiveRequest = { request: undefined, cancelled: false };
+    if (cancelKey.length > 0) {
+      CloudLLMService.activeRequests.set(cancelKey, entry);
     }
 
     const boundary: string = '----FlowNoteAudio' + Date.now().toString();
@@ -453,7 +464,11 @@ export class CloudLLMService {
 
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
     const request: http.HttpRequest = http.createHttp();
+    entry.request = request;
     try {
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return CloudLLMService.fail('请求已取消', 0, started);
+      }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
         header: {
@@ -465,6 +480,9 @@ export class CloudLLMService {
         readTimeout: 120000
       };
       const response: http.HttpResponse = await request.request(endpoint, options);
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return CloudLLMService.fail('请求已取消', 0, started);
+      }
       const code: number = response.responseCode;
       let raw: string = '';
       if (typeof response.result === 'string') {
@@ -475,7 +493,12 @@ export class CloudLLMService {
       if (code !== 200) {
         return CloudLLMService.fail(CloudLLMService.explainHttp(code, raw), code, started);
       }
-      const parsed: AudioTranscriptionBody = JSON.parse(raw) as AudioTranscriptionBody;
+      let parsed: AudioTranscriptionBody;
+      try {
+        parsed = JSON.parse(raw) as AudioTranscriptionBody;
+      } catch (parseError) {
+        return CloudLLMService.fail('服务端返回内容格式异常（非合法 JSON）', code, started);
+      }
       const text: string = parsed.text !== undefined ? parsed.text : '';
       if (text.trim().length === 0) {
         return CloudLLMService.fail('服务端未返回转写文本（可能该服务商不支持音频转写接口）', code, started);
@@ -489,19 +512,38 @@ export class CloudLLMService {
         latencyMs: Date.now() - started
       };
     } catch (error) {
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return CloudLLMService.fail('请求已取消', 0, started);
+      }
       const err: BusinessError = error as BusinessError;
       return CloudLLMService.fail(CloudLLMService.explainException(err), 0, started);
     } finally {
-      request.destroy();
+      try {
+        request.destroy();
+      } catch (destroyError) {
+        // 销毁失败忽略
+      }
+      entry.request = undefined;
+      if (cancelKey.length > 0 && CloudLLMService.activeRequests.get(cancelKey) === entry) {
+        CloudLLMService.activeRequests.delete(cancelKey);
+      }
     }
   }
 
   // ===== 音视频转写能力探测 =====
-  // 运行期缓存：按「服务地址 + 模型 + Key」记录探测结果，配置变更后 key 变化自然失效
+  // 运行期缓存：按「服务地址 + 模型 + Key 摘要」记录探测结果，配置变更后 key 变化自然失效
   private static audioCapCache: Map<string, AudioCapability> = new Map();
 
+  private static hashKey(key: string): string {
+    let hash: number = 5381;
+    for (let i = 0; i < key.length; i++) {
+      hash = ((hash * 33) ^ key.charCodeAt(i)) >>> 0;
+    }
+    return hash.toString(16);
+  }
+
   private static audioCapKey(config: LLMConfig): string {
-    return config.baseUrl + '|' + config.model + '|' + config.apiKey;
+    return config.baseUrl + '|' + config.model + '|' + CloudLLMService.hashKey(config.apiKey);
   }
 
   // 探测所接大模型服务是否提供 /audio/transcriptions 接口。
@@ -510,7 +552,7 @@ export class CloudLLMService {
   //  - 404 / 405 / 501：路由不存在 → 不支持；
   //  - 401 / 403：鉴权失败，单独返回；
   //  - 其他状态或网络异常 → unknown，由调用方按真实请求结果再判定。
-  static async probeAudioSupport(config: LLMConfig): Promise<AudioCapability> {
+  static async probeAudioSupport(config: LLMConfig, cancelKey: string = ''): Promise<AudioCapability> {
     if (!config.enabled) {
       return { status: 'unconfigured', detail: '云端大模型已关闭，无法转写内容', statusCode: 0 };
     }
@@ -533,8 +575,15 @@ export class CloudLLMService {
     const body: Uint8Array = enc.encodeInto(bodyText);
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
     const request: http.HttpRequest = http.createHttp();
+    const entry: ActiveRequest = { request: request, cancelled: false };
+    if (cancelKey.length > 0) {
+      CloudLLMService.activeRequests.set(cancelKey, entry);
+    }
     let cap: AudioCapability = { status: 'unknown', detail: '无法判断服务是否支持转写', statusCode: 0 };
     try {
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+      }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
         header: {
@@ -546,6 +595,9 @@ export class CloudLLMService {
         readTimeout: 15000
       };
       const response: http.HttpResponse = await request.request(endpoint, options);
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+      }
       const code: number = response.responseCode;
       if (code === 200 || code === 400 || code === 415 || code === 422) {
         cap = { status: 'supported', detail: '服务提供音频转写接口', statusCode: code };
@@ -557,11 +609,18 @@ export class CloudLLMService {
         cap = { status: 'unknown', detail: '能力探测返回 ' + code.toString(), statusCode: code };
       }
     } catch (error) {
+      if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
+        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+      }
       const e: BusinessError = error as BusinessError;
       const msg: string = e.message !== undefined ? e.message : '未知错误';
       cap = { status: 'unknown', detail: '能力探测网络异常：' + msg, statusCode: 0 };
     } finally {
       request.destroy();
+      entry.request = undefined;
+      if (cancelKey.length > 0 && CloudLLMService.activeRequests.get(cancelKey) === entry) {
+        CloudLLMService.activeRequests.delete(cancelKey);
+      }
     }
     if (cap.status === 'supported' || cap.status === 'unsupported' || cap.status === 'auth_error') {
       CloudLLMService.audioCapCache.set(key, cap);

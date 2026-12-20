@@ -51,11 +51,27 @@ export struct CapturePage {
 
   private speech: SpeechSession | null = null;
   private timerId: number = -1;
+  private idSeq: number = 0;
   // 会话列表被清空时的占位会话：用户此时采集会先把它落盘成真实会话
   private emptySession: StudySession | null = null;
+  // 组件是否已销毁：销毁后异步结果不再写回界面（普通切换 Tab 不会置位，任务可继续完成）
+  private destroyed: boolean = false;
+  // 每个翻译/转写请求使用独立取消键，避免并发请求互相覆盖取消标记
+  private translateSeq: number = 0;
+  private activeTranslateKeys: string[] = [];
+  private transcribeSeq: number = 0;
+  private transcribeCancelKey: string = '';
+
+  // 同一毫秒内连续生成也不会冲突的本地 id
+  private nextId(prefix: string): string {
+    this.idSeq++;
+    return prefix + Date.now().toString() + '-' + this.idSeq.toString();
+  }
 
   // 课堂计时：以会话创建时间为起点，作为所有笔记的时间轴基准
   aboutToAppear(): void {
+    this.destroyed = false;
+    this.offlineCancel = false;
     this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
     this.timerId = setInterval(() => {
       this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
@@ -64,15 +80,26 @@ export struct CapturePage {
   }
 
   aboutToDisappear(): void {
+    this.destroyed = true;
     if (this.timerId !== -1) {
       clearInterval(this.timerId);
       this.timerId = -1;
     }
     if (this.speech !== null) {
-      // 页面离开属于取消放弃：直接 cancel 不等待 onComplete
+      // 组件销毁时才放弃采集：普通切换 Tab 不会触发，避免误触打断任务
       this.speech.cancel();
       this.speech = null;
     }
+    // 取消仍在进行的云端转写/翻译与端侧离线转写，避免销毁后继续占用资源
+    this.offlineCancel = true;
+    if (this.transcribeCancelKey.length > 0) {
+      CloudLLMService.cancel(this.transcribeCancelKey);
+      this.transcribeCancelKey = '';
+    }
+    for (const key of this.activeTranslateKeys) {
+      CloudLLMService.cancel(key);
+    }
+    this.activeTranslateKeys = [];
   }
 
   private currentSession(): StudySession {
@@ -86,7 +113,7 @@ export struct CapturePage {
       // 也保证用户在采集页切换的「课堂内/课下」场景能带到新会话里。
       if (this.emptySession === null) {
         this.emptySession = new StudySession(
-          's_' + Date.now().toString(),
+          's_' + Date.now().toString() + '_' + Math.floor(Math.random() * 1000).toString(),
           '新学习会话', '', Date.now(),
           DeviceTypeService.categoryLabel(DeviceTypeService.detect().autoCategory));
       }
@@ -107,9 +134,29 @@ export struct CapturePage {
     return session;
   }
 
-  // 统一把一条笔记写入当前会话并持久化
-  private commitNote(note: NoteItem): void {
-    const session: StudySession = this.ensureSession();
+  // 按会话 ID 查找目标会话；targetSessionId 为空表示写入当前会话，找不到时返回 null（不再错写到别的会话）
+  private sessionForCommit(targetSessionId: string): StudySession | null {
+    if (targetSessionId.length === 0) {
+      return this.ensureSession();
+    }
+    for (const session of this.sessions) {
+      if (session.id === targetSessionId) {
+        return session;
+      }
+    }
+    return null;
+  }
+
+  // 统一把一条笔记写入指定会话（异步采集在发起时就锁定会话 ID）并持久化，返回是否写入成功
+  private commitNote(note: NoteItem, targetSessionId: string = ''): boolean {
+    if (this.destroyed) {
+      return false;
+    }
+    const session: StudySession | null = this.sessionForCommit(targetSessionId);
+    if (session === null) {
+      // 发起时所在的会话已被删除/清空：丢弃结果，避免写进无关会话
+      return false;
+    }
     // 相对会话开始的时间戳：多模态时间轴对齐的基准
     const offset: number = Math.max(0, Date.now() - session.createdAt);
     note.timestamp = offset;
@@ -121,9 +168,15 @@ export struct CapturePage {
     // 采集结果同步进入总资料库（手写图片笔记在 saveHandwriting 中单独写入）
     this.mirrorNoteToMaterial(note, session, offset);
     // 开启翻译时，对非译文笔记异步生成译文（fire-and-forget，译文不会再次触发翻译）
-    if (this.translateEnabled && note.source !== NoteSource.TRANSLATION && note.text.trim().length > 0) {
-      this.translateText(note.text);
+    if (this.translateEnabled && note.source !== NoteSource.TRANSLATION &&
+      note.text.trim().length > 0 && !this.isOcrPlaceholder(note.text)) {
+      this.translateText(note.text, session.id, this.targetLangLabel());
     }
+    return true;
+  }
+
+  private isOcrPlaceholder(text: string): boolean {
+    return text.trim().startsWith('（未识别到文字');
   }
 
   // 把采集得到的笔记同步为资料库条目，供资料库查看、整理与编辑
@@ -149,7 +202,8 @@ export struct CapturePage {
       return;
     }
     const content: string = note.text.trim();
-    if (content.length === 0) {
+    // 空内容与 OCR 失败占位文案不进入资料库，避免污染资料统计与画像
+    if (content.length === 0 || this.isOcrPlaceholder(content)) {
       return;
     }
     try {
@@ -172,10 +226,15 @@ export struct CapturePage {
     }
   }
 
-  // 用云端大模型翻译一段文本，结果作为一条「待核对」译文笔记
-  private async translateText(text: string): Promise<void> {
+  // 用云端大模型翻译一段文本，结果写入发起时锁定会话，作为一条「待核对」译文笔记
+  private async translateText(text: string, targetSessionId: string, langLabel: string): Promise<void> {
+    const cancelKey: string = 'capture-translate-' + (++this.translateSeq).toString();
+    this.activeTranslateKeys.push(cancelKey);
     try {
       const config = await LLMConfigService.load();
+      if (this.destroyed) {
+        return;
+      }
       if (!LLMConfigService.isFeatureEnabled(config, 'captureTranslate')) {
         promptAction.showToast({
           message: '采集后自动翻译未开启（总开关或详细功能设置关闭），未生成译文',
@@ -183,27 +242,36 @@ export struct CapturePage {
         });
         return;
       }
-      const target: string = this.targetLang === 'en' ? '英语' : '中文';
-      const result = await CloudLLMService.translate(text, target, config);
+      const target: string = langLabel === '中→英' ? '英语' : '中文';
+      const result = await CloudLLMService.translate(text, target, config, cancelKey);
+      if (this.destroyed) {
+        return;
+      }
       if (result.ok && result.content.trim().length > 0) {
         const translated: string = result.content.trim();
         const note = new NoteItem(
-          'trans-' + Date.now().toString(),
+          this.nextId('trans-'),
           translated,
           NoteSource.TRANSLATION,
-          '云端翻译 · ' + this.targetLangLabel(),
+          '云端翻译 · ' + langLabel,
           0,
           0.7
         );
         note.originalText = text;
         note.verify = VerifyState.DOUBT;   // 云端生成，需核对
-        this.commitNote(note);
-        promptAction.showToast({ message: '已生成译文笔记', duration: 1800 });
-      } else {
+        if (this.commitNote(note, targetSessionId)) {
+          promptAction.showToast({ message: '已生成译文笔记', duration: 1800 });
+        }
+      } else if (result.error !== '请求已取消') {
         promptAction.showToast({ message: '翻译失败：' + result.error, duration: 2600 });
       }
     } catch (error) {
       console.warn('[FlowNote] translate error: ' + JSON.stringify(error));
+    } finally {
+      const idx: number = this.activeTranslateKeys.indexOf(cancelKey);
+      if (idx >= 0) {
+        this.activeTranslateKeys.splice(idx, 1);
+      }
     }
   }
 
@@ -213,6 +281,9 @@ export struct CapturePage {
 
   // ===== 课下采集：导入文档（PDF / DOCX / PPTX），端侧解析文字 =====
   private async importDocument(): Promise<void> {
+    if (this.importBusy) {
+      return;
+    }
     const picked = await DeviceService.pickDocument(getContext(this), [
       'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
     ]);
@@ -225,6 +296,8 @@ export struct CapturePage {
       promptAction.showToast({ message: '仅支持 PDF / Word / PPT 文档', duration: 2200 });
       return;
     }
+    // 解析前锁定目标会话，避免等待期间切换会话导致结果写错地方
+    const targetSessionId: string = this.ensureSession().id;
     this.importBusy = true;
     this.importBusyText = '正在解析文档…';
     let sandboxPath: string = '';
@@ -239,6 +312,10 @@ export struct CapturePage {
     const result = await DocumentParseService.parse(sandboxPath, suffix);
     this.importBusy = false;
     this.importBusyText = '';
+    if (this.destroyed) {
+      DeviceService.removeSandboxFile(sandboxPath);
+      return;
+    }
 
     if (result.success && result.text.trim().length > 0) {
       let text: string = result.text.trim();
@@ -246,18 +323,24 @@ export struct CapturePage {
         text = text.substring(0, 3000) + '\n…（内容过长已截断，完整内容见原始文件）';
       }
       const note = new NoteItem(
-        'doc-' + Date.now().toString(),
+        this.nextId('doc-'),
         text,
         NoteSource.DOCUMENT,
         '导入文档 · ' + picked.fileName + ' · 端侧解析',
         0,
         0.85
       );
-      note.mediaUri = picked.uri;
+      // 保存沙箱副本路径，避免系统选择器临时授权过期后无法再次打开
+      note.mediaUri = sandboxPath;
       note.mediaType = MediaType.DOCUMENT;
-      this.commitNote(note);
+      if (!this.commitNote(note, targetSessionId)) {
+        // 目标会话已不存在：回收沙箱副本
+        DeviceService.removeSandboxFile(sandboxPath);
+        return;
+      }
       promptAction.showToast({ message: result.message + '，已加入笔记', duration: 2200 });
     } else if (suffix === 'pdf') {
+      DeviceService.removeSandboxFile(sandboxPath);
       // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
       AlertDialog.show({
         title: 'PDF 识别失败',
@@ -270,12 +353,16 @@ export struct CapturePage {
         }
       });
     } else {
+      DeviceService.removeSandboxFile(sandboxPath);
       promptAction.showToast({ message: result.message, duration: 2600 });
     }
   }
 
   // ===== 课下采集：导入音视频，提取元数据；音频可走云端转写 =====
   private async importMedia(): Promise<void> {
+    if (this.importBusy) {
+      return;
+    }
     const picked = await DeviceService.pickDocument(getContext(this), [
       '音频|.mp3,.m4a,.wav,.aac,.flac', '视频|.mp4,.mov,.mkv'
     ]);
@@ -286,6 +373,8 @@ export struct CapturePage {
     const suffix: string = DeviceService.fileSuffix(picked.fileName);
     const isAudio: boolean = suffix === 'mp3' || suffix === 'm4a' || suffix === 'wav' ||
       suffix === 'aac' || suffix === 'flac';
+    // 导入前锁定目标会话，避免异步转写结果写入切换后的其他会话
+    const targetSessionId: string = this.ensureSession().id;
     this.importBusy = true;
     this.importBusyText = '正在读取媒体信息…';
     let sandboxPath: string = '';
@@ -300,6 +389,7 @@ export struct CapturePage {
 
     const meta = await MediaImportService.extractMetadata(sandboxPath);
     if (!meta.success) {
+      DeviceService.removeSandboxFile(sandboxPath);
       this.importBusy = false;
       this.importBusyText = '';
       promptAction.showToast({ message: meta.message, duration: 2600 });
@@ -309,16 +399,22 @@ export struct CapturePage {
     // 先生成一条「媒体信息」笔记
     const summary: string = MediaImportService.summarize(meta, picked.fileName);
     const note = new NoteItem(
-      'media-' + Date.now().toString(),
+      this.nextId('media-'),
       summary,
       NoteSource.MEDIA,
       '导入音视频 · ' + picked.fileName,
       0,
       0.9
     );
-    note.mediaUri = picked.uri;
+    // 使用沙箱副本路径，确保重启后仍可访问
+    note.mediaUri = sandboxPath;
     note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
-    this.commitNote(note);
+    if (!this.commitNote(note, targetSessionId)) {
+      DeviceService.removeSandboxFile(sandboxPath);
+      this.importBusy = false;
+      this.importBusyText = '';
+      return;
+    }
 
     // 音频优先走端侧离线转写（WAV 直读 → 16kHz 单声道 PCM → 56s 切片喂流）
     let offlineReason: string = '';
@@ -345,6 +441,9 @@ export struct CapturePage {
       } finally {
         this.offlineTranscribing = false;
       }
+      if (this.destroyed) {
+        return;
+      }
       if (offline.cancelled) {
         this.importBusy = false;
         this.importBusyText = '';
@@ -354,17 +453,17 @@ export struct CapturePage {
       if (offline.ok && offline.text.trim().length > 0) {
         const text: string = offline.text.trim();
         const offNote = new NoteItem(
-          'media-offline-' + Date.now().toString(),
+          this.nextId('media-offline-'),
           text,
           NoteSource.AUDIO,
           offline.source + ' · ' + picked.fileName,
           0,
           0.85
         );
-        offNote.mediaUri = picked.uri;
+        offNote.mediaUri = sandboxPath;
         offNote.mediaType = MediaType.AUDIO;
         offNote.verify = VerifyState.DOUBT;
-        this.commitNote(offNote);
+        this.commitNote(offNote, targetSessionId);
         this.importBusy = false;
         this.importBusyText = '';
         promptAction.showToast({
@@ -378,8 +477,15 @@ export struct CapturePage {
 
     // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
     this.importBusyText = '正在检测云端转写能力…';
+    const transKey: string = 'capture-transcribe-' + (++this.transcribeSeq).toString();
+    this.transcribeCancelKey = transKey;
     const config = await LLMConfigService.load();
+    if (this.destroyed) {
+      this.transcribeCancelKey = '';
+      return;
+    }
     if (!LLMConfigService.isFeatureEnabled(config, 'audioTranscribe')) {
+      this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
       let featureReason: string = '已在「详细功能设置」中关闭';
@@ -400,8 +506,13 @@ export struct CapturePage {
       promptAction.showToast({ message: hint, duration: 3000 });
       return;
     }
-    const cap = await CloudLLMService.probeAudioSupport(config);
+    const cap = await CloudLLMService.probeAudioSupport(config, transKey);
+    if (this.destroyed) {
+      this.transcribeCancelKey = '';
+      return;
+    }
     if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
+      this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
       this.markTranscribeClosed(cap.status);
@@ -416,6 +527,7 @@ export struct CapturePage {
       return;
     }
     if (cap.status === 'auth_error') {
+      this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
       promptAction.showToast({ message: cap.detail + '，无法转写（已保留媒体信息）', duration: 3000 });
@@ -426,20 +538,24 @@ export struct CapturePage {
     this.transcribeOpen = true;
     this.transcribeHint = '';
     this.importBusyText = isAudio ? '正在云端转写音频…' : '正在云端转写视频内容…';
-    const trans = await CloudLLMService.transcribeAudio(sandboxPath, config);
+    const trans = await CloudLLMService.transcribeAudio(sandboxPath, config, transKey);
+    this.transcribeCancelKey = '';
+    if (this.destroyed) {
+      return;
+    }
     if (trans.ok && trans.content.trim().length > 0) {
       const transNote = new NoteItem(
-        'media-asr-' + Date.now().toString(),
+        this.nextId('media-asr-'),
         trans.content.trim(),
         isAudio ? NoteSource.AUDIO : NoteSource.MEDIA,
         (isAudio ? '音频转写 · 云端生成 · ' : '视频内容转写 · 云端生成 · ') + picked.fileName,
         0,
         0.7
       );
-      transNote.mediaUri = picked.uri;
+      transNote.mediaUri = sandboxPath;
       transNote.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
       transNote.verify = VerifyState.DOUBT;
-      this.commitNote(transNote);
+      this.commitNote(transNote, targetSessionId);
       promptAction.showToast({ message: (isAudio ? '音频' : '视频') + '内容已转写并加入笔记', duration: 2200 });
     } else if (trans.statusCode === 400 || trans.statusCode === 404 ||
       trans.statusCode === 405 || trans.statusCode === 415 || trans.statusCode === 501) {
@@ -449,7 +565,7 @@ export struct CapturePage {
       this.showTranscribeDialog('内容转写暂不开放',
         '当前接入的大模型服务不支持音频转写接口（' + trans.error + '）。' +
         '暂不开放内容转写，已仅保留媒体信息。');
-    } else {
+    } else if (trans.error !== '请求已取消') {
       promptAction.showToast({
         message: (isAudio ? '音频' : '视频') + '转写失败：' + trans.error + '（已保留媒体信息）',
         duration: 3000
@@ -530,22 +646,37 @@ export struct CapturePage {
       promptAction.showToast({ message: result.message, duration: 2200 });
       return;
     }
-    this.lastImageUri = result.uri;
-    await this.recognizeIntoNote(result.uri, '相册选图');
+    // 相册返回的是临时授权 URI，必须复制到应用沙箱后再持久化，否则重启或授权过期后图片失效
+    let uri: string = result.uri;
+    try {
+      const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
+      const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
+      const sandboxPath: string = DeviceService.copyUriToSandbox(getContext(this), result.uri, suffix);
+      uri = 'file://' + sandboxPath;
+    } catch (error) {
+      // 复制失败时保留原 URI，至少当前会话内可以显示
+      console.warn('[FlowNote] copy gallery image to sandbox failed');
+    }
+    this.lastImageUri = uri;
+    await this.recognizeIntoNote(uri, '相册选图');
   }
 
-  // 图片 -> 端侧 OCR -> 笔记
+  // 图片 -> 端侧 OCR -> 笔记（写入识别开始前锁定的会话）
   private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
+    const targetSessionId: string = this.ensureSession().id;
     this.busy = true;
     this.busyText = '正在识别文字…';
     const ocr = await AICapabilityService.recognizeImage(uri);
     this.busy = false;
     this.busyText = '';
+    if (this.destroyed) {
+      return;
+    }
 
     const recognized = ocr.success && ocr.text.trim().length > 0;
     const text = recognized ? ocr.text.trim() : '（未识别到文字，可稍后在笔记中手动补充）';
     const note = new NoteItem(
-      'ocr-' + Date.now().toString(),
+      this.nextId('ocr-'),
       text,
       NoteSource.OCR,
       origin + ' · 端侧OCR',
@@ -557,7 +688,9 @@ export struct CapturePage {
     if (!recognized) {
       note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
     }
-    this.commitNote(note);
+    if (!this.commitNote(note, targetSessionId)) {
+      return;
+    }
     promptAction.showToast({
       message: recognized ? '已识别并加入笔记' : (ocr.success ? '未识别到文字，已加入待补充' : ocr.message),
       duration: 2400
@@ -608,7 +741,7 @@ export struct CapturePage {
       return;
     }
     const note = new NoteItem(
-      'asr-' + Date.now().toString(),
+      this.nextId('asr-'),
       text.trim(),
       NoteSource.AUDIO,
       '语音 · 端侧识别',
@@ -628,9 +761,9 @@ export struct CapturePage {
       return;
     }
     const note = new NoteItem(
-      'doubt-' + Date.now().toString(),
+      this.nextId('doubt-'),
       text,
-      NoteSource.HANDWRITING,
+      NoteSource.MANUAL,
       '手动存疑',
       0,
       0.5
@@ -647,7 +780,7 @@ export struct CapturePage {
     this.lastImageUri = uri;
     const session: StudySession = this.ensureSession();
     const offset: number = Math.max(0, Date.now() - session.createdAt);
-    const noteId: string = 'hw-' + Date.now().toString();
+    const noteId: string = this.nextId('hw-');
     const timeText: string = formatTime(offset);
     const note = new NoteItem(
       noteId,

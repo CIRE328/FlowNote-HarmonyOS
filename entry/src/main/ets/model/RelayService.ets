@@ -20,7 +20,7 @@
 //   接力包保留路径与类型作为「来源标注」，但明确标注媒体文件本体不随包迁移。
 
 import { util } from '@kit.ArkTS';
-import { StudySession } from './DataModels';
+import { StudySession, NoteItem, VerifyState, SceneUtil } from './DataModels';
 import { StorageService, KEY_RELAY_PACKAGE, KEY_RELAY_LOG } from './StorageService';
 import { DeviceProfile, DeviceCategory, DeviceOverride } from './DeviceTypeService';
 
@@ -385,11 +385,20 @@ export class RelayService {
       local.createdAt > 0 ? local.createdAt : incoming.createdAt,
       deviceLabel
     );
-    merged.scene = incoming.scene.length > 0 ? incoming.scene : local.scene;
+    // 兼容旧数据/外部包中 scene 缺失的情况，统一归一化后再比较
+    const incomingScene: string = typeof incoming.scene === 'string' ? incoming.scene : '';
+    merged.scene = incomingScene.length > 0 ? SceneUtil.normalize(incomingScene) : local.scene;
     const incomingIds: string[] = [];
     for (const note of incoming.notes) {
       incomingIds.push(note.id);
-      merged.notes.push(note);
+      let localNote: NoteItem | null = null;
+      for (const localCandidate of local.notes) {
+        if (localCandidate.id === note.id) {
+          localNote = localCandidate;
+          break;
+        }
+      }
+      merged.notes.push(RelayService.mergeNote(localNote, note));
     }
     for (const note of local.notes) {
       if (incomingIds.indexOf(note.id) < 0) {
@@ -397,6 +406,25 @@ export class RelayService {
       }
     }
     return merged;
+  }
+
+  // 同 ID 笔记合并：优先保留已被用户核对/修正过的一侧，避免目标端本地修正被旧包覆盖
+  private static mergeNote(local: NoteItem | null, incoming: NoteItem): NoteItem {
+    if (local === null) {
+      return incoming;
+    }
+    const localProtected: boolean = local.verify === VerifyState.CONFIRMED ||
+      local.verify === VerifyState.CORRECTED || local.hasHistory();
+    const incomingProtected: boolean = incoming.verify === VerifyState.CONFIRMED ||
+      incoming.verify === VerifyState.CORRECTED || incoming.hasHistory();
+    if (localProtected && !incomingProtected) {
+      return local;
+    }
+    if (localProtected && incomingProtected) {
+      // 双方都有用户操作时，保留修正记录更完整的一侧
+      return incoming.editHistory.length >= local.editHistory.length ? incoming : local;
+    }
+    return incoming;
   }
 
   private static findSession(sessions: StudySession[], activeId: string): StudySession | null {

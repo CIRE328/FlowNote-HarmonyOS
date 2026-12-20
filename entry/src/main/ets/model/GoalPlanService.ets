@@ -29,7 +29,7 @@ interface PlanTask {
 export class GoalPlanService {
 
   static async generate(goal: StudyGoal, sessions: StudySession[],
-                        config: LLMConfig): Promise<PlanResult> {
+                        config: LLMConfig, cancelKey: string = ''): Promise<PlanResult> {
     const profile: LearnerProfile = await ProfileSnapshotStore.resolve(sessions);
     const goalText: string = GoalPlanService.describeGoal(goal);
     const bundle: PromptBundle = PromptBuilder.goalPlan(goalText, profile);
@@ -48,8 +48,12 @@ export class GoalPlanService {
       return fallback;
     }
 
-    const result: LLMResult = await CloudLLMService.chat(bundle.messages, config);
+    const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, false, [], cancelKey);
     if (!result.ok) {
+      // 用户主动取消时不再生成降级计划
+      if (cancelKey.length > 0 && CloudLLMService.isCancelled(cancelKey)) {
+        return { ok: false, plan: null, source: '', degraded: false, error: '请求已取消' };
+      }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         result.error);
       await GoalPlanService.persist(fallback);
@@ -240,25 +244,32 @@ export class GoalPlanService {
       }
     }
 
-    // 4) 时间预算拆分：强制同时给出【课堂内】与【课下】
+    // 4) 时间预算拆分：按目标场景只在对应场景内排期；不限场景时同时给出课堂内与课下
     const totalMinutes: number = Math.max(10, goal.minutesPerPeriod);
+    const includeIn: boolean = goal.scene !== StudyScene.AFTER_CLASS;
+    const includeAfter: boolean = goal.scene !== StudyScene.IN_CLASS;
     let inRatio: number = 0.4;
     if (goal.scene === StudyScene.IN_CLASS) {
-      inRatio = 0.6;
+      inRatio = 1.0;
     } else if (goal.scene === StudyScene.AFTER_CLASS) {
-      inRatio = 0.3;
+      inRatio = 0.0;
     }
     let inMinutes: number = Math.round(totalMinutes * inRatio);
-    if (inMinutes < 5) {
-      inMinutes = 5;
+    if (includeIn && includeAfter) {
+      if (inMinutes < 5) {
+        inMinutes = 5;
+      }
+      if (totalMinutes - inMinutes < 5) {
+        inMinutes = totalMinutes - 5;
+      }
+      if (inMinutes < 5) {
+        inMinutes = 5;
+      }
     }
-    if (totalMinutes - inMinutes < 5) {
-      inMinutes = totalMinutes - 5;
+    const afterMinutes: number = includeAfter ? (includeIn ? totalMinutes - inMinutes : totalMinutes) : 0;
+    if (includeIn && !includeAfter) {
+      inMinutes = totalMinutes;
     }
-    if (inMinutes < 5) {
-      inMinutes = 5;
-    }
-    const afterMinutes: number = totalMinutes - inMinutes;
 
     // 课堂内：轻量采集 + 存疑标记
     const inWeights: number[] = [3, 2];
@@ -370,20 +381,24 @@ export class GoalPlanService {
     lines.push('画像参考：薄弱环节 ' + (weakText.length > 0 ? weakText : '暂无统计') +
       (masteryText.length > 0 ? '；掌握度待巩固 ' + masteryText : ''));
 
-    lines.push('');
-    lines.push('【课堂内】（约 ' + inMinutes.toString() + ' 分钟）');
-    for (let i = 0; i < inTasks.length; i++) {
-      const t: PlanTask = inTasks[i];
-      lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
-        ' 分钟）：' + t.detail);
+    if (includeIn) {
+      lines.push('');
+      lines.push('【课堂内】（约 ' + inMinutes.toString() + ' 分钟）');
+      for (let i = 0; i < inTasks.length; i++) {
+        const t: PlanTask = inTasks[i];
+        lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
+          ' 分钟）：' + t.detail);
+      }
     }
 
-    lines.push('');
-    lines.push('【课下】（约 ' + afterMinutes.toString() + ' 分钟）');
-    for (let i = 0; i < afterTasks.length; i++) {
-      const t: PlanTask = afterTasks[i];
-      lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
-        ' 分钟）：' + t.detail);
+    if (includeAfter) {
+      lines.push('');
+      lines.push('【课下】（约 ' + afterMinutes.toString() + ' 分钟）');
+      for (let i = 0; i < afterTasks.length; i++) {
+        const t: PlanTask = afterTasks[i];
+        lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
+          ' 分钟）：' + t.detail);
+      }
     }
 
     lines.push('');

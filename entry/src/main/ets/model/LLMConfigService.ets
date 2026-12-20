@@ -2,8 +2,7 @@
 // 云端大模型接入配置：用户自行填写服务商地址、密钥与模型名。
 //
 // 【定位】本工程以云端 API 大模型为主推理，端侧模型仅作辅助感知（见 EdgeSkillRegistry）。
-// 【数据安全】API Key 通过系统 @kit.AssetStoreKit（Asset Store）加密保存，不写入 Preferences；
-//            旧版本遗留的明文密钥会在首次读取时自动迁移并从 Preferences 中移除。
+// 【数据安全】API Key 通过系统 @kit.AssetStoreKit（Asset Store）加密保存，不写入 Preferences。
 // 【用户可控】enabled=false 时所有云端调用直接短路，不发起任何网络请求。
 //            另提供 6 个功能级开关（features），精细控制各业务入口是否调用云端。
 
@@ -33,7 +32,7 @@ export interface LLMConfig {
   features: LLMFeatureFlags;
 }
 
-// 旧版本 JSON 可能缺少 features 或其中部分字段
+// 配置文件中的功能开关（字段缺失时按默认开启处理）
 interface RawLLMFeatureFlags {
   captureTranslate?: boolean;
   audioTranscribe?: boolean;
@@ -46,7 +45,6 @@ interface RawLLMFeatureFlags {
 interface RawLLMConfig {
   enabled?: boolean;
   baseUrl?: string;
-  apiKey?: string;
   model?: string;
   temperature?: number;
   maxTokens?: number;
@@ -91,29 +89,10 @@ export class LLMConfigService {
     try {
       const raw: RawLLMConfig = JSON.parse(json) as RawLLMConfig;
       const base: LLMConfig = LLMConfigService.defaultConfig();
-      const legacyKey: string = raw.apiKey !== undefined ? raw.apiKey.trim() : '';
-      let apiKey: string = secureKey;
-      // 旧版本明文密钥迁移：写入系统安全存储后从 Preferences JSON 中移除
-      if (apiKey.length === 0 && legacyKey.length > 0) {
-        await SecretStore.put(SECRET_ALIAS_LLM_KEY, legacyKey);
-        apiKey = legacyKey;
-      }
-      if (legacyKey.length > 0) {
-        const migrated: LLMConfig = {
-          enabled: raw.enabled === true,
-          baseUrl: (raw.baseUrl !== undefined ? raw.baseUrl : base.baseUrl).trim(),
-          apiKey: '',
-          model: (raw.model !== undefined ? raw.model : base.model).trim(),
-          temperature: raw.temperature !== undefined ? raw.temperature : base.temperature,
-          maxTokens: raw.maxTokens !== undefined ? raw.maxTokens : base.maxTokens,
-          features: LLMConfigService.parseFeatures(raw.features)
-        };
-        await StorageService.putString(KEY_LLM_CONFIG, JSON.stringify(migrated));
-      }
       return {
         enabled: raw.enabled === true,
         baseUrl: (raw.baseUrl !== undefined ? raw.baseUrl : base.baseUrl).trim(),
-        apiKey: apiKey,
+        apiKey: secureKey,
         model: (raw.model !== undefined ? raw.model : base.model).trim(),
         temperature: raw.temperature !== undefined ? raw.temperature : base.temperature,
         maxTokens: raw.maxTokens !== undefined ? raw.maxTokens : base.maxTokens,
@@ -126,7 +105,7 @@ export class LLMConfigService {
     }
   }
 
-  // 旧 JSON 缺省字段一律按开启处理（首次默认全开）
+  // 缺省字段一律按开启处理（首次默认全开）
   private static parseFeatures(raw?: RawLLMFeatureFlags): LLMFeatureFlags {
     const base: LLMFeatureFlags = LLMConfigService.defaultFeatures();
     if (raw === undefined || raw === null) {
@@ -142,7 +121,13 @@ export class LLMConfigService {
     };
   }
 
-  static async save(config: LLMConfig): Promise<void> {
+  static async save(config: LLMConfig): Promise<boolean> {
+    // 先保存密钥，失败则整体不写入，避免出现"配置已保存但密钥丢失"的假成功
+    const key: string = config.apiKey.trim();
+    const keyOk: boolean = await SecretStore.put(SECRET_ALIAS_LLM_KEY, key);
+    if (!keyOk) {
+      return false;
+    }
     // 密钥只写入系统安全存储，Preferences 中仅保存非敏感配置
     const safe: LLMConfig = {
       enabled: config.enabled,
@@ -154,7 +139,7 @@ export class LLMConfigService {
       features: config.features
     };
     await StorageService.putString(KEY_LLM_CONFIG, JSON.stringify(safe));
-    await SecretStore.put(SECRET_ALIAS_LLM_KEY, config.apiKey.trim());
+    return true;
   }
 
   static async clear(): Promise<void> {

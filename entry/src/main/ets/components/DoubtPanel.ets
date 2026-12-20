@@ -13,7 +13,6 @@ import { ProfileDim } from '../model/LearnerProfile';
 @Component
 export struct DoubtPanel {
   @Prop result: DoubtResult = DoubtPanel.emptyResult();
-  @Prop noteText: string = '';
   onDecide?: (item: DoubtItem, adopt: boolean) => void;
   onClose?: () => void;
   @State handledIds: string[] = [];

@@ -12,8 +12,8 @@ const CENTER: number = CHART_SIZE / 2;
 const SLICE_COLORS: string[] = [
   '#4C8DFF', '#0AA396', '#ED6F21', '#7C4DFF', '#E84026', '#47B85C', '#8A94A6'
 ];
-// Canvas 无法直接解析资源引用，环形留白使用固定中性色
-const RING_COLOR: string = '#FFFFFF';
+// Canvas 无法直接解析资源引用，绘制时从资源管理器解析当前主题的卡片底色
+const RING_FALLBACK: string = '#FFFFFF';
 
 @Component
 export struct PieChart {
@@ -38,6 +38,22 @@ export struct PieChart {
     return SLICE_COLORS[index % SLICE_COLORS.length];
   }
 
+  // 环形留白与扇区分隔线跟随主题卡片底色，避免深色模式下白底白字
+  private ringColor(): string {
+    try {
+      const ctx = getContext(this);
+      const argb: number = ctx.resourceManager.getColorSync($r('app.color.card'));
+      const rgb: number = argb & 0xFFFFFF;
+      let hex: string = rgb.toString(16);
+      while (hex.length < 6) {
+        hex = '0' + hex;
+      }
+      return '#' + hex;
+    } catch (error) {
+      return RING_FALLBACK;
+    }
+  }
+
   // 切换维度 / 刷新画像时重绘（Canvas 不会随 @Prop 自动重画）
   onSlicesChange(): void {
     this.draw();
@@ -56,6 +72,7 @@ export struct PieChart {
     if (total <= 0) {
       return;
     }
+    const ring: string = this.ringColor();
     let start: number = -Math.PI / 2;
     for (let i = 0; i < this.slices.length; i++) {
       const sweep: number = (this.slices[i].count / total) * Math.PI * 2;
@@ -66,8 +83,8 @@ export struct PieChart {
       this.ctx.closePath();
       this.ctx.fillStyle = this.colorAt(i);
       this.ctx.fill();
-      // 扇区间留 1px 白色描边，提升可读性
-      this.ctx.strokeStyle = RING_COLOR;
+      // 扇区间留 1px 描边，提升可读性
+      this.ctx.strokeStyle = ring;
       this.ctx.lineWidth = 1;
       this.ctx.stroke();
       start = end;
@@ -76,7 +93,7 @@ export struct PieChart {
     this.ctx.beginPath();
     this.ctx.arc(CENTER, CENTER, 48, 0, Math.PI * 2);
     this.ctx.closePath();
-    this.ctx.fillStyle = RING_COLOR;
+    this.ctx.fillStyle = ring;
     this.ctx.fill();
   }
 

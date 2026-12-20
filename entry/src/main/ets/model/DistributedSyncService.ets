@@ -143,8 +143,21 @@ export class DistributedSyncService {
       const src = new SyncPayload();
       const obj = distributedDataObject.create(context, src);
       const listener = (sid: string, fields: Array<string>): void => {
-        if (src.payload.length > 0) {
-          onPayload(src.payload);
+        // 远端同步结果写入 DataObject，需从共享对象读取最新字段，本地 src 不会自动更新
+        let payload: string = '';
+        try {
+          const remoteValue: Object | undefined = obj['payload'];
+          if (typeof remoteValue === 'string') {
+            payload = remoteValue;
+          }
+        } catch (error) {
+          payload = '';
+        }
+        if (payload.length === 0) {
+          payload = src.payload;
+        }
+        if (payload.length > 0) {
+          onPayload(payload);
         }
       };
       obj.on('change', listener);

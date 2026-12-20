@@ -18,8 +18,14 @@ export struct CameraCapturePanel {
   @State errorText: string = '';
   @State capturing: boolean = false;
   private xController: XComponentController = new XComponentController();
+  private disposed: boolean = false;
+
+  aboutToAppear(): void {
+    this.disposed = false;
+  }
 
   aboutToDisappear(): void {
+    this.disposed = true;
     DeviceService.closeCameraPreview();
   }
 
@@ -32,6 +38,11 @@ export struct CameraCapturePanel {
       return;
     }
     const res = await DeviceService.startCameraPreview(getContext(this), surfaceId);
+    if (this.disposed) {
+      // 初始化完成前页面已关闭，立即释放相机资源
+      DeviceService.closeCameraPreview();
+      return;
+    }
     if (!res.success) {
       this.errorText = res.message;
       return;
@@ -46,6 +57,10 @@ export struct CameraCapturePanel {
     this.capturing = true;
     const result: CaptureResult = await DeviceService.captureCameraPreview(getContext(this));
     this.capturing = false;
+    if (this.disposed) {
+      await DeviceService.closeCameraPreview();
+      return;
+    }
     if (!result.success) {
       promptAction.showToast({ message: result.message, duration: 2200 });
       return;

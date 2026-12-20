@@ -66,6 +66,14 @@ const KEY_GOALS: string = 'flownote_goals_json';
 const KEY_PLANS: string = 'flownote_plans_json';
 
 export class GoalStore {
+  // 写操作串行队列，避免并发读-改-写互相覆盖
+  private static writeChain: Promise<void> = Promise.resolve();
+
+  private static enqueue(task: () => Promise<void>): Promise<void> {
+    const next: Promise<void> = GoalStore.writeChain.then(task, task);
+    GoalStore.writeChain = next.then(() => {}, () => {});
+    return next;
+  }
 
   static async goals(): Promise<StudyGoal[]> {
     const json: string = await StorageService.getString(KEY_GOALS, '');
@@ -73,40 +81,57 @@ export class GoalStore {
       return [];
     }
     try {
-      return JSON.parse(json) as StudyGoal[];
+      const list: StudyGoal[] = JSON.parse(json) as StudyGoal[];
+      return Array.isArray(list) ? list : [];
     } catch (error) {
+      await StorageService.putString('flownote_goals_corrupt', json);
       return [];
     }
   }
 
-  static async addGoal(goal: StudyGoal): Promise<void> {
-    const list: StudyGoal[] = await GoalStore.goals();
-    list.push(goal);
-    await StorageService.putString(KEY_GOALS, JSON.stringify(list));
+  static addGoal(goal: StudyGoal): Promise<void> {
+    return GoalStore.enqueue(async () => {
+      const list: StudyGoal[] = await GoalStore.goals();
+      list.push(goal);
+      await StorageService.putString(KEY_GOALS, JSON.stringify(list));
+    });
   }
 
-  static async updateGoal(goal: StudyGoal): Promise<void> {
-    const list: StudyGoal[] = await GoalStore.goals();
-    const next: StudyGoal[] = [];
-    for (const g of list) {
-      if (g.id === goal.id) {
-        next.push(goal);
-      } else {
-        next.push(g);
+  static updateGoal(goal: StudyGoal): Promise<void> {
+    return GoalStore.enqueue(async () => {
+      const list: StudyGoal[] = await GoalStore.goals();
+      const next: StudyGoal[] = [];
+      for (const g of list) {
+        if (g.id === goal.id) {
+          next.push(goal);
+        } else {
+          next.push(g);
+        }
       }
-    }
-    await StorageService.putString(KEY_GOALS, JSON.stringify(next));
+      await StorageService.putString(KEY_GOALS, JSON.stringify(next));
+    });
   }
 
-  static async removeGoal(id: string): Promise<void> {
-    const list: StudyGoal[] = await GoalStore.goals();
-    const next: StudyGoal[] = [];
-    for (const g of list) {
-      if (g.id !== id) {
-        next.push(g);
+  static removeGoal(id: string): Promise<void> {
+    return GoalStore.enqueue(async () => {
+      const list: StudyGoal[] = await GoalStore.goals();
+      const next: StudyGoal[] = [];
+      for (const g of list) {
+        if (g.id !== id) {
+          next.push(g);
+        }
       }
-    }
-    await StorageService.putString(KEY_GOALS, JSON.stringify(next));
+      await StorageService.putString(KEY_GOALS, JSON.stringify(next));
+      // 同步清理该目标的历史计划，避免留下孤儿计划
+      const planList: StudyPlan[] = await GoalStore.plans();
+      const nextPlans: StudyPlan[] = [];
+      for (const p of planList) {
+        if (p.goalId !== id) {
+          nextPlans.push(p);
+        }
+      }
+      await StorageService.putString(KEY_PLANS, JSON.stringify(nextPlans));
+    });
   }
 
   static async plans(): Promise<StudyPlan[]> {
@@ -115,28 +140,33 @@ export class GoalStore {
       return [];
     }
     try {
-      return JSON.parse(json) as StudyPlan[];
+      const list: StudyPlan[] = JSON.parse(json) as StudyPlan[];
+      return Array.isArray(list) ? list : [];
     } catch (error) {
+      await StorageService.putString('flownote_plans_corrupt', json);
       return [];
     }
   }
 
-  static async addPlan(plan: StudyPlan): Promise<void> {
-    const list: StudyPlan[] = await GoalStore.plans();
-    // 同一目标只保留最近 5 份计划，避免无限增长
-    const next: StudyPlan[] = [];
-    let sameGoal: number = 0;
-    for (const p of list) {
-      if (p.goalId === plan.goalId) {
-        sameGoal++;
-        if (sameGoal >= 5) {
-          continue;
+  static addPlan(plan: StudyPlan): Promise<void> {
+    return GoalStore.enqueue(async () => {
+      const list: StudyPlan[] = await GoalStore.plans();
+      const others: StudyPlan[] = [];
+      const same: StudyPlan[] = [];
+      for (const p of list) {
+        if (p.goalId === plan.goalId) {
+          same.push(p);
+        } else {
+          others.push(p);
         }
       }
-      next.push(p);
-    }
-    next.push(plan);
-    await StorageService.putString(KEY_PLANS, JSON.stringify(next));
+      // 同一目标按生成时间倒序只保留最近 4 份，加上新计划共 5 份
+      same.sort((a: StudyPlan, b: StudyPlan) => b.generatedAt - a.generatedAt);
+      const kept: StudyPlan[] = same.slice(0, 4);
+      const next: StudyPlan[] = others.concat(kept);
+      next.push(plan);
+      await StorageService.putString(KEY_PLANS, JSON.stringify(next));
+    });
   }
 
   static async latestPlan(goalId: string): Promise<StudyPlan | null> {
@@ -152,8 +182,10 @@ export class GoalStore {
     return found;
   }
 
-  static async clearPlans(): Promise<void> {
-    await StorageService.putString(KEY_PLANS, '');
+  static clearPlans(): Promise<void> {
+    return GoalStore.enqueue(async () => {
+      await StorageService.putString(KEY_PLANS, '');
+    });
   }
 }
 

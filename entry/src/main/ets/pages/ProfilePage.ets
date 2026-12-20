@@ -16,7 +16,8 @@ import { SkillOrchestrator, SkillRunOptions } from '../model/SkillOrchestrator';
 import { SkillContext, SkillRunResult } from '../model/EdgeSkill';
 import { promptAction } from '@kit.ArkUI';
 
-const QA_CANCEL_KEY: string = 'profile_qa';
+// 每次问答使用独立的取消键，避免上一轮与新一轮共享同一 key 时互相清掉取消标记
+const QA_CANCEL_PREFIX: string = 'profile_qa_';
 
 @Component
 export struct ProfilePage {
@@ -47,6 +48,7 @@ export struct ProfilePage {
   @State useSkills: boolean = true;
   // 问答请求序号：仅最新一次发起的结果允许写回界面
   private qaSeq: number = 0;
+  private qaCancelKey: string = '';
   // 需求 1：画像快照状态（是否命中本机缓存、生成时间、紧凑上下文长度）
   @State snapshotInfo: SnapshotInfo = {
     exists: false, generatedAt: 0, signature: '', compactLength: 0
@@ -72,10 +74,13 @@ export struct ProfilePage {
     this.reload();
   }
 
-  // 离开页面时中断仍在进行的问答请求，不在后台继续跑完
+  // 页面销毁时中断仍在进行的问答请求，不在后台继续跑完
   aboutToDisappear(): void {
     this.qaSeq++;
-    CloudLLMService.cancel(QA_CANCEL_KEY);
+    if (this.qaCancelKey.length > 0) {
+      CloudLLMService.cancel(this.qaCancelKey);
+      this.qaCancelKey = '';
+    }
   }
 
   // 设置页清除数据后，按剩余数据重新统计画像
@@ -168,12 +173,13 @@ export struct ProfilePage {
       promptAction.showToast({ message: '请输入你的学习规划问题', duration: 1800 });
       return;
     }
-    if (this.answering) {
-      CloudLLMService.cancel(QA_CANCEL_KEY);
+    if (this.qaCancelKey.length > 0) {
+      CloudLLMService.cancel(this.qaCancelKey);
     }
-    CloudLLMService.resetCancel(QA_CANCEL_KEY);
     const seq: number = this.qaSeq + 1;
     this.qaSeq = seq;
+    const cancelKey: string = QA_CANCEL_PREFIX + seq.toString();
+    this.qaCancelKey = cancelKey;
     this.answering = true;
     this.answerStage = '';
     this.answer = '';
@@ -214,7 +220,23 @@ export struct ProfilePage {
               this.answerStage = stage;
             }
           },
-          cancelKey: QA_CANCEL_KEY
+          cancelKey: cancelKey,
+          // 朗读等有副作用的端侧技能执行前必须由用户确认
+          confirmSideEffect: async (skillName: string, title: string): Promise<boolean> => {
+            try {
+              const res = await promptAction.showDialog({
+                title: '确认执行端侧技能',
+                message: '模型请求调用「' + title + '」（' + skillName + '），该操作会在本机产生实际动作。是否允许执行？',
+                buttons: [
+                  { text: '拒绝', color: Theme.TEXT_SECONDARY },
+                  { text: '允许', color: Theme.PRIMARY }
+                ]
+              });
+              return res.index === 1;
+            } catch (error) {
+              return false;
+            }
+          }
         };
         const run: SkillRunResult = await SkillOrchestrator.run(
           PromptBuilder.planSystem(profile, bundle.usedDimensions), q, config, ctx, options
@@ -233,7 +255,7 @@ export struct ProfilePage {
         }
       } else {
         const result: LLMResult = await CloudLLMService.chat(
-          bundle.messages, config, false, [], QA_CANCEL_KEY
+          bundle.messages, config, false, [], cancelKey
         );
         if (seq !== this.qaSeq) {
           return;
