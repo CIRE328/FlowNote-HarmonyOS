@@ -2,6 +2,7 @@
 // 环节 1：课堂采集（全部使用真实设备与端侧 AI 能力，无文字模拟）
 // 主界面只保留核心操作；说明性文字统一收进左上角菜单「功能说明」。
 
+import { t } from '../model/I18nService';
 import { StudySession, NoteItem, NoteSource, VerifyState, MediaType,
          StudyScene, SceneUtil } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
@@ -20,9 +21,11 @@ import { HandwritingBoard } from '../components/HandwritingBoard';
 import { CameraCapturePanel } from '../components/CameraCapturePanel';
 import { formatTime } from '../model/DataModels';
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 
 @Component
 export struct CapturePage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
@@ -61,6 +64,8 @@ export struct CapturePage {
   private activeTranslateKeys: string[] = [];
   private transcribeSeq: number = 0;
   private transcribeCancelKey: string = '';
+  // 云端转写能力改为按需探测：仅在用户触发「导入音视频」时检查，避免一进采集页就发出云端请求
+  private capChecked: boolean = false;
 
   // 同一毫秒内连续生成也不会冲突的本地 id
   private nextId(prefix: string): string {
@@ -76,7 +81,14 @@ export struct CapturePage {
     this.timerId = setInterval(() => {
       this.elapsedMs = Math.max(0, Date.now() - this.currentSession().createdAt);
     }, 1000);
-    this.checkTranscribeCapability();
+  }
+
+  // 把「距会话创建」的时长格式化为易读文本：小时内 mm:ss，跨小时 H:MM:SS，跨天显示天/小时
+  private elapsedText(): string {
+    const totalMinutes: number = Math.floor(this.elapsedMs / 60000);
+    const hours: number = Math.floor(totalMinutes / 60);
+    const minutes: number = totalMinutes % 60;
+    return t('{0}小时{1}分钟', hours.toString(), minutes.toString());
   }
 
   aboutToDisappear(): void {
@@ -114,7 +126,7 @@ export struct CapturePage {
       if (this.emptySession === null) {
         this.emptySession = new StudySession(
           's_' + Date.now().toString() + '_' + Math.floor(Math.random() * 1000).toString(),
-          '新学习会话', '', Date.now(),
+          t("新学习会话"), '', Date.now(),
           DeviceTypeService.categoryLabel(DeviceTypeService.detect().autoCategory));
       }
       return this.emptySession;
@@ -176,7 +188,7 @@ export struct CapturePage {
   }
 
   private isOcrPlaceholder(text: string): boolean {
-    return text.trim().startsWith('（未识别到文字');
+    return text.trim().startsWith(t("（未识别到文字"));
   }
 
   // 把采集得到的笔记同步为资料库条目，供资料库查看、整理与编辑
@@ -237,12 +249,12 @@ export struct CapturePage {
       }
       if (!LLMConfigService.isFeatureEnabled(config, 'captureTranslate')) {
         promptAction.showToast({
-          message: '采集后自动翻译未开启（总开关或详细功能设置关闭），未生成译文',
+          message: t("采集后自动翻译未开启（总开关或详细功能设置关闭），未生成译文"),
           duration: 2400
         });
         return;
       }
-      const target: string = langLabel === '中→英' ? '英语' : '中文';
+      const target: string = langLabel === t("中→英") ? t("英语") : t("中文");
       const result = await CloudLLMService.translate(text, target, config, cancelKey);
       if (this.destroyed) {
         return;
@@ -253,17 +265,17 @@ export struct CapturePage {
           this.nextId('trans-'),
           translated,
           NoteSource.TRANSLATION,
-          '云端翻译 · ' + langLabel,
+          t("云端翻译 · ") + langLabel,
           0,
           0.7
         );
         note.originalText = text;
         note.verify = VerifyState.DOUBT;   // 云端生成，需核对
         if (this.commitNote(note, targetSessionId)) {
-          promptAction.showToast({ message: '已生成译文笔记', duration: 1800 });
+          promptAction.showToast({ message: t("已生成译文笔记"), duration: 1800 });
         }
       } else if (result.error !== '请求已取消') {
-        promptAction.showToast({ message: '翻译失败：' + result.error, duration: 2600 });
+        promptAction.showToast({ message: t("翻译失败：") + result.error, duration: 2600 });
       }
     } catch (error) {
       console.warn('[FlowNote] translate error: ' + JSON.stringify(error));
@@ -276,7 +288,7 @@ export struct CapturePage {
   }
 
   private targetLangLabel(): string {
-    return this.targetLang === 'en' ? '中→英' : '英→中';
+    return this.targetLang === 'en' ? t("中→英") : t("英→中");
   }
 
   // ===== 课下采集：导入文档（PDF / DOCX / PPTX），端侧解析文字 =====
@@ -293,20 +305,20 @@ export struct CapturePage {
     }
     const suffix: string = DeviceService.fileSuffix(picked.fileName);
     if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx') {
-      promptAction.showToast({ message: '仅支持 PDF / Word / PPT 文档', duration: 2200 });
+      promptAction.showToast({ message: t("仅支持 PDF / Word / PPT 文档"), duration: 2200 });
       return;
     }
     // 解析前锁定目标会话，避免等待期间切换会话导致结果写错地方
     const targetSessionId: string = this.ensureSession().id;
     this.importBusy = true;
-    this.importBusyText = '正在解析文档…';
+    this.importBusyText = t("正在解析文档…");
     let sandboxPath: string = '';
     try {
       sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
     } catch (error) {
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
       return;
     }
     const result = await DocumentParseService.parse(sandboxPath, suffix);
@@ -320,13 +332,13 @@ export struct CapturePage {
     if (result.success && result.text.trim().length > 0) {
       let text: string = result.text.trim();
       if (text.length > 3000) {
-        text = text.substring(0, 3000) + '\n…（内容过长已截断，完整内容见原始文件）';
+        text = text.substring(0, 3000) + t("\n…（内容过长已截断，完整内容见原始文件）");
       }
       const note = new NoteItem(
         this.nextId('doc-'),
         text,
         NoteSource.DOCUMENT,
-        '导入文档 · ' + picked.fileName + ' · 端侧解析',
+        t("导入文档 · ") + picked.fileName + t(" · 端侧解析"),
         0,
         0.85
       );
@@ -338,17 +350,17 @@ export struct CapturePage {
         DeviceService.removeSandboxFile(sandboxPath);
         return;
       }
-      promptAction.showToast({ message: result.message + '，已加入笔记', duration: 2200 });
+      promptAction.showToast({ message: result.message + t("，已加入笔记"), duration: 2200 });
     } else if (suffix === 'pdf') {
       DeviceService.removeSandboxFile(sandboxPath);
       // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
       AlertDialog.show({
-        title: 'PDF 识别失败',
+        title: t("PDF 识别失败"),
         message: result.message,
         autoCancel: true,
         alignment: DialogAlignment.Center,
         confirm: {
-          value: '知道了',
+          value: t("知道了"),
           action: () => {}
         }
       });
@@ -363,8 +375,13 @@ export struct CapturePage {
     if (this.importBusy) {
       return;
     }
+    // 用户首次触发音视频导入时再探测云端转写能力（只探测一次，不阻塞导入流程）
+    if (!this.capChecked) {
+      this.capChecked = true;
+      this.checkTranscribeCapability();
+    }
     const picked = await DeviceService.pickDocument(getContext(this), [
-      '音频|.mp3,.m4a,.wav,.aac,.flac', '视频|.mp4,.mov,.mkv'
+      t("音频|.mp3,.m4a,.wav,.aac,.flac"), t("视频|.mp4,.mov,.mkv")
     ]);
     if (!picked.success) {
       promptAction.showToast({ message: picked.message, duration: 2200 });
@@ -376,14 +393,14 @@ export struct CapturePage {
     // 导入前锁定目标会话，避免异步转写结果写入切换后的其他会话
     const targetSessionId: string = this.ensureSession().id;
     this.importBusy = true;
-    this.importBusyText = '正在读取媒体信息…';
+    this.importBusyText = t("正在读取媒体信息…");
     let sandboxPath: string = '';
     try {
       sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
     } catch (error) {
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
       return;
     }
 
@@ -402,7 +419,7 @@ export struct CapturePage {
       this.nextId('media-'),
       summary,
       NoteSource.MEDIA,
-      '导入音视频 · ' + picked.fileName,
+      t("导入音视频 · ") + picked.fileName,
       0,
       0.9
     );
@@ -421,23 +438,23 @@ export struct CapturePage {
     if (isAudio) {
       this.offlineCancel = false;
       this.offlineTranscribing = true;
-      this.importBusyText = '端侧离线转写中…';
+      this.importBusyText = t("端侧离线转写中…");
       const options: OfflineTranscribeOptions = {
         onProgress: (done: number, total: number): void => {
-          this.importBusyText = '端侧离线转写 ' + done.toString() + '/' + total.toString() + ' 段';
+          this.importBusyText = t("端侧离线转写 ") + done.toString() + '/' + total.toString() + t(" 段");
         },
         isCancelled: (): boolean => {
           return this.offlineCancel;
         }
       };
       let offline: OfflineTranscribeResult = {
-        ok: false, text: '', source: '导入音频 · 端侧离线转写', error: '',
+        ok: false, text: '', source: t("导入音频 · 端侧离线转写"), error: '',
         slices: 0, durationMs: 0, cancelled: false
       };
       try {
         offline = await MediaImportService.offlineTranscribe(sandboxPath, picked.fileName, options);
       } catch (error) {
-        offline.error = '端侧离线转写异常，已保留媒体信息';
+        offline.error = t("端侧离线转写异常，已保留媒体信息");
       } finally {
         this.offlineTranscribing = false;
       }
@@ -447,7 +464,7 @@ export struct CapturePage {
       if (offline.cancelled) {
         this.importBusy = false;
         this.importBusyText = '';
-        promptAction.showToast({ message: '已取消转写（已保留媒体信息）', duration: 2400 });
+        promptAction.showToast({ message: t("已取消转写（已保留媒体信息）"), duration: 2400 });
         return;
       }
       if (offline.ok && offline.text.trim().length > 0) {
@@ -467,7 +484,7 @@ export struct CapturePage {
         this.importBusy = false;
         this.importBusyText = '';
         promptAction.showToast({
-          message: '端侧离线转写完成（' + offline.slices.toString() + ' 段）并加入笔记',
+          message: t("端侧离线转写完成（") + offline.slices.toString() + t(" 段）并加入笔记"),
           duration: 2200
         });
         return;
@@ -476,7 +493,7 @@ export struct CapturePage {
     }
 
     // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
-    this.importBusyText = '正在检测云端转写能力…';
+    this.importBusyText = t("正在检测云端转写能力…");
     const transKey: string = 'capture-transcribe-' + (++this.transcribeSeq).toString();
     this.transcribeCancelKey = transKey;
     const config = await LLMConfigService.load();
@@ -488,20 +505,20 @@ export struct CapturePage {
       this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
-      let featureReason: string = '已在「详细功能设置」中关闭';
+      let featureReason: string = t("已在「详细功能设置」中关闭");
       if (!config.enabled) {
-        featureReason = '云端大模型总开关未开启';
+        featureReason = t("云端大模型总开关未开启");
       } else if (!LLMConfigService.ready(config)) {
-        featureReason = '云端配置不完整';
+        featureReason = t("云端配置不完整");
       }
       let hint: string = '';
       if (isAudio) {
-        hint = '云端转写' + featureReason + '，仅使用端侧离线转写';
+        hint = t("云端转写") + featureReason + t("，仅使用端侧离线转写");
         if (offlineReason.length > 0) {
-          hint = hint + '（端侧离线转写不可用：' + offlineReason + '）';
+          hint = hint + t("（端侧离线转写不可用：") + offlineReason + '）';
         }
       } else {
-        hint = '云端视频内容转写' + featureReason + '，仅保留媒体信息';
+        hint = t("云端视频内容转写") + featureReason + t("，仅保留媒体信息");
       }
       promptAction.showToast({ message: hint, duration: 3000 });
       return;
@@ -516,28 +533,28 @@ export struct CapturePage {
       this.importBusy = false;
       this.importBusyText = '';
       this.markTranscribeClosed(cap.status);
-      const kindLabel: string = isAudio ? '音频' : '视频';
+      const kindLabel: string = isAudio ? t("音频") : t("视频");
       const reason: string = cap.status === 'unconfigured'
-        ? '尚未开启或未完整配置云端大模型（' + cap.detail + '）。'
-        : '当前接入的大模型服务不支持音频转写接口（' + cap.detail + '）。';
+        ? t("尚未开启或未完整配置云端大模型（") + cap.detail + '）。'
+        : t("当前接入的大模型服务不支持音频转写接口（") + cap.detail + '）。';
       const localHint: string = offlineReason.length > 0
-        ? '端侧离线转写不可用：' + offlineReason + '。' : '';
-      this.showTranscribeDialog('内容转写暂不开放',
-        localHint + reason + '暂不开放' + kindLabel + '内容转写，已仅保留媒体信息。');
+        ? t("端侧离线转写不可用：") + offlineReason + '。' : '';
+      this.showTranscribeDialog(t("内容转写暂不开放"),
+        localHint + reason + t("暂不开放") + kindLabel + t("内容转写，已仅保留媒体信息。"));
       return;
     }
     if (cap.status === 'auth_error') {
       this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: cap.detail + '，无法转写（已保留媒体信息）', duration: 3000 });
+      promptAction.showToast({ message: cap.detail + t("，无法转写（已保留媒体信息）"), duration: 3000 });
       return;
     }
 
     // supported：正常转写；unknown：按真实请求结果再判定
     this.transcribeOpen = true;
     this.transcribeHint = '';
-    this.importBusyText = isAudio ? '正在云端转写音频…' : '正在云端转写视频内容…';
+    this.importBusyText = isAudio ? t("正在云端转写音频…") : t("正在云端转写视频内容…");
     const trans = await CloudLLMService.transcribeAudio(sandboxPath, config, transKey);
     this.transcribeCancelKey = '';
     if (this.destroyed) {
@@ -548,7 +565,7 @@ export struct CapturePage {
         this.nextId('media-asr-'),
         trans.content.trim(),
         isAudio ? NoteSource.AUDIO : NoteSource.MEDIA,
-        (isAudio ? '音频转写 · 云端生成 · ' : '视频内容转写 · 云端生成 · ') + picked.fileName,
+        (isAudio ? t("音频转写 · 云端生成 · ") : t("视频内容转写 · 云端生成 · ")) + picked.fileName,
         0,
         0.7
       );
@@ -556,18 +573,18 @@ export struct CapturePage {
       transNote.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
       transNote.verify = VerifyState.DOUBT;
       this.commitNote(transNote, targetSessionId);
-      promptAction.showToast({ message: (isAudio ? '音频' : '视频') + '内容已转写并加入笔记', duration: 2200 });
+      promptAction.showToast({ message: (isAudio ? t("音频") : t("视频")) + t("内容已转写并加入笔记"), duration: 2200 });
     } else if (trans.statusCode === 400 || trans.statusCode === 404 ||
       trans.statusCode === 405 || trans.statusCode === 415 || trans.statusCode === 501) {
       // 真实请求证实接口不存在/不支持：记为不支持并弹窗，暂不开放该功能
       CloudLLMService.markAudioUnsupported(config, trans.error);
       this.markTranscribeClosed('unsupported');
-      this.showTranscribeDialog('内容转写暂不开放',
-        '当前接入的大模型服务不支持音频转写接口（' + trans.error + '）。' +
-        '暂不开放内容转写，已仅保留媒体信息。');
+      this.showTranscribeDialog(t("内容转写暂不开放"),
+        t("当前接入的大模型服务不支持音频转写接口（") + trans.error + '）。' +
+        t("暂不开放内容转写，已仅保留媒体信息。"));
     } else if (trans.error !== '请求已取消') {
       promptAction.showToast({
-        message: (isAudio ? '音频' : '视频') + '转写失败：' + trans.error + '（已保留媒体信息）',
+        message: (isAudio ? t("音频") : t("视频")) + t("转写失败：") + trans.error + t("（已保留媒体信息）"),
         duration: 3000
       });
     }
@@ -580,14 +597,14 @@ export struct CapturePage {
     try {
       const config = await LLMConfigService.load();
       if (!LLMConfigService.isFeatureEnabled(config, 'audioTranscribe')) {
-        let reason: string = '云端转写已在「详细功能设置」中关闭';
+        let reason: string = t("云端转写已在「详细功能设置」中关闭");
         if (!config.enabled) {
-          reason = '云端大模型总开关未开启';
+          reason = t("云端大模型总开关未开启");
         } else if (!LLMConfigService.ready(config)) {
-          reason = '云端配置不完整';
+          reason = t("云端配置不完整");
         }
         this.transcribeOpen = false;
-        this.transcribeHint = '内容转写：' + reason + '，仅使用端侧离线转写';
+        this.transcribeHint = t("内容转写：") + reason + t("，仅使用端侧离线转写");
         return;
       }
       const cap = await CloudLLMService.probeAudioSupport(config);
@@ -606,8 +623,8 @@ export struct CapturePage {
   private markTranscribeClosed(status: string): void {
     this.transcribeOpen = false;
     this.transcribeHint = status === 'unconfigured'
-      ? '内容转写：未配置云端大模型，暂不开放'
-      : '内容转写：当前模型不支持，暂不开放';
+      ? t("内容转写：未配置云端大模型，暂不开放")
+      : t("内容转写：当前模型不支持，暂不开放");
   }
 
   private showTranscribeDialog(title: string, message: string): void {
@@ -617,7 +634,7 @@ export struct CapturePage {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       confirm: {
-        value: '知道了',
+        value: t("知道了"),
         action: () => {}
       }
     });
@@ -636,7 +653,7 @@ export struct CapturePage {
       return;
     }
     this.lastImageUri = result.uri;
-    await this.recognizeIntoNote(result.uri, '拍照');
+    await this.recognizeIntoNote(result.uri, t("拍照"));
   }
 
   // ===== 采集 2：相册选图 + OCR =====
@@ -647,39 +664,42 @@ export struct CapturePage {
       return;
     }
     // 相册返回的是临时授权 URI，必须复制到应用沙箱后再持久化，否则重启或授权过期后图片失效
-    let uri: string = result.uri;
+    let uri: string = '';
     try {
       const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
       const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
       const sandboxPath: string = DeviceService.copyUriToSandbox(getContext(this), result.uri, suffix);
       uri = 'file://' + sandboxPath;
     } catch (error) {
-      // 复制失败时保留原 URI，至少当前会话内可以显示
-      console.warn('[FlowNote] copy gallery image to sandbox failed');
+      // 复制失败时不再回退为临时授权 URI（重启后会失效），直接如实提示失败
+      promptAction.showToast({ message: t("图片保存失败，请重试"), duration: 2200 });
+      return;
     }
     this.lastImageUri = uri;
-    await this.recognizeIntoNote(uri, '相册选图');
+    await this.recognizeIntoNote(uri, t("相册选图"));
   }
 
   // 图片 -> 端侧 OCR -> 笔记（写入识别开始前锁定的会话）
   private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
     const targetSessionId: string = this.ensureSession().id;
     this.busy = true;
-    this.busyText = '正在识别文字…';
+    this.busyText = t("正在识别文字…");
     const ocr = await AICapabilityService.recognizeImage(uri);
     this.busy = false;
     this.busyText = '';
     if (this.destroyed) {
+      // 组件已销毁：回收已复制到沙箱的图片副本，避免孤儿文件
+      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
       return;
     }
 
     const recognized = ocr.success && ocr.text.trim().length > 0;
-    const text = recognized ? ocr.text.trim() : '（未识别到文字，可稍后在笔记中手动补充）';
+    const text = recognized ? ocr.text.trim() : t("（未识别到文字，可稍后在笔记中手动补充）");
     const note = new NoteItem(
       this.nextId('ocr-'),
       text,
       NoteSource.OCR,
-      origin + ' · 端侧OCR',
+      origin + t(" · 端侧OCR"),
       0,
       recognized ? 0.9 : 0.4
     );
@@ -689,10 +709,12 @@ export struct CapturePage {
       note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
     }
     if (!this.commitNote(note, targetSessionId)) {
+      // 目标会话已不存在：丢弃结果并回收沙箱图片副本
+      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
       return;
     }
     promptAction.showToast({
-      message: recognized ? '已识别并加入笔记' : (ocr.success ? '未识别到文字，已加入待补充' : ocr.message),
+      message: recognized ? t("已识别并加入笔记") : (ocr.success ? t("未识别到文字，已加入待补充") : ocr.message),
       duration: 2400
     });
   }
@@ -703,7 +725,7 @@ export struct CapturePage {
       // 需要麦克风权限
       const granted = await DeviceService.ensureMicPermission(getContext(this));
       if (!granted) {
-        promptAction.showToast({ message: '未获得麦克风权限', duration: 2200 });
+        promptAction.showToast({ message: t("未获得麦克风权限"), duration: 2200 });
         return;
       }
       const session = new SpeechSession();
@@ -716,7 +738,7 @@ export struct CapturePage {
         promptAction.showToast({ message: message, duration: 2600 });
       });
       if (!ok) {
-        promptAction.showToast({ message: '当前设备不支持端侧语音识别，请用拍照或选图采集', duration: 2800 });
+        promptAction.showToast({ message: t("当前设备不支持端侧语音识别，请用拍照或选图采集"), duration: 2800 });
         return;
       }
       this.speech = session;
@@ -736,7 +758,7 @@ export struct CapturePage {
     this.voiceActive = false;
 
     if (text.trim().length === 0) {
-      promptAction.showToast({ message: '未识别到语音内容', duration: 2200 });
+      promptAction.showToast({ message: t("未识别到语音内容"), duration: 2200 });
       this.voiceText = '';
       return;
     }
@@ -744,34 +766,34 @@ export struct CapturePage {
       this.nextId('asr-'),
       text.trim(),
       NoteSource.AUDIO,
-      '语音 · 端侧识别',
+      t("语音 · 端侧识别"),
       0,
       0.92
     );
     this.commitNote(note);
     this.voiceText = '';
-    promptAction.showToast({ message: '语音已转写并加入笔记', duration: 2200 });
+    promptAction.showToast({ message: t("语音已转写并加入笔记"), duration: 2200 });
   }
 
   // ===== 采集 4：手动记录存疑点（随时标记"没听懂"） =====
   private addDoubtNote(): void {
     const text = this.doubtText.trim();
     if (text.length === 0) {
-      promptAction.showToast({ message: '请先写下没听懂的地方', duration: 1800 });
+      promptAction.showToast({ message: t("请先写下没听懂的地方"), duration: 1800 });
       return;
     }
     const note = new NoteItem(
       this.nextId('doubt-'),
       text,
       NoteSource.MANUAL,
-      '手动存疑',
+      t("手动存疑"),
       0,
       0.5
     );
     note.verify = VerifyState.DOUBT;
     this.commitNote(note);
     this.doubtText = '';
-    promptAction.showToast({ message: '已标记存疑，将在笔记中高亮', duration: 1800 });
+    promptAction.showToast({ message: t("已标记存疑，将在笔记中高亮"), duration: 1800 });
   }
 
   // 保存手写批注为图片笔记，并同步进入总资料库
@@ -784,9 +806,9 @@ export struct CapturePage {
     const timeText: string = formatTime(offset);
     const note = new NoteItem(
       noteId,
-      '手写笔记 ' + timeText,
+      t("手写笔记 ") + timeText,
       NoteSource.HANDWRITING,
-      '手写批注',
+      t("手写批注"),
       0,
       0.95
     );
@@ -796,8 +818,8 @@ export struct CapturePage {
     try {
       await MaterialStore.add({
         id: noteId,
-        title: '手写笔记 ' + timeText,
-        content: '手写批注',
+        title: t("手写笔记 ") + timeText,
+        content: t("手写批注"),
         course: session.course,
         scene: session.scene,
         lang: MaterialLang.ZH,
@@ -811,7 +833,7 @@ export struct CapturePage {
     } catch (error) {
       console.warn('[FlowNote] save handwriting to materials error: ' + JSON.stringify(error));
     }
-    promptAction.showToast({ message: '手写笔记已加入采集与资料库', duration: 1800 });
+    promptAction.showToast({ message: t("手写笔记已加入采集与资料库"), duration: 1800 });
   }
 
   // 最近 3 条采集（倒序），用于即时回显
@@ -847,8 +869,8 @@ export struct CapturePage {
       Column() {
         // 本节场景：原生风格分段切换
         Row() {
-          this.sceneSegment('课堂', StudyScene.IN_CLASS)
-          this.sceneSegment('课下', StudyScene.AFTER_CLASS)
+          this.sceneSegment(t("课堂"), StudyScene.IN_CLASS)
+          this.sceneSegment(t("课下"), StudyScene.AFTER_CLASS)
         }
         .width('100%')
         .padding(4)
@@ -858,10 +880,10 @@ export struct CapturePage {
 
         // 本节概览（含课堂时长，作为时间轴基准）
         Row() {
-          this.statItem('课堂时长', formatTime(this.elapsedMs), Theme.PRIMARY)
-          this.statItem('采集', this.currentSession().noteCount().toString(), Theme.TEXT)
-          this.statItem('待确认', this.pendingCount().toString(), Theme.WARNING)
-          this.statItem('图片', this.imageCount().toString(), Theme.ACCENT)
+          this.statItem(t("距创建"), this.elapsedText(), Theme.PRIMARY, 40)
+          this.statItem(t("采集"), this.currentSession().noteCount().toString(), Theme.TEXT, 20)
+          this.statItem(t("待确认"), this.pendingCount().toString(), Theme.WARNING, 20)
+          this.statItem(t("图片"), this.imageCount().toString(), Theme.ACCENT, 20)
         }
         .width('100%')
         .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
@@ -882,7 +904,7 @@ export struct CapturePage {
                 .fontSize(20)
                 .fontColor([Theme.ON_PRIMARY])
             }
-            Text(this.busy ? this.busyText : '拍照识别')
+            Text(this.busy ? this.busyText : t("拍照识别"))
               .fontSize(Theme.FS_H2)
               .fontWeight(FontWeight.Medium)
               .fontColor(Theme.ON_PRIMARY)
@@ -899,11 +921,11 @@ export struct CapturePage {
         .margin({ bottom: Theme.SP_SM })
 
         Row() {
-          this.actionTile(0, '相册选图', $r('sys.symbol.picture'), false, !this.busy && !this.voiceActive)
+          this.actionTile(0, t("相册选图"), $r('sys.symbol.picture'), false, !this.busy && !this.voiceActive)
           Blank().width(Theme.SP_SM)
-          this.actionTile(1, this.voiceActive ? '结束语音' : '语音转写', $r('sys.symbol.mic'), this.voiceActive, !this.busy)
+          this.actionTile(1, this.voiceActive ? t("结束语音") : t("语音转写"), $r('sys.symbol.mic'), this.voiceActive, !this.busy)
           Blank().width(Theme.SP_SM)
-          this.actionTile(2, '手写批注', $r('sys.symbol.pencil_tip'), false, !this.busy && !this.voiceActive)
+          this.actionTile(2, t("手写批注"), $r('sys.symbol.pencil_tip'), false, !this.busy && !this.voiceActive)
         }
         .width('100%')
         .margin({ bottom: Theme.SP_MD })
@@ -911,7 +933,7 @@ export struct CapturePage {
         if (this.voiceActive) {
           Row() {
             LoadingProgress().width(16).height(16).color(Theme.ACCENT)
-            Text(this.voiceText.length > 0 ? this.voiceText : '正在聆听…')
+            Text(this.voiceText.length > 0 ? this.voiceText : t("正在聆听…"))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT)
               .layoutWeight(1)
@@ -938,7 +960,7 @@ export struct CapturePage {
         // 采集后翻译（可选，走云端大模型）
         Column() {
           Row() {
-            Text('采集后翻译')
+            Text(t("采集后翻译"))
               .fontSize(Theme.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(Theme.TEXT)
@@ -949,9 +971,9 @@ export struct CapturePage {
           .width('100%')
           if (this.translateEnabled) {
             Row() {
-              this.langPill('中→英', 'en')
+              this.langPill(t("中→英"), 'en')
               Blank().width(8)
-              this.langPill('英→中', 'zh')
+              this.langPill(t("英→中"), 'zh')
             }
             .width('100%')
             .margin({ top: Theme.SP_MD })
@@ -967,7 +989,7 @@ export struct CapturePage {
         if (this.currentSession().scene === StudyScene.AFTER_CLASS) {
           Column() {
             Row() {
-              Text('课下导入')
+              Text(t("课下导入"))
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
@@ -978,10 +1000,13 @@ export struct CapturePage {
                   .fontColor(Theme.PRIMARY)
               }
               if (this.importBusy && this.offlineTranscribing) {
-                Text('取消转写')
+                Button(t("取消转写"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.DANGER)
-                  .padding({ left: 10, right: 2, top: 4, bottom: 4 })
+                  .height(26)
+                  .padding({ left: 10, right: 10 })
+                  .backgroundColor(Theme.DANGER_LIGHT)
+                  .borderRadius(Theme.RADIUS_SM)
                   .onClick(() => { this.offlineCancel = true; })
               }
             }
@@ -989,7 +1014,7 @@ export struct CapturePage {
             .margin({ bottom: Theme.SP_MD })
 
             Row() {
-              Button('导入文档')
+              Button(t("导入文档"))
                 .fontSize(Theme.FS_SMALL)
                 .layoutWeight(1)
                 .height(40)
@@ -999,7 +1024,7 @@ export struct CapturePage {
                 .enabled(!this.importBusy && !this.busy && !this.voiceActive)
                 .onClick(() => { this.importDocument(); })
               Blank().width(10)
-              Button('导入音视频')
+              Button(t("导入音视频"))
                 .fontSize(Theme.FS_SMALL)
                 .layoutWeight(1)
                 .height(40)
@@ -1036,12 +1061,12 @@ export struct CapturePage {
         // 存疑点：随时记下没听懂的地方
         Column() {
           Row() {
-            Text('记下没听懂的点')
+            Text(t("记下没听懂的点"))
               .fontSize(Theme.FS_BODY)
               .fontWeight(FontWeight.Medium)
               .fontColor(Theme.TEXT)
             Blank()
-            Text(this.pendingCount().toString() + ' 条待确认')
+            Text(this.pendingCount().toString() + t(" 条待确认"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.WARNING)
           }
@@ -1049,14 +1074,14 @@ export struct CapturePage {
           .margin({ bottom: Theme.SP_MD })
 
           Row() {
-            TextInput({ placeholder: '例如：为什么这里要取极限？', text: this.doubtText })
+            TextInput({ placeholder: t("例如：为什么这里要取极限？"), text: this.doubtText })
               .layoutWeight(1)
               .height(40)
               .fontSize(Theme.FS_SMALL)
               .backgroundColor(Theme.INPUT_BG)
               .borderRadius(Theme.RADIUS_MD)
               .onChange((value: string) => { this.doubtText = value; })
-            Button('标记存疑')
+            Button(t("标记存疑"))
               .fontSize(Theme.FS_SMALL)
               .height(40)
               .fontColor(Theme.ON_PRIMARY)
@@ -1077,15 +1102,18 @@ export struct CapturePage {
         if (this.currentSession().noteCount() > 0) {
           Column() {
             Row() {
-              Text('最近采集')
+              Text(t("最近采集"))
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
                 .layoutWeight(1)
-              Text('全部 →')
+              Button(t("全部 →"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.PRIMARY)
-                .padding({ top: 4, bottom: 4 })
+                .backgroundColor(Theme.PRIMARY_LIGHT)
+                .height(28)
+                .padding({ left: 10, right: 10 })
+                .borderRadius(Theme.RADIUS_SM)
                 .onClick(() => { if (this.onGoNotes) { this.onGoNotes(); } })
             }
             .width('100%')
@@ -1127,6 +1155,7 @@ export struct CapturePage {
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
@@ -1158,18 +1187,18 @@ export struct CapturePage {
     StorageService.saveSessions(this.sessions);
     // 场景变化会影响画像的场景维度，刷新快照
     ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: '本节已标记为：' + SceneUtil.label(scene), duration: 1600 });
+    promptAction.showToast({ message: t("本节已标记为：") + SceneUtil.label(scene), duration: 1600 });
   }
 
   @Builder
   sceneSegment(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_SMALL)
       .fontWeight(this.currentSession().scene === value ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.currentSession().scene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
-      .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .height(36)
+      .padding(0)
       .backgroundColor(this.currentSession().scene === value ? Theme.PRIMARY : Color.Transparent)
       .borderRadius(Theme.RADIUS_SM)
       .animation({ duration: 220, curve: Curve.EaseOut })
@@ -1178,13 +1207,13 @@ export struct CapturePage {
 
   @Builder
   langPill(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_SMALL)
       .fontColor(this.targetLang === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.targetLang === value ? Theme.PRIMARY : Theme.BG)
-      .textAlign(TextAlign.Center)
       .height(32)
       .layoutWeight(1)
+      .padding(0)
       .borderRadius(Theme.RADIUS_SM)
       .animation({ duration: 200, curve: Curve.EaseOut })
       .onClick(() => { this.targetLang = value; })
@@ -1193,19 +1222,24 @@ export struct CapturePage {
   // 快捷采集入口：0 相册选图 / 1 语音转写 / 2 手写批注
   @Builder
   actionTile(index: number, label: string, icon: Resource, active: boolean, enabled: boolean) {
-    Column() {
-      SymbolGlyph(icon)
-        .fontSize(24)
-        .fontColor([active ? Theme.ON_PRIMARY : Theme.PRIMARY])
-      Text(label)
-        .fontSize(Theme.FS_SMALL)
-        .fontColor(active ? Theme.ON_PRIMARY : Theme.TEXT)
-        .margin({ top: 8 })
+    Button() {
+      Column() {
+        SymbolGlyph(icon)
+          .fontSize(24)
+          .fontColor([active ? Theme.ON_PRIMARY : Theme.PRIMARY])
+        Text(label)
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(active ? Theme.ON_PRIMARY : Theme.TEXT)
+          .margin({ top: 8 })
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
     }
     .layoutWeight(1)
     .height(76)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+    .padding(0)
     .backgroundColor(active ? Theme.DANGER : Theme.CARD)
     .borderRadius(Theme.RADIUS_MD)
     .opacity(enabled ? 1 : 0.45)
@@ -1234,7 +1268,7 @@ export struct CapturePage {
   }
 
   @Builder
-  statItem(label: string, value: string, color: ResourceColor) {
+  statItem(label: string, value: string, color: ResourceColor, weight: number) {
     Column() {
       Text(value)
         .fontSize(20)
@@ -1245,6 +1279,6 @@ export struct CapturePage {
         .fontColor(Theme.TEXT_SECONDARY)
         .margin({ top: 4 })
     }
-    .layoutWeight(1)
+    .layoutWeight(weight)
   }
 }

@@ -24,6 +24,7 @@ import { NlpService, NlpAnalysis } from './NlpService';
 import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
 import { MaterialStore } from './MaterialStore';
 import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
+import { t } from './I18nService';
 
 // 单条疑点建议
 export interface DoubtItem {
@@ -96,11 +97,11 @@ export class DoubtDiscoveryService {
 
     const canCloud: boolean = LLMConfigService.isFeatureEnabled(config, 'doubtDiscovery');
     if (!canCloud) {
-      let reason: string = '疑点发现的云端调用已在详细功能设置中关闭';
+      let reason: string = t('疑点发现的云端调用已在详细功能设置中关闭');
       if (!config.enabled) {
-        reason = '云端大模型已关闭';
+        reason = t('云端大模型已关闭');
       } else if (!LLMConfigService.ready(config)) {
-        reason = '云端配置不完整';
+        reason = t('云端配置不完整');
       }
       return await DoubtDiscoveryService.localFallback(note, sessions, profile, bundle, reason);
     }
@@ -121,11 +122,11 @@ export class DoubtDiscoveryService {
     return {
       ok: true,
       items: items,
-      source: '云端生成',
+      source: t('云端生成'),
       citation: bundle.citation,
       usedDimensions: bundle.usedDimensions,
       degraded: false,
-      error: items.length === 0 ? '模型未发现可定位到原文的疑点' : ''
+      error: items.length === 0 ? t('模型未发现可定位到原文的疑点') : ''
     };
   }
 
@@ -173,7 +174,7 @@ export class DoubtDiscoveryService {
         quote: quote,
         reason: reason,
         dimension: dim,
-        suggestion: suggestion.length > 0 ? suggestion : '回到来源位置核对，或请老师同学确认。',
+        suggestion: suggestion.length > 0 ? suggestion : t('回到来源位置核对，或请老师同学确认。'),
         accepted: false,
         adopted: false
       });
@@ -350,16 +351,15 @@ export class DoubtDiscoveryService {
     let noteLevelScore: number = 0;
     if (lowConfidence) {
       noteLevelScore += 0.5;
-      noteLevelReasons.push('识别置信度 ' + note.confidencePercent().toString() +
-        '% 低于 75%（+0.50）');
+      noteLevelReasons.push(t('识别置信度 {0}% 低于 75%（+0.50）', note.confidencePercent().toString()));
     }
     if (doubtMarked) {
       noteLevelScore += 0.45;
-      noteLevelReasons.push('该条已标记为存疑/待确认（+0.45）');
+      noteLevelReasons.push(t('该条已标记为存疑/待确认（+0.45）'));
     }
     if (corrected) {
       noteLevelScore += 0.15;
-      noteLevelReasons.push('该条存在人工修正留痕（+0.15）');
+      noteLevelReasons.push(t('该条存在人工修正留痕（+0.15）'));
     }
 
     let bestSpanIndex: number = -1;
@@ -376,17 +376,17 @@ export class DoubtDiscoveryService {
       const qHits: string[] = DoubtDiscoveryService.containsAny(span.text, QUESTION_WORDS);
       if (qHits.length > 0) {
         score += 0.45;
-        reasons.push('疑问词「' + qHits[0] + '」（+0.45）');
+        reasons.push(t('疑问词「{0}」（+0.45）', qHits[0]));
       }
       const cHits: string[] = DoubtDiscoveryService.containsAny(span.text, CONTRAST_WORDS);
       if (cHits.length > 0) {
         score += 0.35;
-        reasons.push('转折/提示词「' + cHits[0] + '」（+0.35）');
+        reasons.push(t('转折/提示词「{0}」（+0.35）', cHits[0]));
       }
       const uHits: string[] = DoubtDiscoveryService.containsAny(span.text, UNCERTAIN_WORDS);
       if (uHits.length > 0) {
         score += 0.30;
-        reasons.push('不确定表述「' + uHits[0] + '」（+0.30）');
+        reasons.push(t('不确定表述「{0}」（+0.30）', uHits[0]));
       }
       // 术语信号：textProcessing 抽出但已确认库频次低 / 本条未确认
       for (const term of terms) {
@@ -396,9 +396,9 @@ export class DoubtDiscoveryService {
         const freq: number = termFreq[term] !== undefined ? termFreq[term] : 0;
         if (!noteConfirmed || freq <= 1) {
           let add: number = 0.30;
-          let why: string = '术语「' + term + '」在已确认库出现 ' + freq.toString() + ' 次';
+          let why: string = t('术语「{0}」在已确认库出现 {1} 次', term, freq.toString());
           if (!noteConfirmed) {
-            why = why + '且本条尚未确认入库';
+            why = why + t('且本条尚未确认入库');
             add += 0.10;
           }
           score += add;
@@ -413,14 +413,14 @@ export class DoubtDiscoveryService {
           continue;
         }
         let add: number = 0.30;
-        let why: string = '关联知识点「' + wt.term + '」';
+        let why: string = t('关联知识点「{0}」', wt.term);
         if (wt.lapses > 0) {
-          why = why + '复习遗忘 ' + wt.lapses.toString() + ' 次';
+          why = why + t('复习遗忘 {0} 次', wt.lapses.toString());
           if (wt.lapses > 1) {
             add += 0.10;
           }
         } else {
-          why = why + '难度因子低于 2.2';
+          why = why + t('难度因子低于 2.2');
         }
         score += add;
         reasons.push(why + '（+' + add.toFixed(2) + '）');
@@ -516,18 +516,18 @@ export class DoubtDiscoveryService {
       } else if (c.hasTerm) {
         dim = ProfileDim.TERM;
       }
-      let suggestion: string = '回到原文标注位置，结合教材/回放录音逐句核对。';
+      let suggestion: string = t('回到原文标注位置，结合教材/回放录音逐句核对。');
       if (c.hasWeak) {
-        suggestion = '该知识点在复习中反复遗忘，建议回看原文后重做对应复习卡。';
+        suggestion = t('该知识点在复习中反复遗忘，建议回看原文后重做对应复习卡。');
       } else if (c.hasTerm) {
-        suggestion = '核对术语写法与含义，确认无误后再入库，避免错误进入画像。';
+        suggestion = t('核对术语写法与含义，确认无误后再入库，避免错误进入画像。');
       }
       items.push({
         id: 'local-' + Date.now().toString() + '-' + index.toString(),
         noteId: note.id,
         quote: c.quote,
-        reason: '命中信号：' + c.reasons.join('；') + '；综合得分 ' +
-          c.score.toFixed(2) + '（端侧规则与学习统计）',
+        reason: t('命中信号：') + c.reasons.join(t('；')) + t('；综合得分 ') +
+          c.score.toFixed(2) + t('（端侧规则与学习统计）'),
         dimension: dim,
         suggestion: suggestion,
         accepted: false,
@@ -545,12 +545,12 @@ export class DoubtDiscoveryService {
     return {
       ok: true,
       items: items,
-      source: '端侧规则与学习统计',
+      source: t('端侧规则与学习统计'),
       citation: PromptBuilder.citation(localDims),
       usedDimensions: localDims,
       degraded: true,
-      error: '云端未参与：' + reason + '。以下为端侧多信号加权结果（非 AI 语义推断），' +
-        (items.length === 0 ? '未命中可定位的疑点信号。' : '请核对后逐条采纳或忽略。')
+      error: t('云端未参与：') + reason + t('。以下为端侧多信号加权结果（非 AI 语义推断），') +
+        (items.length === 0 ? t('未命中可定位的疑点信号。') : t('请核对后逐条采纳或忽略。'))
     };
   }
 
@@ -572,7 +572,7 @@ export class DoubtDiscoveryService {
             await MaterialStore.remove(note.id);
           }
           note.verify = VerifyState.DOUBT;
-          const line: string = '【AI 疑点 · 用户采纳】"' + item.quote + '" → ' + item.reason;
+          const line: string = t('【AI 疑点 · 用户采纳】') + '"' + item.quote + '" → ' + item.reason;
           note.editHistory = note.editHistory.length > 0
             ? note.editHistory + '\n' + line : line;
           return true;

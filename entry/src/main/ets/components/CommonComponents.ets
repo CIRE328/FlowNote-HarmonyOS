@@ -1,12 +1,14 @@
 // CommonComponents.ets
 // 复用型 UI 组件：状态标签、笔记卡片。
 
+import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { NoteItem, VerifyState, MediaType, NoteSource } from '../model/DataModels';
 
 // 校验状态标签：已核对/已修正/待确认/未核对
 @Component
 export struct VerifyTag {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @Prop state: VerifyState;
 
   build() {
@@ -15,20 +17,21 @@ export struct VerifyTag {
       .fontColor(this.color())
       .backgroundColor(this.bg())
       .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+      .opacity(this.language.length >= 0 ? 1 : 1)
       .borderRadius(Theme.RADIUS_SM)
   }
 
   private label(): string {
     if (this.state === VerifyState.CONFIRMED) {
-      return '已核对';
+      return t("已核对");
     }
     if (this.state === VerifyState.CORRECTED) {
-      return '已修正';
+      return t("已修正");
     }
     if (this.state === VerifyState.DOUBT) {
-      return '待确认';
+      return t("待确认");
     }
-    return '未核对';
+    return t("未核对");
   }
 
   private color(): ResourceColor {
@@ -55,19 +58,23 @@ export struct VerifyTag {
 // 单个笔记卡片：展示正文、时间码、来源标注、置信度、术语标签、校验状态、修正历史
 @Component
 export struct NoteCard {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   // 使用 @ObjectLink 观察 NoteItem 的属性变化（确认/修正后原地更新状态能即时刷新）
   @ObjectLink note: NoteItem;
   @Prop index: number;
   @Prop inDb: boolean = false;         // 是否已进入「已确认记录数据库」
-  @Prop sceneLabel: string = '课堂';   // 需求 4：课堂 / 课下
+  @Prop sceneLabel: string = t("课堂");   // 需求 4：课堂 / 课下
   onConfirm?: () => void;
   onCorrect?: () => void;
   onRevoke?: () => void;      // 撤销入库（用户可控）
   onOpenImage?: () => void;   // 点击图片查看大图
   onSpeak?: () => void;       // 朗读这条笔记（TTS）
+  onPlayAudio?: () => void;   // 播放笔记附带的音频文件
   onDoubt?: () => void;       // 结合画像主动发现疑难点（云端生成）
   onDelete?: () => void;      // 删除这条笔记
   @State showHistory: boolean = false;
+  // 图片文件失效（如跨设备接力后未随包迁移）时显示占位，而不是空白
+  @State imageError: boolean = false;
 
   // 已入库状态同时参考笔记自身状态（@ObjectLink 可响应确认/修正/撤销的即时变化）
   private isInDb(): boolean {
@@ -102,42 +109,94 @@ export struct NoteCard {
       .alignItems(VerticalAlign.Center)
       .margin({ bottom: Theme.SP_SM })
 
-      // 真实素材展示：图片缩略图（可点击查看）/ 语音朗读入口
+      // 真实素材展示：图片缩略图（可点击查看）/ 音频播放与朗读
       if (this.note.mediaType === MediaType.IMAGE && this.note.mediaUri.length > 0) {
-        Stack({ alignContent: Alignment.BottomEnd }) {
-          Image(this.note.mediaUri)
-            .width('100%')
-            .height(150)
-            .objectFit(ImageFit.Cover)
-            .borderRadius(Theme.RADIUS_MD)
-          Text('点击查看')
-            .fontSize(Theme.FS_TINY)
-            .fontColor(Color.White)
-            .backgroundColor(Theme.MASK)
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(Theme.RADIUS_SM)
-            .margin({ right: 6, bottom: 6 })
+        if (this.imageError) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(14)
+              .fontColor([Theme.TEXT_HINT])
+            Text(t("图片文件缺失或未随接力迁移，已无法预览"))
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Theme.TEXT_HINT)
+              .margin({ left: 6 })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding(Theme.SP_SM)
+          .backgroundColor(Theme.BG)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_SM })
+        } else {
+          Stack({ alignContent: Alignment.BottomEnd }) {
+            Image(this.note.mediaUri)
+              .width('100%')
+              .height(150)
+              .objectFit(ImageFit.Cover)
+              .borderRadius(Theme.RADIUS_MD)
+              .onError(() => { this.imageError = true; })
+            Text(t("点击查看"))
+              .fontSize(Theme.FS_TINY)
+              .fontColor(Color.White)
+              .backgroundColor(Theme.MASK)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(Theme.RADIUS_SM)
+              .margin({ right: 6, bottom: 6 })
+          }
+          .width('100%')
+          .borderRadius(Theme.RADIUS_MD)
+          .onClick(() => { if (this.onOpenImage) { this.onOpenImage(); } })
+          .margin({ bottom: Theme.SP_SM })
         }
-        .width('100%')
-        .borderRadius(Theme.RADIUS_MD)
-        .onClick(() => { if (this.onOpenImage) { this.onOpenImage(); } })
-        .margin({ bottom: Theme.SP_SM })
       }
       if (this.note.mediaType === MediaType.AUDIO && this.note.mediaUri.length > 0) {
         Row() {
-          Text('音频')
+          Text(t("音频"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.ON_PRIMARY)
             .backgroundColor(Theme.ACCENT)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .borderRadius(Theme.RADIUS_SM)
-          Text('▶ 朗读这条')
+          Button(t("▶ 播放音频"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.PRIMARY)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .height(26)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
             .margin({ left: 8 })
+            .onClick(() => { if (this.onPlayAudio) { this.onPlayAudio(); } })
+          Button(t("朗读文字"))
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.ACCENT)
+            .backgroundColor(Theme.ACCENT_LIGHT)
+            .height(26)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
+            .margin({ left: 6 })
             .onClick(() => { if (this.onSpeak) { this.onSpeak(); } })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ bottom: Theme.SP_SM })
+      }
+      if (this.note.mediaType === MediaType.VIDEO && this.note.mediaUri.length > 0) {
+        Row() {
+          Text(t("视频"))
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.ON_PRIMARY)
+            .backgroundColor(Theme.ACCENT)
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .borderRadius(Theme.RADIUS_SM)
+          Text(t("视频文件已保存在本机，当前版本暂不支持在笔记内播放"))
+            .fontSize(Theme.FS_TINY)
+            .fontColor(Theme.TEXT_HINT)
+            .layoutWeight(1)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
         .margin({ bottom: Theme.SP_SM })
       }
 
@@ -146,12 +205,12 @@ export struct NoteCard {
         this.note.originalText !== this.note.text) {
         Column() {
           Row() {
-            Text('原文 · 译文对照阅读')
+            Text(t("原文 · 译文对照阅读"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.PRIMARY)
               .fontWeight(FontWeight.Bold)
             Blank()
-            Text('云端翻译 · 待核对')
+            Text(t("云端翻译 · 待核对"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.WARNING)
           }
@@ -160,7 +219,7 @@ export struct NoteCard {
 
           Row() {
             Column() {
-              Text('原文')
+              Text(t("原文"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
               Text(this.note.originalText)
@@ -178,7 +237,7 @@ export struct NoteCard {
             Blank().width(8)
 
             Column() {
-              Text('译文')
+              Text(t("译文"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
               Text(this.note.text)
@@ -224,13 +283,13 @@ export struct NoteCard {
       }
 
       Row() {
-        Text(`来源：${this.note.sourceRef}`)
+        Text(t("来源：") + this.note.sourceRef)
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`置信度 ${this.note.confidencePercent()}%`)
+        Text(t("置信度 ") + this.note.confidencePercent().toString() + '%')
           .fontSize(Theme.FS_TINY)
           .fontColor(this.note.confidence >= 0.75 ? Theme.SUCCESS : Theme.WARNING)
           .margin({ left: 8 })
@@ -241,17 +300,22 @@ export struct NoteCard {
       // 修正留痕
       if (this.note.hasHistory()) {
         Row() {
-          Text(`已修正 ${this.note.historyLines().length} 次`)
+          Text(t("已修正") + ' ' + this.note.historyLines().length.toString() + ' ' + t("次"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.SUCCESS)
-          Text(this.showHistory ? '收起' : '查看')
+            .layoutWeight(1)
+          Button(this.showHistory ? t("收起") : t("查看"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.PRIMARY)
-            .margin({ left: 6 })
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .height(26)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
+            .onClick(() => { this.showHistory = !this.showHistory; })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
         .margin({ top: 6 })
-        .onClick(() => { this.showHistory = !this.showHistory; })
 
         if (this.showHistory) {
           Column() {
@@ -273,7 +337,7 @@ export struct NoteCard {
 
       // 需求 5：每条记录都保留「确认无误 / 我要修正」
       Row() {
-        Button(this.isInDb() ? '已入库' : '确认无误并入库')
+        Button(this.isInDb() ? t("已入库") : t("确认无误并入库"))
           .fontSize(Theme.FS_SMALL)
           .height(34)
           .layoutWeight(1)
@@ -282,7 +346,7 @@ export struct NoteCard {
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { if (this.onConfirm) { this.onConfirm(); } })
         Blank().width(8)
-        Button('我要修正')
+        Button(t("我要修正"))
           .fontSize(Theme.FS_SMALL)
           .height(34)
           .layoutWeight(1)
@@ -296,21 +360,26 @@ export struct NoteCard {
 
       if (this.isInDb()) {
         Row() {
-          Text('✓ 已入库 · 参与画像')
+          Text(t("✓ 已入库 · 参与画像"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.SUCCESS)
             .layoutWeight(1)
-          Text('撤销入库')
+          Button(t("撤销入库"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.PRIMARY)
+            .backgroundColor(Theme.PRIMARY_LIGHT)
+            .height(26)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(Theme.RADIUS_SM)
             .onClick(() => { if (this.onRevoke) { this.onRevoke(); } })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
         .margin({ top: Theme.SP_SM })
       }
 
       // AI 主动发现疑难点：结合用户画像，由云端生成、用户确认
-      Button('结合画像找疑点')
+      Button(t("结合画像找疑点"))
         .fontSize(Theme.FS_SMALL)
         .height(34)
         .width('100%')
@@ -322,7 +391,7 @@ export struct NoteCard {
 
       // 删除这条笔记（已入库时不可删除，需先撤销入库）
       if (!this.isInDb()) {
-        Button('删除笔记')
+        Button(t("删除笔记"))
           .fontSize(Theme.FS_SMALL)
           .height(34)
           .width('100%')
@@ -333,6 +402,7 @@ export struct NoteCard {
           .margin({ top: Theme.SP_SM })
       }
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .padding(Theme.SP_LG)
     .backgroundColor(Theme.CARD)

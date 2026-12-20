@@ -18,9 +18,11 @@
 //
 // 【可用性】端侧模型依赖真机；模拟器可能不支持，调用失败时返回失败态由 UI 提示。
 
+import { t } from './I18nService';
 import { textRecognition } from '@kit.CoreVisionKit';
 import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { image } from '@kit.ImageKit';
+import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
@@ -87,11 +89,11 @@ export class AICapabilityService {
       return {
         success: true,
         text: text,
-        message: directionDetection && text.trim().length > 0 ? '识别成功（已开启方向检测）' : '识别成功'
+        message: directionDetection && text.trim().length > 0 ? t("识别成功（已开启方向检测）") : t("识别成功")
       };
     } catch (error) {
       const e: BusinessError = error as BusinessError;
-      return { success: false, text: '', message: '端侧 OCR 不可用：' + e.message };
+      return { success: false, text: '', message: t("端侧 OCR 不可用：") + e.message };
     }
   }
 
@@ -134,7 +136,7 @@ export class AICapabilityService {
       return await AICapabilityService.recognizePixelMap(pixelMap, directionDetection);
     } catch (error) {
       const e = error as BusinessError;
-      return { success: false, text: '', message: '端侧 OCR 不可用：' + e.message };
+      return { success: false, text: '', message: t("端侧 OCR 不可用：") + e.message };
     } finally {
       if (pixelMap !== null) {
         try { await pixelMap.release(); } catch (e) { /* 忽略释放异常 */ }
@@ -181,7 +183,7 @@ interface SliceResult {
   error: string;
 }
 
-const OFFLINE_SOURCE: string = '导入音频 · 端侧离线转写';
+const OFFLINE_SOURCE: string = t("导入音频 · 端侧离线转写");
 const OFFLINE_SAMPLE_RATE: number = 16000;
 const OFFLINE_SLICE_SECONDS: number = 56;
 const OFFLINE_SLICE_BYTES: number = OFFLINE_SLICE_SECONDS * OFFLINE_SAMPLE_RATE * 2;
@@ -335,7 +337,7 @@ export class OfflineAudioTranscriber {
       const e = error as BusinessError;
       return {
         text: '', cancelled: false,
-        error: '端侧离线语音引擎不可用（模拟器可能不支持）：' + (e.message !== undefined ? e.message : e.code.toString())
+        error: t("端侧离线语音引擎不可用（模拟器可能不支持）：") + (e.message !== undefined ? e.message : e.code.toString())
       };
     }
     const activeEngine: speechRecognizer.SpeechRecognitionEngine = engine;
@@ -376,7 +378,7 @@ export class OfflineAudioTranscriber {
           finish({ text: finals.length > 0 ? finals : partial, cancelled: false, error: '' });
         },
         onError: (sid: string, errorCode: number, errorMessage: string): void => {
-          finish({ text: '', cancelled: false, error: '识别错误（' + errorCode.toString() + '）：' + errorMessage });
+          finish({ text: '', cancelled: false, error: t("识别错误（") + errorCode.toString() + '）：' + errorMessage });
         }
       };
       activeEngine.setListener(listener);
@@ -394,7 +396,7 @@ export class OfflineAudioTranscriber {
         activeEngine.startListening(startParams);
       } catch (error) {
         const e = error as BusinessError;
-        finish({ text: '', cancelled: false, error: '启动端侧识别失败：' + (e.message !== undefined ? e.message : e.code.toString()) });
+        finish({ text: '', cancelled: false, error: t("启动端侧识别失败：") + (e.message !== undefined ? e.message : e.code.toString()) });
         return;
       }
 
@@ -424,7 +426,7 @@ export class OfflineAudioTranscriber {
             activeEngine.writeAudio(sessionId, chunk);
           } catch (error) {
             const e = error as BusinessError;
-            finish({ text: '', cancelled: false, error: '音频喂流失败：' + (e.message !== undefined ? e.message : e.code.toString()) });
+            finish({ text: '', cancelled: false, error: t("音频喂流失败：") + (e.message !== undefined ? e.message : e.code.toString()) });
             return;
           }
           await OfflineAudioTranscriber.sleep(WRITE_INTERVAL_MS);
@@ -441,7 +443,7 @@ export class OfflineAudioTranscriber {
           activeEngine.finish(sessionId);
         } catch (error) {
           const e = error as BusinessError;
-          finish({ text: '', cancelled: false, error: '结束识别失败：' + (e.message !== undefined ? e.message : e.code.toString()) });
+          finish({ text: '', cancelled: false, error: t("结束识别失败：") + (e.message !== undefined ? e.message : e.code.toString()) });
           return;
         }
         if (!settled) {
@@ -449,7 +451,7 @@ export class OfflineAudioTranscriber {
             finish({
               text: finals.length > 0 ? finals : partial,
               cancelled: false,
-              error: finals.length > 0 || partial.length > 0 ? '' : '识别超时且未返回文本'
+              error: finals.length > 0 || partial.length > 0 ? '' : t("识别超时且未返回文本")
             });
           }, 8000);
         }
@@ -474,25 +476,25 @@ export class OfflineAudioTranscriber {
       slices: 0, durationMs: 0, cancelled: false
     };
     if (!canIUse('SystemCapability.AI.SpeechRecognizer')) {
-      base.error = '当前设备/模拟器不支持端侧离线语音识别，请改用真机或开启云端转写';
+      base.error = t("当前设备/模拟器不支持端侧离线语音识别，请改用真机或开启云端转写");
       base.durationMs = Date.now() - started;
       return base;
     }
     const bytes: Uint8Array | null = OfflineAudioTranscriber.readFileBytes(path);
     if (bytes === null) {
-      base.error = '读取音频文件失败或文件过大';
+      base.error = t("读取音频文件失败或文件过大");
       base.durationMs = Date.now() - started;
       return base;
     }
     const parsed: Pcm16Data | null = OfflineAudioTranscriber.parseWav(bytes);
     if (parsed === null) {
-      base.error = '端侧离线转写目前仅直接支持 PCM 16-bit WAV；mp3/m4a 等格式请先转为 WAV，或开启云端转写';
+      base.error = t("端侧离线转写目前仅直接支持 PCM 16-bit WAV；mp3/m4a 等格式请先转为 WAV，或开启云端转写");
       base.durationMs = Date.now() - started;
       return base;
     }
     const pcm: Uint8Array = OfflineAudioTranscriber.toPcm16kMono(parsed);
     if (pcm.length < 2) {
-      base.error = '音频无有效 PCM 数据';
+      base.error = t("音频无有效 PCM 数据");
       base.durationMs = Date.now() - started;
       return base;
     }
@@ -507,7 +509,7 @@ export class OfflineAudioTranscriber {
     for (let s = 0; s < totalSlices; s++) {
       if (isCancelled()) {
         base.cancelled = true;
-        base.error = '已取消转写';
+        base.error = t("已取消转写");
         base.durationMs = Date.now() - started;
         return base;
       }
@@ -517,7 +519,7 @@ export class OfflineAudioTranscriber {
       const r: SliceResult = await OfflineAudioTranscriber.recognizeSlice(piece, s, isCancelled);
       if (r.cancelled) {
         base.cancelled = true;
-        base.error = '已取消转写';
+        base.error = t("已取消转写");
         base.slices = s;
         base.durationMs = Date.now() - started;
         return base;
@@ -540,7 +542,7 @@ export class OfflineAudioTranscriber {
     base.slices = totalSlices;
     base.durationMs = Date.now() - started;
     if (!base.ok) {
-      base.error = '端侧离线识别未返回文本（可能为纯静音或引擎未就绪）';
+      base.error = t("端侧离线识别未返回文本（可能为纯静音或引擎未就绪）");
     }
     return base;
   }
@@ -687,7 +689,7 @@ export class SpeechSession {
     const ok: boolean = this.startNewSession(engine);
     this.rotating = false;
     if (!ok) {
-      this.notifyError('语音识别自动续接失败，请重新开始录音');
+      this.notifyError(t("语音识别自动续接失败，请重新开始录音"));
       return;
     }
     this.scheduleRotate();
@@ -742,7 +744,7 @@ export class SpeechSession {
           if (this.stopping) {
             return;
           }
-          this.notifyError('语音识别出错（' + errorCode.toString() + '）：' + errorMessage);
+          this.notifyError(t("语音识别出错（") + errorCode.toString() + '）：' + errorMessage);
         }
       };
       engine.setListener(listener);
@@ -895,7 +897,7 @@ export class TtsReader {
           console.warn(`[FlowNote] TTS error: ${errorCode}, ${errorMessage}`);
           if (requestId === this.currentRequestId) {
             this.resolvePending(TtsState.ERROR,
-              '语音朗读出错（' + errorCode.toString() + '）：' + errorMessage);
+              t("语音朗读出错（") + errorCode.toString() + '）：' + errorMessage);
           }
         }
       };
@@ -968,14 +970,14 @@ export class TtsReader {
         resolve(outcome);
       };
       this.pendingTimer = setTimeout(() => {
-        this.resolvePending(TtsState.ERROR, '语音朗读超时');
+        this.resolvePending(TtsState.ERROR, t("语音朗读超时"));
       }, TTS_CHUNK_TIMEOUT_MS);
       try {
         engine.speak(text, { requestId: requestId });
       } catch (error) {
         const e = error as BusinessError;
         this.resolvePending(TtsState.ERROR,
-          '语音朗读启动失败：' + (e.message !== undefined ? e.message : e.code.toString()));
+          t("语音朗读启动失败：") + (e.message !== undefined ? e.message : e.code.toString()));
       }
     });
   }
@@ -1029,7 +1031,7 @@ export class TtsReader {
     this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
     if (engine === null) {
-      this.emit(TtsState.ERROR, '当前设备不支持端侧语音朗读');
+      this.emit(TtsState.ERROR, t("当前设备不支持端侧语音朗读"));
       return false;
     }
     const chunks: string[] = TtsReader.splitChunks(text);
@@ -1057,7 +1059,7 @@ export class TtsReader {
     this.stateListener = onState !== undefined ? onState : null;
     const engine = await this.ensureEngine();
     if (engine === null) {
-      this.emit(TtsState.ERROR, '当前设备不支持端侧语音朗读');
+      this.emit(TtsState.ERROR, t("当前设备不支持端侧语音朗读"));
       return false;
     }
     const chunks: string[] = TtsReader.splitChunks(text);
@@ -1108,6 +1110,130 @@ export class TtsReader {
         // 忽略释放异常
       }
       this.engine = null;
+    }
+  }
+}
+
+// 本地音频文件播放器：用于播放笔记附带的音频文件（如导入的讲座录音）
+// 状态回调：completed 播放完成 / error 播放失败 / stopped 被停止
+export class AudioFilePlayer {
+  private player: media.AVPlayer | null = null;
+  private file: fileIo.File | null = null;
+  private playing: boolean = false;
+  private generation: number = 0;
+  private onState: ((state: string, message: string) => void) | null = null;
+
+  isPlaying(): boolean {
+    return this.playing;
+  }
+
+  private release(): void {
+    const p: media.AVPlayer | null = this.player;
+    this.player = null;
+    if (p !== null) {
+      try {
+        p.release();
+      } catch (error) {
+        // 忽略释放异常
+      }
+    }
+    if (this.file !== null) {
+      try {
+        fileIo.closeSync(this.file);
+      } catch (error) {
+        // 忽略关闭异常
+      }
+      this.file = null;
+    }
+  }
+
+  stop(): void {
+    this.generation++;
+    const wasPlaying: boolean = this.playing;
+    const cb = this.onState;
+    this.onState = null;
+    this.playing = false;
+    this.release();
+    if (wasPlaying && cb !== null) {
+      cb('stopped', '');
+    }
+  }
+
+  async play(uri: string, onState: (state: string, message: string) => void): Promise<boolean> {
+    this.stop();
+    this.onState = onState;
+    const gen: number = this.generation;
+    let path: string = uri;
+    if (path.startsWith('file://')) {
+      path = path.substring('file://'.length);
+    }
+    if (path.length === 0) {
+      onState('error', t("音频文件不存在"));
+      return false;
+    }
+    const fail = (message: string): void => {
+      if (gen === this.generation) {
+        this.playing = false;
+        this.release();
+        const cb = this.onState;
+        this.onState = null;
+        if (cb !== null) {
+          cb('error', message);
+        }
+      }
+    };
+    try {
+      const stat: fileIo.Stat = fileIo.statSync(path);
+      if (stat.size <= 0) {
+        fail(t("音频文件为空或已失效"));
+        return false;
+      }
+      const file: fileIo.File = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      this.file = file;
+      const player: media.AVPlayer = await media.createAVPlayer();
+      if (gen !== this.generation) {
+        try {
+          player.release();
+        } catch (error) {
+          // 忽略释放异常
+        }
+        return false;
+      }
+      this.player = player;
+      this.playing = true;
+      player.on('stateChange', (state: media.AVPlayerState) => {
+        if (gen !== this.generation || this.player !== player) {
+          return;
+        }
+        if (state === 'initialized') {
+          player.prepare().catch(() => {
+            fail(t("音频准备失败"));
+          });
+        } else if (state === 'prepared') {
+          player.play().catch(() => {
+            fail(t("音频播放失败"));
+          });
+        } else if (state === 'completed') {
+          this.playing = false;
+          this.release();
+          const cb = this.onState;
+          this.onState = null;
+          if (cb !== null) {
+            cb('completed', '');
+          }
+        }
+      });
+      player.on('error', (err: BusinessError) => {
+        console.warn(`[FlowNote] audio player error: ${err.code}`);
+        fail(t("音频播放失败，文件可能已失效"));
+      });
+      player.fdSrc = { fd: file.fd, offset: 0, length: stat.size };
+      return true;
+    } catch (error) {
+      const e = error as BusinessError;
+      const msg: string = e.message !== undefined && e.message.length > 0 ? e.message : t("无法读取音频文件");
+      fail(t("音频播放失败：") + msg);
+      return false;
     }
   }
 }

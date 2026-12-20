@@ -2,12 +2,14 @@
 // 拍照识别取景面板：先显示实时相机预览，用户点击「确定拍照」后再真正拍照并返回 URI。
 // 真机走标准 JPEG 拍照；模拟器虚拟相机无 JPEG 规格时由 DeviceService 自动降级抓取预览帧。
 
+import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { CaptureResult, DeviceService } from '../model/DeviceService';
 import { promptAction } from '@kit.ArkUI';
 
 @Component
 export struct CameraCapturePanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   onCapture: (result: CaptureResult) => void = () => {};
   onCancel: () => void = () => {};
   // 全屏内容覆盖层需自行避开状态栏与底部手势条
@@ -34,7 +36,7 @@ export struct CameraCapturePanel {
     this.previewReady = false;
     const surfaceId: string = this.xController.getXComponentSurfaceId();
     if (surfaceId.length === 0) {
-      this.errorText = '相机预览初始化失败';
+      this.errorText = t("相机预览初始化失败");
       return;
     }
     const res = await DeviceService.startCameraPreview(getContext(this), surfaceId);
@@ -79,12 +81,12 @@ export struct CameraCapturePanel {
     Column() {
       // 顶部操作栏
       Row() {
-        Text('拍照识别')
+        Text(t("拍照识别"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
         Blank()
-        Text('取消')
+        Text(t("取消"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .padding({ left: 8, right: 8, top: 4, bottom: 4 })
@@ -117,7 +119,7 @@ export struct CameraCapturePanel {
                 .width(32)
                 .height(32)
                 .color(Color.White)
-              Text('正在打开相机…')
+              Text(t("正在打开相机…"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Color.White)
                 .margin({ top: Theme.SP_SM })
@@ -134,7 +136,7 @@ export struct CameraCapturePanel {
       .borderRadius(Theme.RADIUS_MD)
       .clip(true)
 
-      Button(this.capturing ? '拍照中…' : '确定拍照')
+      Button(this.capturing ? t("拍照中…") : t("确定拍照"))
         .width('100%')
         .height(46)
         .fontSize(Theme.FS_BODY)
@@ -146,6 +148,7 @@ export struct CameraCapturePanel {
         .onClick(() => { this.confirmCapture(); })
         .margin({ top: Theme.SP_MD })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .padding({

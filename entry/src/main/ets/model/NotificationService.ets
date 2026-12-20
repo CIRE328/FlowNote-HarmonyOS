@@ -5,6 +5,7 @@
 import { notificationManager } from '@kit.NotificationKit';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { t } from './I18nService';
 
 const REVIEW_NOTIFICATION_ID: number = 1001;
 
@@ -34,9 +35,9 @@ export class NotificationService {
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: {
-            title: '复习提醒',
-            text: '你有 ' + count.toString() + ' 张复习卡待巩固',
-            additionalText: 'FlowNote · 接力式 AI 学习流'
+            title: t('复习提醒'),
+            text: t('你有 {0} 张复习卡待巩固', count.toString()),
+            additionalText: t('FlowNote · 接力式 AI 学习流')
           }
         }
       };

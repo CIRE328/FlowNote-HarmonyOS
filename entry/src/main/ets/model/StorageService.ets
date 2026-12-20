@@ -17,6 +17,8 @@ export const KEY_RELAY_PACKAGE: string = 'relay_package_json';
 export const KEY_RELAY_LOG: string = 'relay_log_json';
 // 外观模式：system / light / dark
 export const KEY_THEME_MODE: string = 'theme_mode';
+// 界面语言：zh-CN / en-US
+export const KEY_LANGUAGE: string = 'language';
 
 interface RawNote {
   id: string;
@@ -95,13 +97,19 @@ export class StorageService {
 
   // 保存全部会话（快照在调用时生成，写入按调用顺序串行落盘）
   static saveSessions(sessions: StudySession[]): Promise<void> {
+    return StorageService.saveSessionsChecked(sessions).then(() => {});
+  }
+
+  // 与 saveSessions 相同，但返回是否真正落盘成功，供需要如实反馈的调用方（如接力接收）判断
+  static saveSessionsChecked(sessions: StudySession[]): Promise<boolean> {
     let snapshot: string = '';
     try {
       snapshot = JSON.stringify(StorageService.serialize(sessions));
     } catch (error) {
       console.error('[FlowNote] serialize sessions failed');
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
+    let ok: boolean = false;
     return StorageService.enqueueWrite(async () => {
       if (StorageService.dataStore === null) {
         return;
@@ -109,11 +117,12 @@ export class StorageService {
       try {
         await StorageService.dataStore.put(KEY_SESSIONS, snapshot);
         await StorageService.dataStore.flush();
+        ok = true;
       } catch (error) {
         const err = error as BusinessError;
         console.error(`[FlowNote] save sessions failed: ${err.code}, ${err.message}`);
       }
-    });
+    }).then(() => ok);
   }
 
   // ===== 接力功能复用能力 =====

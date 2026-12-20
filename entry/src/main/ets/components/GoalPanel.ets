@@ -6,6 +6,7 @@
 //   本地排期算法为确定性规则，界面明确告知原因。
 // 【用户可控】目标可新增、标记完成、删除；计划可回看历史。
 
+import { t } from '../model/I18nService';
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
 import { Theme } from './Theme';
 import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore,
@@ -17,6 +18,7 @@ import { promptAction } from '@kit.ArkUI';
 
 @Component
 export struct GoalPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 设置页执行清除后自增，触发目标与计划重新读取
@@ -35,12 +37,15 @@ export struct GoalPanel {
   @State goalResult: PlanResult = emptyPlanResult();
   @State goalResultGoalId: string = '';
   @State goalExpandedId: string = '';
+  // 生成请求序号：仅最新一次请求的结果允许写回界面（组件销毁/取消后旧结果丢弃）
+  private goalSeq: number = 0;
 
   aboutToAppear(): void {
     this.loadGoals();
   }
 
   aboutToDisappear(): void {
+    this.goalSeq++;
     CloudLLMService.cancel('goal-plan');
   }
 
@@ -70,12 +75,12 @@ export struct GoalPanel {
       return;
     }
     if (this.goalTitle.trim().length === 0) {
-      promptAction.showToast({ message: '请填写目标名称', duration: 1800 });
+      promptAction.showToast({ message: t("请填写目标名称"), duration: 1800 });
       return;
     }
     const minutes: number = parseInt(this.goalMinutes, 10);
     if (isNaN(minutes) || minutes < 10 || minutes > 2000) {
-      promptAction.showToast({ message: '每周期投入分钟数需为 10~2000 的数字', duration: 2200 });
+      promptAction.showToast({ message: t("每周期投入分钟数需为 10~2000 的数字"), duration: 2200 });
       return;
     }
     this.adding = true;
@@ -97,7 +102,7 @@ export struct GoalPanel {
       this.goalNote = '';
       this.goalShowAdd = false;
       await this.loadGoals();
-      promptAction.showToast({ message: '目标已保存', duration: 1800 });
+      promptAction.showToast({ message: t("目标已保存"), duration: 1800 });
     } finally {
       this.adding = false;
     }
@@ -115,16 +120,16 @@ export struct GoalPanel {
 
   private confirmRemoveGoal(goal: StudyGoal): void {
     AlertDialog.show({
-      title: '删除目标',
-      message: '删除「' + goal.title + '」将同时移除它的历史计划，确定删除吗？',
+      title: t("删除目标"),
+      message: t("删除「") + goal.title + t("」将同时移除它的历史计划，确定删除吗？"),
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: '取消',
+        value: t("取消"),
         action: () => {}
       },
       secondaryButton: {
-        value: '删除',
+        value: t("删除"),
         fontColor: Theme.DANGER,
         action: () => { this.removeGoal(goal.id); }
       }
@@ -144,23 +149,36 @@ export struct GoalPanel {
     if (this.goalBusyId.length > 0) {
       return;
     }
+    const seq: number = this.goalSeq + 1;
+    this.goalSeq = seq;
     this.goalBusyId = goal.id;
     this.goalResultGoalId = goal.id;
     this.goalExpandedId = goal.id;
     this.goalResult = emptyPlanResult();
-    promptAction.showToast({ message: '正在结合画像生成计划…', duration: 1500 });
+    promptAction.showToast({ message: t("正在结合画像生成计划…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
+      if (seq !== this.goalSeq) {
+        return;
+      }
       CloudLLMService.resetCancel('goal-plan');
       const result: PlanResult = await GoalPlanService.generate(goal, this.sessions, config, 'goal-plan');
+      if (seq !== this.goalSeq) {
+        return;
+      }
       this.goalResult = result;
       await this.loadGoals();
     } catch (error) {
+      if (seq !== this.goalSeq) {
+        return;
+      }
       const failed: PlanResult = emptyPlanResult();
-      failed.error = '生成失败，请重试';
+      failed.error = t("生成失败，请重试");
       this.goalResult = failed;
     } finally {
-      this.goalBusyId = '';
+      if (seq === this.goalSeq) {
+        this.goalBusyId = '';
+      }
     }
   }
 
@@ -188,12 +206,13 @@ export struct GoalPanel {
   build() {
     Column() {
       Row() {
-        Text('我的目标（' + this.goalItems.length.toString() + '）')
+        Text(t("我的目标（") + this.goalItems.length.toString() + '）')
           .fontSize(Theme.FS_BODY).fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT).layoutWeight(1)
-        Text(this.goalShowAdd ? '收起' : '+ 新目标')
+        Button(this.goalShowAdd ? t("收起") : t("+ 新目标"))
           .fontSize(Theme.FS_SMALL).fontColor(Theme.PRIMARY)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .height(32)
+          .padding({ left: 12, right: 12 })
           .backgroundColor(Theme.PRIMARY_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.goalShowAdd = !this.goalShowAdd; })
@@ -202,44 +221,44 @@ export struct GoalPanel {
 
       if (this.goalShowAdd) {
         Column() {
-          TextInput({ placeholder: '目标，例如：掌握定积分的应用', text: this.goalTitle })
+          TextInput({ placeholder: t("目标，例如：掌握定积分的应用"), text: this.goalTitle })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .onChange((v: string) => { this.goalTitle = v; })
-          TextInput({ placeholder: '科目（留空用当前会话课程）', text: this.goalCourse })
+          TextInput({ placeholder: t("科目（留空用当前会话课程）"), text: this.goalCourse })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.goalCourse = v; })
-          Text('周期')
+          Text(t("周期"))
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
             .width('100%').margin({ top: 8 })
           Row() {
-            this.periodChip('每天', GoalPeriod.DAILY)
-            this.periodChip('每周', GoalPeriod.WEEKLY)
-            this.periodChip('每月', GoalPeriod.MONTHLY)
+            this.periodChip(t("每天"), GoalPeriod.DAILY)
+            this.periodChip(t("每周"), GoalPeriod.WEEKLY)
+            this.periodChip(t("每月"), GoalPeriod.MONTHLY)
           }
           .width('100%').margin({ top: 4 })
-          Text('场景')
+          Text(t("场景"))
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
             .width('100%').margin({ top: 8 })
           Row() {
-            this.sceneChip('不限', 'all')
-            this.sceneChip('课堂', StudyScene.IN_CLASS)
-            this.sceneChip('课下', StudyScene.AFTER_CLASS)
+            this.sceneChip(t("不限"), 'all')
+            this.sceneChip(t("课堂"), StudyScene.IN_CLASS)
+            this.sceneChip(t("课下"), StudyScene.AFTER_CLASS)
           }
           .width('100%').margin({ top: 4 })
-          TextInput({ placeholder: '每周期可投入分钟数', text: this.goalMinutes })
+          TextInput({ placeholder: t("每周期可投入分钟数"), text: this.goalMinutes })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 8 })
             .onChange((v: string) => { this.goalMinutes = v; })
-          TextInput({ placeholder: '补充要求（可选）', text: this.goalNote })
+          TextInput({ placeholder: t("补充要求（可选）"), text: this.goalNote })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.goalNote = v; })
-          Button('保存目标')
+          Button(t("保存目标"))
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.PRIMARY)
             .fontColor(Theme.ON_PRIMARY)
@@ -253,7 +272,7 @@ export struct GoalPanel {
       }
 
       if (this.goalItems.length === 0) {
-        Text('还没有目标，点「+ 新目标」添加')
+        Text(t("还没有目标，点「+ 新目标」添加"))
           .fontSize(Theme.FS_SMALL).fontColor(Theme.TEXT_HINT)
           .width('100%').textAlign(TextAlign.Center)
           .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
@@ -268,20 +287,35 @@ export struct GoalPanel {
               .fontSize(Theme.FS_BODY).fontColor(Theme.TEXT)
               .fontWeight(FontWeight.Medium).layoutWeight(1)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.plansOf(goal.id).length > 0) {
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([Theme.TEXT_HINT])
+                .rotate({ angle: this.goalExpandedId === goal.id ? 90 : 0 })
+                .animation({ duration: 220, curve: Curve.EaseInOut })
+            }
           }
           .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            if (this.goalExpandedId === goal.id) {
+              this.goalExpandedId = '';
+            } else if (this.plansOf(goal.id).length > 0) {
+              this.goalExpandedId = goal.id;
+            }
+          })
           Text(GoalPeriod.label(goal.period) + ' · ' + goal.course + ' · ' +
-            (goal.scene === 'all' ? '课堂内+课下' : SceneUtil.label(goal.scene)) +
-            ' · 每周期 ' + goal.minutesPerPeriod.toString() + ' 分钟')
+            (goal.scene === 'all' ? t("课堂内+课下") : SceneUtil.label(goal.scene)) +
+            t(" · 每周期 ") + goal.minutesPerPeriod.toString() + t(" 分钟"))
             .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
             .width('100%').margin({ top: 4 })
           if (goal.note.length > 0) {
-            Text('备注：' + goal.note)
+            Text(t("备注：") + goal.note)
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
               .width('100%').margin({ top: 2 })
           }
           Row() {
-            Button(this.goalBusyId === goal.id ? '生成中…' : '按画像生成计划')
+            Button(this.goalBusyId === goal.id ? t("生成中…") : t("按画像生成计划"))
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
               .fontColor(Theme.ON_PRIMARY)
               .backgroundColor(this.goalBusyId === goal.id ? Theme.TEXT_HINT : Theme.PRIMARY)
@@ -289,13 +323,13 @@ export struct GoalPanel {
               .enabled(this.goalBusyId.length === 0)
               .onClick(() => { this.generate(goal); })
             Blank().width(6)
-            Button(goal.done ? '标记未完成' : '标记完成')
+            Button(goal.done ? t("标记未完成") : t("标记完成"))
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
               .backgroundColor(Theme.SUCCESS_LIGHT).fontColor(Theme.SUCCESS)
               .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.toggleDone(goal); })
             Blank().width(6)
-            Button('删除')
+            Button(t("删除"))
               .fontSize(Theme.FS_TINY).height(32).layoutWeight(1)
               .backgroundColor(Theme.DANGER_LIGHT).fontColor(Theme.DANGER)
               .borderRadius(Theme.RADIUS_MD)
@@ -314,7 +348,7 @@ export struct GoalPanel {
               ForEach(this.plansOf(goal.id), (p: StudyPlan) => {
                 Column() {
                   Row() {
-                    Text(p.source.length > 0 ? p.source : (p.degraded ? '本地排期算法' : '云端生成'))
+                    Text(p.source.length > 0 ? p.source : (p.degraded ? t("本地排期算法") : t("云端生成")))
                       .fontSize(Theme.FS_TINY)
                       .fontColor(p.degraded ? Theme.WARNING : Theme.PRIMARY)
                       .fontWeight(FontWeight.Bold).layoutWeight(1)
@@ -334,16 +368,19 @@ export struct GoalPanel {
                 .margin({ top: 6 })
               }, (p: StudyPlan) => p.id)
               if (this.plansOf(goal.id).length === 0) {
-                Text('暂无计划，点上方按钮生成。')
+                Text(t("暂无计划，点上方按钮生成。"))
                   .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
                   .width('100%').margin({ top: 6 })
               }
             }
             .width('100%').margin({ top: Theme.SP_SM })
           } else if (this.plansOf(goal.id).length > 0) {
-            Text('已有 ' + this.plansOf(goal.id).length.toString() + ' 份计划，点击标题查看')
+            Button(t("查看已有 ") + this.plansOf(goal.id).length.toString() + t(" 份计划"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.PRIMARY)
-              .width('100%').margin({ top: 6 })
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .height(28).padding({ left: 10, right: 10 })
+              .borderRadius(Theme.RADIUS_SM)
+              .margin({ top: 8 })
               .onClick(() => { this.goalExpandedId = goal.id; })
           }
         }
@@ -352,27 +389,30 @@ export struct GoalPanel {
         .margin({ bottom: Theme.SP_SM })
       }, (goal: StudyGoal) => goal.id)
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
   }
 
   @Builder
   periodChip(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_TINY)
       .fontColor(this.goalPeriod === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.goalPeriod === value ? Theme.PRIMARY : Theme.BG)
-      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .height(30)
+      .padding({ left: 12, right: 12 })
       .borderRadius(Theme.RADIUS_SM).margin({ right: 8 })
       .onClick(() => { this.goalPeriod = value; })
   }
 
   @Builder
   sceneChip(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_TINY)
       .fontColor(this.goalScene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.goalScene === value ? Theme.PRIMARY : Theme.BG)
-      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .height(30)
+      .padding({ left: 12, right: 12 })
       .borderRadius(Theme.RADIUS_SM).margin({ right: 8 })
       .onClick(() => { this.goalScene = value; })
   }

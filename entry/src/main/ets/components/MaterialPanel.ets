@@ -7,6 +7,7 @@
 //   - 云端不可用时显示「端侧关键词聚簇/抽取式摘要」，不假装是云端 AI 分类；
 //   - 分类结果须用户点「保存到资料库」才生效，模型输出不自动覆盖用户数据。
 
+import { t } from '../model/I18nService';
 import { StudySession, StudyScene, SceneUtil } from '../model/DataModels';
 import { Theme } from './Theme';
 import {
@@ -21,11 +22,13 @@ import { DeviceService } from '../model/DeviceService';
 import { DocumentParseService } from '../model/DocumentParseService';
 import { fileIo } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 
 const ORGANIZE_CANCEL_KEY: string = 'material_organize';
 
 @Component
 export struct MaterialPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 设置页执行清除后自增，触发资料库与检索配置重新读取
@@ -45,6 +48,12 @@ export struct MaterialPanel {
   @State libEditId: string = '';
   @State libEditCategory: string = '';
   @State libImportBusy: boolean = false;
+  // 编辑资料面板：修改标题 / 正文 / 课程
+  @State showMatEdit: boolean = false;
+  @State editMatId: string = '';
+  @State editMatTitle: string = '';
+  @State editMatContent: string = '';
+  @State editMatCourse: string = '';
   // 整理请求序号：仅最新一次发起的结果允许写回界面
   private libRunSeq: number = 0;
   private idSeq: number = 0;
@@ -100,7 +109,7 @@ export struct MaterialPanel {
       return;
     }
     if (this.libTitle.trim().length === 0 || this.libContent.trim().length === 0) {
-      promptAction.showToast({ message: '请填写标题与内容', duration: 1800 });
+      promptAction.showToast({ message: t("请填写标题与内容"), duration: 1800 });
       return;
     }
     this.adding = true;
@@ -126,7 +135,7 @@ export struct MaterialPanel {
       this.libCourse = '';
       this.libShowAdd = false;
       await this.loadItems();
-      promptAction.showToast({ message: '资料已保存到本机，画像已更新', duration: 1800 });
+      promptAction.showToast({ message: t("资料已保存到本机，画像已更新"), duration: 1800 });
     } finally {
       this.adding = false;
     }
@@ -138,7 +147,7 @@ export struct MaterialPanel {
       return;
     }
     const picked = await DeviceService.pickDocument(getContext(this), [
-      'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', '文本|.txt,.md'
+      'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', t("文本|.txt,.md")
     ]);
     if (!picked.success) {
       promptAction.showToast({ message: picked.message, duration: 2200 });
@@ -146,7 +155,7 @@ export struct MaterialPanel {
     }
     const suffix: string = DeviceService.fileSuffix(picked.fileName);
     if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx' && suffix !== 'txt' && suffix !== 'md') {
-      promptAction.showToast({ message: '仅支持 PDF / Word / PPT / TXT / MD 文件', duration: 2200 });
+      promptAction.showToast({ message: t("仅支持 PDF / Word / PPT / TXT / MD 文件"), duration: 2200 });
       return;
     }
     this.libImportBusy = true;
@@ -155,22 +164,22 @@ export struct MaterialPanel {
       sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
     } catch (error) {
       this.libImportBusy = false;
-      promptAction.showToast({ message: '读取文件失败', duration: 2200 });
+      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
       return;
     }
     let text: string = '';
-    let kindMsg: string = '文本导入成功';
+    let kindMsg: string = t("文本导入成功");
     try {
       if (suffix === 'txt' || suffix === 'md') {
         const stat: fileIo.Stat = fileIo.statSync(sandboxPath);
         if (stat.size > 2 * 1024 * 1024) {
           this.libImportBusy = false;
           DeviceService.removeSandboxFile(sandboxPath);
-          promptAction.showToast({ message: '文本文件超过 2MB，暂不支持导入', duration: 2400 });
+          promptAction.showToast({ message: t("文本文件超过 2MB，暂不支持导入"), duration: 2400 });
           return;
         }
         text = fileIo.readTextSync(sandboxPath);
-        kindMsg = '文本导入成功';
+        kindMsg = t("文本导入成功");
       } else {
         const parsed = await DocumentParseService.parse(sandboxPath, suffix);
         if (!parsed.success || parsed.text.trim().length === 0) {
@@ -178,12 +187,12 @@ export struct MaterialPanel {
           DeviceService.removeSandboxFile(sandboxPath);
           if (suffix === 'pdf') {
             AlertDialog.show({
-              title: 'PDF 识别失败',
+              title: t("PDF 识别失败"),
               message: parsed.message,
               autoCancel: true,
               alignment: DialogAlignment.Center,
               confirm: {
-                value: '知道了',
+                value: t("知道了"),
                 action: () => {}
               }
             });
@@ -198,24 +207,24 @@ export struct MaterialPanel {
     } catch (error) {
       this.libImportBusy = false;
       DeviceService.removeSandboxFile(sandboxPath);
-      promptAction.showToast({ message: '解析文件失败', duration: 2200 });
+      promptAction.showToast({ message: t("解析文件失败"), duration: 2200 });
       return;
     }
     this.libImportBusy = false;
     // 资料库只保存解析后的文本，导入临时文件用完即删
     DeviceService.removeSandboxFile(sandboxPath);
     if (text.trim().length === 0) {
-      promptAction.showToast({ message: '未从文件中解析到文字内容', duration: 2400 });
+      promptAction.showToast({ message: t("未从文件中解析到文字内容"), duration: 2400 });
       return;
     }
     if (text.length > 6000) {
-      text = text.substring(0, 6000) + '\n…（内容过长已截断，完整内容见原始文件）';
+      text = text.substring(0, 6000) + t("\n…（内容过长已截断，完整内容见原始文件）");
     }
     const dot: number = picked.fileName.lastIndexOf('.');
     const title: string = dot > 0 ? picked.fileName.substring(0, dot) : picked.fileName;
     const item: MaterialItem = {
       id: this.nextMaterialId(),
-      title: title.length > 0 ? title : '导入资料',
+      title: title.length > 0 ? title : t("导入资料"),
       content: text.trim(),
       course: this.libCourse.trim().length > 0 ? this.libCourse.trim() : this.currentCourse(),
       scene: this.libScene,
@@ -231,7 +240,7 @@ export struct MaterialPanel {
     await this.loadItems();
     this.libCourse = '';
     this.libShowAdd = false;
-    promptAction.showToast({ message: kindMsg + '，已解析并保存到资料库', duration: 2400 });
+    promptAction.showToast({ message: kindMsg + t("，已解析并保存到资料库"), duration: 2400 });
   }
 
   // 简单语种判定：拉丁字母占比明显高于汉字时视为外文资料
@@ -263,7 +272,7 @@ export struct MaterialPanel {
     const seq: number = this.libRunSeq + 1;
     this.libRunSeq = seq;
     this.libBusy = true;
-    promptAction.showToast({ message: '正在一键分类资料…', duration: 1500 });
+    promptAction.showToast({ message: t("正在一键分类资料…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       if (seq !== this.libRunSeq) {
@@ -281,7 +290,7 @@ export struct MaterialPanel {
         return;
       }
       const failed: OrganizeResult = emptyOrganizeResult();
-      failed.error = '整理失败，请重试';
+      failed.error = t("整理失败，请重试");
       this.libResult = failed;
     } finally {
       if (seq === this.libRunSeq) {
@@ -295,7 +304,7 @@ export struct MaterialPanel {
     this.libRunSeq++;
     CloudLLMService.cancel(ORGANIZE_CANCEL_KEY);
     this.libBusy = false;
-    promptAction.showToast({ message: '已取消分类', duration: 1500 });
+    promptAction.showToast({ message: t("已取消分类"), duration: 1500 });
   }
 
   // 用户修改分类名（需求 2「允许用户修改」）
@@ -324,6 +333,17 @@ export struct MaterialPanel {
       error: this.libResult.error
     };
     this.libResult = updated;
+  }
+
+  // 分类名展示：默认「未分类」桶在数据中保持中文规范名，仅展示时按当前语言翻译
+  private categoryDisplay(name: string): string {
+    if (name === '未分类') {
+      return t('未分类');
+    }
+    if (name === '其他资料') {
+      return t('其他资料');
+    }
+    return name;
   }
 
   // 把某条资料从分类移到「未分类」
@@ -387,13 +407,13 @@ export struct MaterialPanel {
   // 保存用户确认后的分类结果到资料库，并刷新画像
   private async applyCategories(): Promise<void> {
     if (this.libResult.categories.length === 0) {
-      promptAction.showToast({ message: '暂无分类结果', duration: 1800 });
+      promptAction.showToast({ message: t("暂无分类结果"), duration: 1800 });
       return;
     }
     await MaterialStore.applyCategories(this.libResult.categories);
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: '分类已保存到资料库，画像已更新', duration: 2000 });
+    promptAction.showToast({ message: t("分类已保存到资料库，画像已更新"), duration: 2000 });
   }
 
   // 用户直接修改某条资料的分类
@@ -415,7 +435,123 @@ export struct MaterialPanel {
     this.libEditCategory = '';
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: '资料分类已修改', duration: 1800 });
+    promptAction.showToast({ message: t("资料分类已修改"), duration: 1800 });
+  }
+
+  // ===== 编辑 / 删除资料 =====
+  private openEditMaterial(item: MaterialItem): void {
+    this.editMatId = item.id;
+    this.editMatTitle = item.title;
+    this.editMatContent = item.content;
+    this.editMatCourse = item.course;
+    this.showMatEdit = true;
+  }
+
+  private async saveMaterialEdit(): Promise<void> {
+    const title: string = this.editMatTitle.trim();
+    const content: string = this.editMatContent.trim();
+    if (title.length === 0 || content.length === 0) {
+      promptAction.showToast({ message: t("标题与内容不能为空"), duration: 1800 });
+      return;
+    }
+    for (const m of this.libItems) {
+      if (m.id === this.editMatId) {
+        const updated: MaterialItem = {
+          id: m.id, title: title, content: content, course: this.editMatCourse.trim(),
+          scene: m.scene, lang: m.lang, origin: m.origin, category: m.category,
+          summary: m.summary, mediaUri: m.mediaUri, createdAt: m.createdAt
+        };
+        await MaterialStore.update(updated);
+        break;
+      }
+    }
+    this.showMatEdit = false;
+    await ProfileSnapshotStore.refresh(this.sessions);
+    await this.loadItems();
+    promptAction.showToast({ message: t("资料已更新"), duration: 1800 });
+  }
+
+  private confirmRemoveMaterial(item: MaterialItem): void {
+    AlertDialog.show({
+      title: t("删除资料"),
+      message: t("将删除资料「") + item.title + t("」，删除后不可恢复。确定删除吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("删除"),
+        fontColor: Theme.DANGER,
+        action: () => { this.removeMaterial(item); }
+      }
+    });
+  }
+
+  // 删除的媒体路径是否仍被笔记或其他资料引用（资料镜像与笔记共享图片时不能误删文件）
+  private async isMediaReferenced(uri: string): Promise<boolean> {
+    for (const s of this.sessions) {
+      for (const n of s.notes) {
+        if (n.mediaUri === uri) {
+          return true;
+        }
+      }
+    }
+    const mats: MaterialItem[] = await MaterialStore.all();
+    for (const m of mats) {
+      if (m.mediaUri === uri) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async removeMaterial(item: MaterialItem): Promise<void> {
+    await MaterialStore.remove(item.id);
+    if (this.libResult.source.length > 0) {
+      this.dropIdFromResult(item.id);
+    }
+    if (item.mediaUri.length > 0) {
+      const stillUsed: boolean = await this.isMediaReferenced(item.mediaUri);
+      if (!stillUsed) {
+        DeviceService.removeSandboxMedia(item.mediaUri, (getContext(this) as common.UIAbilityContext).filesDir);
+      }
+    }
+    await ProfileSnapshotStore.refresh(this.sessions);
+    await this.loadItems();
+    promptAction.showToast({ message: t("资料已删除"), duration: 1800 });
+  }
+
+  // 从当前分类结果中剔除已删除资料的 id，避免结果里残留失效条目
+  private dropIdFromResult(id: string): void {
+    const next: MaterialCategory[] = [];
+    for (const c of this.libResult.categories) {
+      const ids: string[] = [];
+      for (const itemId of c.itemIds) {
+        if (itemId !== id) {
+          ids.push(itemId);
+        }
+      }
+      if (ids.length > 0) {
+        next.push({ name: c.name, itemIds: ids, reason: c.reason });
+      }
+    }
+    const updated: OrganizeResult = {
+      ok: this.libResult.ok,
+      categories: next,
+      webUsed: this.libResult.webUsed,
+      webSources: this.libResult.webSources,
+      foreignNotes: this.libResult.foreignNotes,
+      summaries: this.libResult.summaries,
+      duplicateHints: this.libResult.duplicateHints,
+      source: this.libResult.source,
+      degraded: this.libResult.degraded,
+      citation: this.libResult.citation,
+      usedDimensions: this.libResult.usedDimensions,
+      error: this.libResult.error
+    };
+    this.libResult = updated;
   }
 
   private titleOf(id: string): string {
@@ -431,15 +567,16 @@ export struct MaterialPanel {
     Column() {
       // ===== 资料库列表 =====
       Row() {
-        Text('资料库（' + this.libItems.length.toString() + ' 份）')
+        Text(t("资料库（") + this.libItems.length.toString() + t(" 份）"))
           .fontSize(Theme.FS_BODY)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT)
           .layoutWeight(1)
-        Text(this.libShowAdd ? '收起' : '+ 添加资料')
+        Button(this.libShowAdd ? t("收起") : t("+ 添加资料"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.PRIMARY)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .height(32)
+          .padding({ left: 12, right: 12 })
           .backgroundColor(Theme.PRIMARY_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.libShowAdd = !this.libShowAdd; })
@@ -450,39 +587,39 @@ export struct MaterialPanel {
 
       if (this.libShowAdd) {
         Column() {
-          TextInput({ placeholder: '资料标题', text: this.libTitle })
+          TextInput({ placeholder: t("资料标题"), text: this.libTitle })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .onChange((v: string) => { this.libTitle = v; })
-          TextInput({ placeholder: '课程（留空则用当前会话课程）', text: this.libCourse })
+          TextInput({ placeholder: t("课程（留空则用当前会话课程）"), text: this.libCourse })
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libCourse = v; })
-          TextArea({ placeholder: '粘贴资料正文（纯文本 / 讲义摘录 / 外文段落）', text: this.libContent })
+          TextArea({ placeholder: t("粘贴资料正文（纯文本 / 讲义摘录 / 外文段落）"), text: this.libContent })
             .width('100%').height(90).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
             .margin({ top: 6 })
             .onChange((v: string) => { this.libContent = v; })
           Row() {
-            this.langChip('中文', MaterialLang.ZH)
-            this.langChip('外文', MaterialLang.EN)
-            this.langChip('其他', MaterialLang.OTHER)
+            this.langChip(t("中文"), MaterialLang.ZH)
+            this.langChip(t("外文"), MaterialLang.EN)
+            this.langChip(t("其他"), MaterialLang.OTHER)
           }
           .width('100%').margin({ top: 6 })
           Row() {
-            this.sceneChip('课堂', StudyScene.IN_CLASS)
-            this.sceneChip('课下', StudyScene.AFTER_CLASS)
+            this.sceneChip(t("课堂"), StudyScene.IN_CLASS)
+            this.sceneChip(t("课下"), StudyScene.AFTER_CLASS)
           }
           .width('100%').margin({ top: 6 })
-          Button(this.libImportBusy ? '正在解析文件…' : '从文件导入（PDF / Word / PPT / TXT）')
+          Button(this.libImportBusy ? t("正在解析文件…") : t("从文件导入（PDF / Word / PPT / TXT）"))
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .backgroundColor(Theme.PRIMARY_LIGHT).fontColor(Theme.PRIMARY)
             .borderRadius(Theme.RADIUS_MD)
             .enabled(!this.libImportBusy)
             .margin({ top: Theme.SP_SM })
             .onClick(() => { this.importFileToLibrary(); })
-          Button('保存到资料库')
+          Button(t("保存到资料库"))
             .width('100%').height(40).fontSize(Theme.FS_SMALL)
             .fontColor(Theme.ON_PRIMARY)
             .backgroundColor(Theme.PRIMARY)
@@ -496,13 +633,14 @@ export struct MaterialPanel {
       }
 
       if (this.libItems.length === 0) {
-        Text('资料库为空，添加或导入资料后即可整理')
+        Text(t("资料库为空，添加或导入资料后即可整理"))
           .fontSize(Theme.FS_SMALL).fontColor(Theme.TEXT_HINT)
           .width('100%').textAlign(TextAlign.Center)
           .margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
       }
 
       ForEach(this.libItems, (m: MaterialItem) => {
+        // 单条资料卡片（key 包含标题/分类/内容，编辑或改分类后即时刷新）
         Column() {
           Row() {
             Text(m.title)
@@ -519,30 +657,52 @@ export struct MaterialPanel {
             Image(m.mediaUri)
               .width('100%').height(110)
               .objectFit(ImageFit.Contain)
-              .backgroundColor(Color.White)
+              .backgroundColor(Theme.BG)
               .borderRadius(Theme.RADIUS_MD)
               .margin({ top: Theme.SP_SM })
           }
           Row() {
             Text(SceneUtil.label(m.scene) + ' · ' +
-              (m.category.length > 0 ? '分类：' + m.category : '未分类') +
+              (m.category.length > 0 ? t("分类：") + this.categoryDisplay(m.category) : t("未分类")) +
               ' · ' + MaterialOrigin.label(m.origin))
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_SECONDARY)
               .layoutWeight(1)
-            Text('改分类')
-              .fontSize(Theme.FS_TINY).fontColor(Theme.PRIMARY)
-              .onClick(() => { this.libEditId = m.id; this.libEditCategory = m.category; })
           }
           .width('100%').margin({ top: 4 })
+          Row() {
+            Button(t("改分类"))
+              .fontSize(Theme.FS_TINY).fontColor(Theme.PRIMARY)
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .height(28).padding({ left: 10, right: 10 })
+              .borderRadius(Theme.RADIUS_SM)
+              .onClick(() => { this.libEditId = m.id; this.libEditCategory = m.category; })
+            Blank().width(6)
+            Button(t("编辑"))
+              .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
+              .backgroundColor(Theme.ACCENT_LIGHT)
+              .height(28).padding({ left: 10, right: 10 })
+              .borderRadius(Theme.RADIUS_SM)
+              .onClick(() => { this.openEditMaterial(m); })
+            Blank().width(6)
+            Button(t("删除"))
+              .fontSize(Theme.FS_TINY).fontColor(Theme.DANGER)
+              .backgroundColor(Theme.DANGER_LIGHT)
+              .height(28).padding({ left: 10, right: 10 })
+              .borderRadius(Theme.RADIUS_SM)
+              .onClick(() => { this.confirmRemoveMaterial(m); })
+          }
+          .width('100%').margin({ top: 8 })
           if (this.libEditId === m.id) {
             Row() {
-              TextInput({ placeholder: '输入新分类名', text: this.libEditCategory })
+              TextInput({ placeholder: t("输入新分类名"), text: this.libEditCategory })
                 .layoutWeight(1).height(32).fontSize(Theme.FS_TINY)
                 .backgroundColor(Theme.BG).borderRadius(Theme.RADIUS_SM)
                 .onChange((v: string) => { this.libEditCategory = v; })
-              Button('保存')
+              Button(t("保存"))
                 .fontSize(Theme.FS_TINY).height(32)
                 .backgroundColor(Theme.PRIMARY)
+                .fontColor(Theme.ON_PRIMARY)
+                .borderRadius(Theme.RADIUS_SM)
                 .margin({ left: 6 })
                 .onClick(() => { this.saveItemCategory(); })
             }
@@ -555,7 +715,7 @@ export struct MaterialPanel {
       }, (m: MaterialItem) => m.id + '|' + m.title + '|' + m.content + '|' + m.category + '|' + m.mediaUri)
 
       // ===== 需求 2 主按钮（整理中再次点击可取消请求） =====
-      Button(this.libBusy ? '取消分类' : '一键分类资料')
+      Button(this.libBusy ? t("取消分类") : t("一键分类资料"))
         .width('100%').height(46).fontSize(Theme.FS_BODY)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.libBusy ? Theme.DANGER : Theme.ON_PRIMARY)
@@ -570,11 +730,11 @@ export struct MaterialPanel {
         Column() {
           Row() {
             Text(this.libResult.source.length > 0 ? this.libResult.source
-              : (this.libResult.degraded ? '端侧关键词聚簇/抽取式摘要' : '云端生成 · 按画像整理'))
+              : (this.libResult.degraded ? t("端侧关键词聚簇/抽取式摘要") : t("云端生成 · 按画像整理")))
               .fontSize(Theme.FS_TINY)
               .fontColor(this.libResult.degraded ? Theme.WARNING : Theme.PRIMARY)
               .fontWeight(FontWeight.Bold).layoutWeight(1)
-            Text(this.libResult.webUsed ? '已联网检索' : '未联网检索')
+            Text(this.libResult.webUsed ? t("已联网检索") : t("未联网检索"))
               .fontSize(Theme.FS_TINY)
               .fontColor(this.libResult.webUsed ? Theme.SUCCESS : Theme.TEXT_HINT)
           }
@@ -589,7 +749,7 @@ export struct MaterialPanel {
               .width('100%').margin({ top: 4 })
           }
           if (this.libResult.webSources.length > 0) {
-            Text('检索：' + this.libResult.webSources.join(' / '))
+            Text(t("检索：") + this.libResult.webSources.join(' / '))
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
               .width('100%').margin({ top: 4 })
           }
@@ -598,26 +758,30 @@ export struct MaterialPanel {
         .backgroundColor(this.libResult.degraded ? Theme.WARNING_LIGHT : Theme.PRIMARY_LIGHT)
         .borderRadius(Theme.RADIUS_MD).margin({ bottom: Theme.SP_MD })
 
-        // 分类卡片：名称可改、条目可移出
+        // 分类卡片：名称可改、条目可移出。key 仅用索引保证重命名时不失焦；
+        // 内容直接从 this.libResult 读取，确保移出条目等变更后能即时刷新
         ForEach(this.libResult.categories, (c: MaterialCategory, idx: number) => {
           Column() {
-            TextInput({ placeholder: '分类名', text: c.name })
+            TextInput({ placeholder: t("分类名"), text: this.categoryDisplay(this.libResult.categories[idx].name) })
               .width('100%').height(34).fontSize(Theme.FS_SMALL)
               .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
               .onChange((v: string) => { this.renameCategory(idx, v); })
-            Text('依据：' + c.reason)
+            Text(t("依据：") + t(this.libResult.categories[idx].reason))
               .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT_HINT)
               .width('100%').margin({ top: 4 })
             Flex({ wrap: FlexWrap.Wrap }) {
-              ForEach(c.itemIds, (id: string) => {
+              ForEach(this.libResult.categories[idx].itemIds, (id: string) => {
                 Row() {
                   Text(this.titleOf(id))
                     .fontSize(Theme.FS_TINY).fontColor(Theme.TEXT)
-                  Text(' ×')
+                  Button('×')
                     .fontSize(Theme.FS_TINY).fontColor(Theme.DANGER)
+                    .backgroundColor(Color.Transparent)
+                    .height(20).width(20).padding(0)
+                    .margin({ left: 2 })
                     .onClick(() => { this.removeFromCategory(idx, id); })
                 }
-                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .padding({ left: 8, right: 4, top: 3, bottom: 3 })
                 .backgroundColor(Theme.ACCENT_LIGHT).borderRadius(Theme.RADIUS_SM)
                 .margin({ right: 6, bottom: 6 })
               }, (id: string) => id)
@@ -633,7 +797,7 @@ export struct MaterialPanel {
         // 长文本端侧抽取式摘要
         if (this.libResult.summaries.length > 0) {
           Column() {
-            Text(this.libResult.degraded ? '长文本摘要 · 端侧抽取式' : '长文本摘要')
+            Text(this.libResult.degraded ? t("长文本摘要 · 端侧抽取式") : t("长文本摘要"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .fontWeight(FontWeight.Bold).width('100%')
             ForEach(this.libResult.summaries, (line: string) => {
@@ -650,7 +814,7 @@ export struct MaterialPanel {
         // 疑似重复资料提示
         if (this.libResult.duplicateHints.length > 0) {
           Column() {
-            Text('疑似重复资料')
+            Text(t("疑似重复资料"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.WARNING)
               .fontWeight(FontWeight.Bold).width('100%')
             ForEach(this.libResult.duplicateHints, (line: string) => {
@@ -667,7 +831,7 @@ export struct MaterialPanel {
         // 需求 6：外文摘要与术语对照
         if (this.libResult.foreignNotes.length > 0) {
           Column() {
-            Text(this.libResult.degraded ? '外文资料提示（端侧未翻译）' : '外文资料 · 中文摘要与术语对照（云端生成）')
+            Text(this.libResult.degraded ? t("外文资料提示（端侧未翻译）") : t("外文资料 · 中文摘要与术语对照（云端生成）"))
               .fontSize(Theme.FS_TINY).fontColor(Theme.ACCENT)
               .fontWeight(FontWeight.Bold).width('100%')
             ForEach(this.libResult.foreignNotes, (line: string) => {
@@ -681,7 +845,7 @@ export struct MaterialPanel {
           .margin({ bottom: Theme.SP_MD })
         }
 
-        Button('保存分类结果')
+        Button(t("保存分类结果"))
           .width('100%').height(42).fontSize(Theme.FS_SMALL)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.ON_PRIMARY)
@@ -690,16 +854,87 @@ export struct MaterialPanel {
           .onClick(() => { this.applyCategories(); })
       }
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
+    .bindSheet($$this.showMatEdit, this.materialEditSheet(), {
+      height: SheetSize.LARGE,
+      showClose: true,
+      dragBar: true,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: Theme.CARD
+    })
+  }
+
+  // 编辑资料弹层：修改标题 / 正文 / 课程
+  @Builder
+  materialEditSheet() {
+    Scroll() {
+      Column() {
+        Text(t("编辑资料"))
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+        Text(t("标题"))
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .width('100%')
+          .margin({ bottom: 4 })
+        TextInput({ placeholder: t("资料标题"), text: this.editMatTitle })
+          .width('100%').height(40).fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
+          .onChange((v: string) => { this.editMatTitle = v; })
+        Text(t("课程"))
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .width('100%').margin({ top: Theme.SP_SM, bottom: 4 })
+        TextInput({ placeholder: t("课程（可选）"), text: this.editMatCourse })
+          .width('100%').height(40).fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
+          .onChange((v: string) => { this.editMatCourse = v; })
+        Text(t("正文"))
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .width('100%').margin({ top: Theme.SP_SM, bottom: 4 })
+        TextArea({ placeholder: t("资料正文"), text: this.editMatContent })
+          .width('100%').height(180).fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.INPUT_BG).borderRadius(Theme.RADIUS_MD)
+          .onChange((v: string) => { this.editMatContent = v; })
+        Row() {
+          Button(t("取消"))
+            .layoutWeight(1).height(40).fontSize(Theme.FS_SMALL)
+            .fontColor(Theme.TEXT_SECONDARY)
+            .backgroundColor(Theme.BG)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.showMatEdit = false; })
+          Blank().width(10)
+          Button(t("保存修改"))
+            .layoutWeight(1).height(40).fontSize(Theme.FS_SMALL)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Theme.ON_PRIMARY)
+            .backgroundColor(Theme.PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.saveMaterialEdit(); })
+        }
+        .width('100%')
+        .margin({ top: Theme.SP_MD })
+      }
+      .width('100%')
+      .padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: Theme.SP_MD, bottom: Theme.SP_LG })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
   langChip(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_TINY)
       .fontColor(this.libLang === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.libLang === value ? Theme.PRIMARY : Theme.BG)
-      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .height(30)
+      .padding({ left: 12, right: 12 })
       .borderRadius(Theme.RADIUS_SM)
       .margin({ right: 8 })
       .onClick(() => { this.libLang = value; })
@@ -707,11 +942,12 @@ export struct MaterialPanel {
 
   @Builder
   sceneChip(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_TINY)
       .fontColor(this.libScene === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.libScene === value ? Theme.PRIMARY : Theme.BG)
-      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .height(30)
+      .padding({ left: 12, right: 12 })
       .borderRadius(Theme.RADIUS_SM)
       .margin({ right: 8 })
       .onClick(() => { this.libScene = value; })

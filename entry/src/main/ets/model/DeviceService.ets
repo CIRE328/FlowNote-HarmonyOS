@@ -13,6 +13,7 @@
 //  - media.createAVRecorder(): Promise<AVRecorder>，config.url 为 'fd://' + fd（@kit.MediaLibraryKit）
 //  - abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.MICROPHONE'])
 
+import { t } from './I18nService';
 import { camera } from '@kit.CameraKit';
 import { image } from '@kit.ImageKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
@@ -106,7 +107,7 @@ export class DeviceService {
     await DeviceService.closeCameraPreview();
     const granted: boolean = await DeviceService.ensureCameraPermission(context);
     if (!granted) {
-      return { success: false, message: '未获得相机权限' };
+      return { success: false, message: t("未获得相机权限") };
     }
     let cameraInput: camera.CameraInput | null = null;
     let previewOutput: camera.PreviewOutput | null = null;
@@ -117,7 +118,7 @@ export class DeviceService {
       const cameraManager: camera.CameraManager = camera.getCameraManager(context);
       const devices: camera.CameraDevice[] = cameraManager.getSupportedCameras();
       if (devices.length === 0) {
-        return { success: false, message: '未检测到可用相机' };
+        return { success: false, message: t("未检测到可用相机") };
       }
       const device: camera.CameraDevice = DeviceService.pickCameraDevice(devices);
       const capability: camera.CameraOutputCapability =
@@ -125,7 +126,7 @@ export class DeviceService {
       const previewProfile: camera.Profile | null =
         DeviceService.pickPreviewProfile(capability.previewProfiles);
       if (previewProfile === null) {
-        return { success: false, message: '当前相机不支持预览' };
+        return { success: false, message: t("当前相机不支持预览") };
       }
       const photoProfile: camera.Profile | null =
         DeviceService.pickJpegPhotoProfile(capability.photoProfiles);
@@ -194,7 +195,7 @@ export class DeviceService {
       if (receiver !== null) {
         try { await receiver.release(); } catch (e) { /* 忽略释放异常 */ }
       }
-      return { success: false, message: '打开相机失败：' + err.message };
+      return { success: false, message: t("打开相机失败：") + err.message };
     }
   }
 
@@ -202,13 +203,13 @@ export class DeviceService {
   static async captureCameraPreview(context: common.Context): Promise<CaptureResult> {
     const state: CameraPreviewState | null = DeviceService.previewState;
     if (state === null) {
-      return { success: false, uri: '', mediaType: 'image', message: '相机预览未就绪' };
+      return { success: false, uri: '', mediaType: 'image', message: t("相机预览未就绪") };
     }
     if (state.photoOutput !== null && state.receiver !== null) {
       const jpeg: ArrayBuffer | null =
         await DeviceService.waitPhotoJpeg(state.receiver, state.photoOutput);
       if (jpeg === null || jpeg.byteLength === 0) {
-        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未获取到照片数据' };
+        return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：未获取到照片数据") };
       }
       return await DeviceService.writeJpeg(context, jpeg);
     }
@@ -257,10 +258,10 @@ export class DeviceService {
       } finally {
         fileIo.closeSync(file);
       }
-      return { success: true, uri: 'file://' + path, mediaType: 'image', message: '拍照成功' };
+      return { success: true, uri: 'file://' + path, mediaType: 'image', message: t("拍照成功") };
     } catch (error) {
       const err = error as BusinessError;
-      return { success: false, uri: '', mediaType: 'image', message: '保存照片失败：' + err.message };
+      return { success: false, uri: '', mediaType: 'image', message: t("保存照片失败：") + err.message };
     }
   }
 
@@ -274,7 +275,7 @@ export class DeviceService {
   static async takePhoto(context: common.Context): Promise<CaptureResult> {
     const granted: boolean = await DeviceService.ensureCameraPermission(context);
     if (!granted) {
-      return { success: false, uri: '', mediaType: 'image', message: '未获得相机权限' };
+      return { success: false, uri: '', mediaType: 'image', message: t("未获得相机权限") };
     }
     let cameraInput: camera.CameraInput | null = null;
     let photoOutput: camera.PhotoOutput | null = null;
@@ -285,7 +286,7 @@ export class DeviceService {
       const cameraManager: camera.CameraManager = camera.getCameraManager(context);
       const devices: camera.CameraDevice[] = cameraManager.getSupportedCameras();
       if (devices.length === 0) {
-        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未检测到可用相机' };
+        return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：未检测到可用相机") };
       }
       const device: camera.CameraDevice = DeviceService.pickCameraDevice(devices);
       const capability: camera.CameraOutputCapability =
@@ -314,7 +315,7 @@ export class DeviceService {
         const previewProfile: camera.Profile | null =
           DeviceService.pickPreviewProfile(capability.previewProfiles);
         if (previewProfile === null) {
-          return { success: false, uri: '', mediaType: 'image', message: '拍照失败：当前相机不支持拍照' };
+          return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：当前相机不支持拍照") };
         }
         const size: image.Size = { width: previewProfile.size.width, height: previewProfile.size.height };
         receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
@@ -339,13 +340,13 @@ export class DeviceService {
       }
 
       if (jpeg === null || jpeg.byteLength === 0) {
-        return { success: false, uri: '', mediaType: 'image', message: '拍照失败：未获取到照片数据' };
+        return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：未获取到照片数据") };
       }
       return await DeviceService.writeJpeg(context, jpeg);
     } catch (error) {
       const err = error as BusinessError;
       console.error(`[FlowNote] takePhoto failed: ${err.code} ${err.message}`);
-      return { success: false, uri: '', mediaType: 'image', message: '拍照失败：' + err.message };
+      return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：") + err.message };
     } finally {
       if (receiver !== null) {
         try { receiver.off('imageArrival'); } catch (e) { /* 忽略释放异常 */ }
@@ -575,12 +576,12 @@ export class DeviceService {
       const photoPicker = new picker.PhotoViewPicker();
       const result = await photoPicker.select();
       if (result.photoUris.length > 0) {
-        return { success: true, uri: result.photoUris[0], mediaType: 'image', message: '选图成功' };
+        return { success: true, uri: result.photoUris[0], mediaType: 'image', message: t("选图成功") };
       }
-      return { success: false, uri: '', mediaType: 'image', message: '未选择图片' };
+      return { success: false, uri: '', mediaType: 'image', message: t("未选择图片") };
     } catch (error) {
       const err = error as BusinessError;
-      return { success: false, uri: '', mediaType: 'image', message: '选图失败：' + err.message };
+      return { success: false, uri: '', mediaType: 'image', message: t("选图失败：") + err.message };
     }
   }
 
@@ -646,7 +647,7 @@ export class DeviceService {
       stopped = true;
     } catch (error) {
       const err = error as BusinessError;
-      message = err.message !== undefined ? err.message : '未知错误';
+      message = err.message !== undefined ? err.message : t("未知错误");
     }
     try {
       await handle.recorder.release();
@@ -661,13 +662,13 @@ export class DeviceService {
     if (!stopped) {
       // 停止失败时清理不完整的录音文件
       DeviceService.removeSandboxFile(handle.filePath);
-      return { success: false, uri: '', mediaType: 'audio', message: '停止录音失败：' + message };
+      return { success: false, uri: '', mediaType: 'audio', message: t("停止录音失败：") + message };
     }
     return {
       success: true,
       uri: handle.filePath,
       mediaType: 'audio',
-      message: '录音已保存'
+      message: t("录音已保存")
     };
   }
 
@@ -687,13 +688,13 @@ export class DeviceService {
           success: true,
           uri: uris[0],
           fileName: DeviceService.fileNameFromUri(uris[0]),
-          message: '选择成功'
+          message: t("选择成功")
         };
       }
-      return { success: false, uri: '', fileName: '', message: '未选择文件' };
+      return { success: false, uri: '', fileName: '', message: t("未选择文件") };
     } catch (error) {
       const err = error as BusinessError;
-      return { success: false, uri: '', fileName: '', message: '选择文件失败：' + err.message };
+      return { success: false, uri: '', fileName: '', message: t("选择文件失败：") + err.message };
     }
   }
 

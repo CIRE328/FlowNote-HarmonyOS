@@ -10,6 +10,7 @@
 //    程序先用 CloudLLMService.probeAudioSupport 探测所接服务是否提供该接口，
 //    支持则正常转写，不支持则弹窗提示并暂不开放内容转写（仍可导入媒体信息）。
 
+import { t } from './I18nService';
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -48,7 +49,7 @@ export class MediaImportService {
           trackCount: meta.trackCount !== undefined ? meta.trackCount : '',
           hasAudio: meta.hasAudio !== undefined ? meta.hasAudio : '',
           hasVideo: meta.hasVideo !== undefined ? meta.hasVideo : '',
-          message: '元数据提取成功'
+          message: t("元数据提取成功")
         };
       } finally {
         await extractor.release();
@@ -59,7 +60,7 @@ export class MediaImportService {
         success: false,
         title: '', duration: '', mimeType: '', sampleRate: '', trackCount: '',
         hasAudio: '', hasVideo: '',
-        message: '元数据提取失败：' + e.message
+        message: t("元数据提取失败：") + e.message
       };
     } finally {
       if (file !== null) {
@@ -80,9 +81,9 @@ export class MediaImportService {
       return {
         ok: false,
         text: '',
-        source: '导入音频 · 端侧离线转写',
-        error: '端侧离线转写目前仅直接支持 WAV（PCM 16-bit）；.' + suffix +
-          ' 需先转为 WAV，或开启云端转写',
+        source: t("导入音频 · 端侧离线转写"),
+        error: t("端侧离线转写目前仅直接支持 WAV（PCM 16-bit）；.") + suffix +
+          t(" 需先转为 WAV，或开启云端转写"),
         slices: 0,
         durationMs: Date.now() - started,
         cancelled: false
@@ -93,21 +94,21 @@ export class MediaImportService {
 
   // 把元数据拼成一段可读摘要，作为音视频笔记的正文
   static summarize(m: MediaMetadataResult, fileName: string): string {
-    const lines: string[] = ['已导入音视频：' + fileName];
+    const lines: string[] = [t("已导入音视频：") + fileName];
     if (m.title.length > 0) {
-      lines.push('标题：' + m.title);
+      lines.push(t("标题：") + m.title);
     }
     if (m.duration.length > 0) {
-      lines.push('时长：' + m.duration);
+      lines.push(t("时长：") + m.duration);
     }
     if (m.mimeType.length > 0) {
-      lines.push('格式：' + m.mimeType);
+      lines.push(t("格式：") + m.mimeType);
     }
     if (m.sampleRate.length > 0) {
-      lines.push('采样率：' + m.sampleRate + ' Hz');
+      lines.push(t("采样率：") + m.sampleRate + ' Hz');
     }
     if (m.trackCount.length > 0) {
-      lines.push('轨道数：' + m.trackCount);
+      lines.push(t("轨道数：") + m.trackCount);
     }
     return lines.join('\n');
   }

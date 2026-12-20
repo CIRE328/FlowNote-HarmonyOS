@@ -19,6 +19,7 @@ import { PromptBuilder, PromptBundle } from './PromptBuilder';
 import { AIService } from './AIService';
 import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
 import { MaterialStore, MaterialItem } from './MaterialStore';
+import { t } from './I18nService';
 
 interface PlanTask {
   title: string;
@@ -36,11 +37,11 @@ export class GoalPlanService {
 
     const canCloud: boolean = LLMConfigService.isFeatureEnabled(config, 'goalPlan');
     if (!canCloud) {
-      let reason: string = '目标与学习计划的云端调用已在详细功能设置中关闭';
+      let reason: string = t('目标与学习计划的云端调用已在详细功能设置中关闭');
       if (!config.enabled) {
-        reason = '云端大模型已关闭';
+        reason = t('云端大模型已关闭');
       } else if (!LLMConfigService.ready(config)) {
-        reason = '云端配置不完整';
+        reason = t('云端配置不完整');
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         reason);
@@ -61,7 +62,7 @@ export class GoalPlanService {
     }
     if (result.content.trim().length === 0) {
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
-        '云端返回内容为空');
+        t('云端返回内容为空'));
       await GoalPlanService.persist(fallback);
       return fallback;
     }
@@ -72,7 +73,7 @@ export class GoalPlanService {
       goalTitle: goal.title,
       content: result.content.trim(),
       generatedAt: Date.now(),
-      source: '云端生成',
+      source: t('云端生成'),
       degraded: false,
       citation: bundle.citation,
       usedDimensions: bundle.usedDimensions,
@@ -80,7 +81,7 @@ export class GoalPlanService {
     };
     await GoalStore.addPlan(plan);
     return {
-      ok: true, plan: plan, source: '云端生成', degraded: false, error: ''
+      ok: true, plan: plan, source: t('云端生成'), degraded: false, error: ''
     };
   }
 
@@ -91,12 +92,12 @@ export class GoalPlanService {
   }
 
   private static describeGoal(goal: StudyGoal): string {
-    const scene: string = goal.scene === 'all' ? '课堂内与课下都要覆盖'
-      : SceneUtil.label(goal.scene) + '为主';
-    return '目标：' + goal.title + '；周期：' + GoalPeriod.label(goal.period) +
-      '；科目：' + (goal.course.length > 0 ? goal.course : '未指定') +
-      '；每周期可投入 ' + goal.minutesPerPeriod.toString() + ' 分钟；场景：' + scene +
-      (goal.note.length > 0 ? '；补充要求：' + goal.note : '');
+    const scene: string = goal.scene === 'all' ? t('课堂内与课下都要覆盖')
+      : t('{0}为主', SceneUtil.label(goal.scene));
+    return t('目标：') + goal.title + t('；周期：') + GoalPeriod.label(goal.period) +
+      t('；科目：') + (goal.course.length > 0 ? goal.course : t('未指定')) +
+      t('；每周期可投入 ') + goal.minutesPerPeriod.toString() + t(' 分钟；场景：') + scene +
+      (goal.note.length > 0 ? t('；补充要求：') + goal.note : '');
   }
 
   // 与目标科目匹配的会话；未填科目或无匹配时使用全部会话
@@ -167,13 +168,13 @@ export class GoalPlanService {
     for (const d of profile.dimensions) {
       if (d.key === ProfileDim.WEAK) {
         for (const s of d.slices) {
-          if (s.label !== '直接确认' && s.count > 0 && parts.length < 2) {
-            parts.push(s.label + ' ' + s.count.toString() + ' 条');
+          if (s.label !== t('直接确认') && s.count > 0 && parts.length < 2) {
+            parts.push(s.label + ' ' + s.count.toString() + t(' 条'));
           }
         }
       }
     }
-    return parts.join('、');
+    return parts.join(t('、'));
   }
 
   private static masteryPending(profile: LearnerProfile): string {
@@ -181,11 +182,11 @@ export class GoalPlanService {
       if (d.key === ProfileDim.MASTERY) {
         const parts: string[] = [];
         for (const s of d.slices) {
-          if ((s.label.indexOf('未掌握') >= 0 || s.label.indexOf('需巩固') >= 0) && s.count > 0) {
-            parts.push(s.label + ' ' + s.count.toString() + ' 张');
+          if ((s.label.indexOf(t('未掌握')) >= 0 || s.label.indexOf(t('需巩固')) >= 0) && s.count > 0) {
+            parts.push(s.label + ' ' + s.count.toString() + t(' 张'));
           }
         }
-        return parts.join('、');
+        return parts.join(t('、'));
       }
     }
     return '';
@@ -276,14 +277,14 @@ export class GoalPlanService {
     const inAlloc: number[] = GoalPlanService.allocate(inWeights, inMinutes);
     const inTasks: PlanTask[] = [
       {
-        title: '轻量采集',
+        title: t('轻量采集'),
         minutes: inAlloc[0],
-        detail: '课上只做低负担采集：拍照识别板书或开启语音转写，不逐字整理。'
+        detail: t('课上只做低负担采集：拍照识别板书或开启语音转写，不逐字整理。')
       },
       {
-        title: '标记存疑',
+        title: t('标记存疑'),
         minutes: inAlloc[1],
-        detail: '没听懂的地方随手记下或标为存疑，留到课下复核，不打断听课节奏。'
+        detail: t('没听懂的地方随手记下或标为存疑，留到课下复核，不打断听课节奏。')
       }
     ];
 
@@ -300,14 +301,14 @@ export class GoalPlanService {
       const baseAlloc: number[] = GoalPlanService.allocate(baseWeights, afterMinutes);
       afterTasks = [
         {
-          title: '浏览已确认记录',
+          title: t('浏览已确认记录'),
           minutes: baseAlloc[0],
-          detail: '当前无到期卡、无遗忘记录与未确认笔记，先回看已确认入库内容。'
+          detail: t('当前无到期卡、无遗忘记录与未确认笔记，先回看已确认入库内容。')
         },
         {
-          title: '预习或补充资料',
+          title: t('预习或补充资料'),
           minutes: baseAlloc[1],
-          detail: '资料库暂无新增资料，可先阅读教材或导入新资料。'
+          detail: t('资料库暂无新增资料，可先阅读教材或导入新资料。')
         }
       ];
     } else {
@@ -320,91 +321,87 @@ export class GoalPlanService {
       const alloc: number[] = GoalPlanService.allocate(weights, afterMinutes);
       if (hasDue) {
         afterTasks.push({
-          title: '到期复习',
+          title: t('到期复习'),
           minutes: alloc[0],
-          detail: '按间隔重复排程完成今日到期的 ' + dueCount.toString() +
-            ' 张复习卡，优先处理已到期/新卡。'
+          detail: t('按间隔重复排程完成今日到期的 {0} 张复习卡，优先处理已到期/新卡。', dueCount.toString())
         });
       }
       if (hasLapse) {
-        let detail: string = '重点重做遗忘卡：';
+        let detail: string = t('重点重做遗忘卡：');
         if (lapseCardCount > 0) {
-          detail = detail + lapseCardCount.toString() + ' 张卡累计遗忘 ' +
-            lapseTotal.toString() + ' 次';
+          detail = detail + t('{0} 张卡累计遗忘 {1} 次', lapseCardCount.toString(), lapseTotal.toString());
         }
         if (lowEaseCount > 0) {
-          detail = detail + (lapseCardCount > 0 ? '，' : '') + lowEaseCount.toString() +
-            ' 张卡难度因子低于 2.2';
+          detail = detail + (lapseCardCount > 0 ? t('，') : '') +
+            t('{0} 张卡难度因子低于 2.2', lowEaseCount.toString());
         }
-        detail = detail + '；逐张回看原文并口述答案。';
+        detail = detail + t('；逐张回看原文并口述答案。');
         afterTasks.push({
-          title: '遗忘疑点',
+          title: t('遗忘疑点'),
           minutes: alloc[1],
           detail: detail
         });
       }
       if (hasUnconfirmed) {
         afterTasks.push({
-          title: '未确认入库',
+          title: t('未确认入库'),
           minutes: alloc[2],
-          detail: '在笔记页逐条核对 ' + unconfirmedCount.toString() +
-            ' 条未确认/待确认记录，确认或修正后再入库。'
+          detail: t('在笔记页逐条核对 {0} 条未确认/待确认记录，确认或修正后再入库。', unconfirmedCount.toString())
         });
       }
       if (hasReading) {
         afterTasks.push({
-          title: '新资料阅读',
+          title: t('新资料阅读'),
           minutes: alloc[3],
-          detail: '阅读近 7 天新增的 ' + freshMaterials.toString() +
-            ' 份资料，摘记要点后可加入资料库整理。'
+          detail: t('阅读近 7 天新增的 {0} 份资料，摘记要点后可加入资料库整理。', freshMaterials.toString())
         });
       }
     }
 
     const period: string = GoalPeriod.label(goal.period);
-    const course: string = goal.course.length > 0 ? goal.course : '当前课程';
-    const sceneText: string = goal.scene === 'all' ? '课堂内与课下'
+    const course: string = goal.course.length > 0 ? goal.course : t('当前课程');
+    const sceneText: string = goal.scene === 'all' ? t('课堂内与课下')
       : SceneUtil.label(goal.scene);
     const weakText: string = GoalPlanService.weakSummary(profile);
     const masteryText: string = GoalPlanService.masteryPending(profile);
 
     const lines: string[] = [];
-    lines.push('【本地排期算法 · 端侧确定性排期，非云端大模型生成】');
-    lines.push('原因：' + reason + '。以下依据本机目标参数、复习排程与画像统计排期。');
+    lines.push(t('【本地排期算法 · 端侧确定性排期，非云端大模型生成】'));
+    lines.push(t('原因：{0}。以下依据本机目标参数、复习排程与画像统计排期。', reason));
     lines.push('');
-    lines.push('目标：' + goal.title + '（' + course + ' · ' + period + ' · 场景：' + sceneText +
-      ' · 每周期 ' + totalMinutes.toString() + ' 分钟）');
-    lines.push('排期依据：今日到期卡 ' + dueCount.toString() + ' 张；遗忘卡 ' +
-      lapseCardCount.toString() + ' 张（累计遗忘 ' + lapseTotal.toString() + ' 次）；低难度因子卡 ' +
-      lowEaseCount.toString() + ' 张；未确认笔记 ' + unconfirmedCount.toString() +
-      ' 条；近 7 天新增资料 ' + freshMaterials.toString() + ' 份。');
-    lines.push('画像参考：薄弱环节 ' + (weakText.length > 0 ? weakText : '暂无统计') +
-      (masteryText.length > 0 ? '；掌握度待巩固 ' + masteryText : ''));
+    lines.push(t('目标：') + goal.title + '（' + course + ' · ' + period + t(' · 场景：') + sceneText +
+      t(' · 每周期 ') + totalMinutes.toString() + t(' 分钟）'));
+    lines.push(t('排期依据：今日到期卡 ') + dueCount.toString() + t(' 张；遗忘卡 ') +
+      lapseCardCount.toString() + t(' 张（累计遗忘 ') + lapseTotal.toString() +
+      t(' 次）；低难度因子卡 ') + lowEaseCount.toString() + t(' 张；未确认笔记 ') +
+      unconfirmedCount.toString() + t(' 条；近 7 天新增资料 ') + freshMaterials.toString() + t(' 份。'));
+    lines.push(t('画像参考：薄弱环节 ') + (weakText.length > 0 ? weakText : t('暂无统计')) +
+      (masteryText.length > 0 ? t('；掌握度待巩固 ') + masteryText : ''));
 
     if (includeIn) {
       lines.push('');
-      lines.push('【课堂内】（约 ' + inMinutes.toString() + ' 分钟）');
+      lines.push(t('【课堂内】（约 {0} 分钟）', inMinutes.toString()));
       for (let i = 0; i < inTasks.length; i++) {
-        const t: PlanTask = inTasks[i];
-        lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
-          ' 分钟）：' + t.detail);
+        const task: PlanTask = inTasks[i];
+        lines.push((i + 1).toString() + '. ' + task.title + t('（约 ') + task.minutes.toString() +
+          t(' 分钟）：') + task.detail);
       }
     }
 
     if (includeAfter) {
       lines.push('');
-      lines.push('【课下】（约 ' + afterMinutes.toString() + ' 分钟）');
+      lines.push(t('【课下】（约 {0} 分钟）', afterMinutes.toString()));
       for (let i = 0; i < afterTasks.length; i++) {
-        const t: PlanTask = afterTasks[i];
-        lines.push((i + 1).toString() + '. ' + t.title + '（约 ' + t.minutes.toString() +
-          ' 分钟）：' + t.detail);
+        const task: PlanTask = afterTasks[i];
+        lines.push((i + 1).toString() + '. ' + task.title + t('（约 ') + task.minutes.toString() +
+          t(' 分钟）：') + task.detail);
       }
     }
 
     lines.push('');
-    lines.push('说明：以上为可解释的确定性排期，所有任务均来自本机数据；开启并配置云端大模型后可生成结合画像的个性化计划。');
+    lines.push(t('说明：以上为可解释的确定性排期，所有任务均来自本机数据；开启并配置云端大模型后可生成结合画像的个性化计划。'));
 
-    const source: string = '本地排期算法';
+    const source: string = t('本地排期算法');
     const localDims: string[] = [ProfileDim.COURSE, ProfileDim.SCENE,
       ProfileDim.WEAK, ProfileDim.MASTERY];
     const plan: StudyPlan = {
@@ -421,7 +418,7 @@ export class GoalPlanService {
     };
     return {
       ok: true, plan: plan, source: source, degraded: true,
-      error: '云端未参与：' + reason
+      error: t('云端未参与：') + reason
     };
   }
 }

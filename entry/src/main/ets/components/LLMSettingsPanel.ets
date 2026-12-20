@@ -5,6 +5,7 @@
 // 【用户可控】开关关闭后 CloudLLMService 会短路所有请求；提供「清除配置」。
 //            折叠分组「详细功能设置」可精细控制 6 个功能是否调用在线大模型。
 
+import { t } from '../model/I18nService';
 import { LLMConfig, LLMConfigService, LLMFeatureFlags, LLMFeatureKey } from '../model/LLMConfigService';
 import { CloudLLMService } from '../model/CloudLLMService';
 import { WebSearchService } from '../model/WebSearchService';
@@ -20,38 +21,39 @@ interface FeatureItem {
 const FEATURE_ITEMS: FeatureItem[] = [
   {
     key: 'captureTranslate',
-    title: '采集后自动翻译',
-    desc: '关闭后不再自动生成译文笔记（无本地翻译替代）'
+    title: t("采集后自动翻译"),
+    desc: t("关闭后不再自动生成译文笔记（无本地翻译替代）")
   },
   {
     key: 'audioTranscribe',
-    title: '音频云端转写',
-    desc: '关闭后仅使用端侧离线转写（仅中文、单段 ≤56s）'
+    title: t("音频云端转写"),
+    desc: t("关闭后仅使用端侧离线转写（仅中文、单段 ≤56s）")
   },
   {
     key: 'doubtDiscovery',
-    title: '疑点发现',
-    desc: '关闭后改用端侧规则与学习统计（无深层语义追问）'
+    title: t("疑点发现"),
+    desc: t("关闭后改用端侧规则与学习统计（无深层语义追问）")
   },
   {
     key: 'materialOrganize',
-    title: '资料整理与摘要',
-    desc: '关闭后改用端侧关键词聚簇与抽取式摘要（无外文摘要）'
+    title: t("资料整理与摘要"),
+    desc: t("关闭后改用端侧关键词聚簇与抽取式摘要（无外文摘要）")
   },
   {
     key: 'goalPlan',
-    title: '目标与学习计划',
-    desc: '关闭后改用本地排期算法（按时长、复习与画像分配）'
+    title: t("目标与学习计划"),
+    desc: t("关闭后改用本地排期算法（按时长、复习与画像分配）")
   },
   {
     key: 'profileQA',
-    title: '画像问答与技能编排',
-    desc: '关闭后无法发起自由问答与端云工具调用'
+    title: t("画像问答与技能编排"),
+    desc: t("关闭后无法发起自由问答与端云工具调用")
   }
 ];
 
 @Component
 export struct LLMSettingsPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @State llmEnabled: boolean = false;
   @State baseUrl: string = '';
   @State apiKey: string = '';
@@ -110,20 +112,20 @@ export struct LLMSettingsPanel {
     const ep: string = this.searchEndpoint.trim();
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       this.searchResultOk = false;
-      this.searchResultText = '为了你的数据安全请配置服务地址为以https://开头';
+      this.searchResultText = t("为了你的数据安全请配置服务地址为以https://开头");
       await this.showHttpsDialog();
       return;
     }
     const ok: boolean = await WebSearchService.configure(ep, this.searchKey);
     if (!ok) {
       this.searchResultOk = false;
-      this.searchResultText = '检索配置保存失败，请重试';
-      promptAction.showToast({ message: '检索配置保存失败，请重试', duration: 1800 });
+      this.searchResultText = t("检索配置保存失败，请重试");
+      promptAction.showToast({ message: t("检索配置保存失败，请重试"), duration: 1800 });
       return;
     }
     this.searchEndpoint = ep;
     this.searchKey = this.searchKey.trim();
-    promptAction.showToast({ message: '检索端点已保存', duration: 1800 });
+    promptAction.showToast({ message: t("检索端点已保存"), duration: 1800 });
   }
 
   private async clearSearchConfig(): Promise<void> {
@@ -131,20 +133,20 @@ export struct LLMSettingsPanel {
     this.searchEndpoint = '';
     this.searchKey = '';
     this.searchResultOk = false;
-    this.searchResultText = '已清除检索端点配置';
-    promptAction.showToast({ message: '已清除检索端点配置', duration: 1600 });
+    this.searchResultText = t("已清除检索端点配置");
+    promptAction.showToast({ message: t("已清除检索端点配置"), duration: 1600 });
   }
 
   private async testSearchConnection(): Promise<void> {
     const ep: string = this.searchEndpoint.trim();
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       this.searchResultOk = false;
-      this.searchResultText = '为了你的数据安全请配置服务地址为以https://开头';
+      this.searchResultText = t("为了你的数据安全请配置服务地址为以https://开头");
       await this.showHttpsDialog();
       return;
     }
     this.searchTesting = true;
-    this.searchResultText = '正在连接…';
+    this.searchResultText = t("正在连接…");
     const result = await WebSearchService.testConnection(ep, this.searchKey);
     this.searchTesting = false;
     this.searchResultOk = result.ok;
@@ -167,9 +169,9 @@ export struct LLMSettingsPanel {
   private async showHttpsDialog(): Promise<void> {
     try {
       await promptAction.showDialog({
-        title: '服务地址协议不安全',
-        message: '为了你的数据安全请配置服务地址为以https://开头',
-        buttons: [{ text: '我知道了', color: Theme.PRIMARY }]
+        title: t("服务地址协议不安全"),
+        message: t("为了你的数据安全请配置服务地址为以https://开头"),
+        buttons: [{ text: t("我知道了"), color: Theme.PRIMARY }]
       });
     } catch (error) {
       // 用户关闭弹窗
@@ -180,18 +182,18 @@ export struct LLMSettingsPanel {
     const url: string = this.baseUrl.trim();
     if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
       this.resultOk = false;
-      this.resultText = '为了你的数据安全请配置服务地址为以https://开头';
+      this.resultText = t("为了你的数据安全请配置服务地址为以https://开头");
       await this.showHttpsDialog();
       return;
     }
     const saved: boolean = await LLMConfigService.save(this.current());
     if (!saved) {
       this.resultOk = false;
-      this.resultText = '密钥保存失败，请重试';
-      promptAction.showToast({ message: '密钥保存失败，请重试', duration: 1800 });
+      this.resultText = t("密钥保存失败，请重试");
+      promptAction.showToast({ message: t("密钥保存失败，请重试"), duration: 1800 });
       return;
     }
-    promptAction.showToast({ message: '配置已保存到本机', duration: 1600 });
+    promptAction.showToast({ message: t("配置已保存到本机"), duration: 1600 });
   }
 
   private async autoSave(): Promise<void> {
@@ -256,35 +258,35 @@ export struct LLMSettingsPanel {
     this.features = LLMConfigService.defaultFeatures();
     this.userChangedToggles = true;
     this.autoSave();
-    promptAction.showToast({ message: '已恢复全部功能为开启', duration: 1600 });
+    promptAction.showToast({ message: t("已恢复全部功能为开启"), duration: 1600 });
   }
 
   private async testConnection(): Promise<void> {
     const config: LLMConfig = this.current();
     if (config.baseUrl.length > 0 && !LLMConfigService.isHttpsBaseUrl(config.baseUrl)) {
       this.resultOk = false;
-      this.resultText = '为了你的数据安全请配置服务地址为以https://开头';
+      this.resultText = t("为了你的数据安全请配置服务地址为以https://开头");
       await this.showHttpsDialog();
       return;
     }
     if (!LLMConfigService.ready(config)) {
       this.resultOk = false;
-      this.resultText = '请先开启，并填写服务地址、API Key 与模型名';
+      this.resultText = t("请先开启，并填写服务地址、API Key 与模型名");
       return;
     }
     this.testing = true;
-    this.resultText = '正在连接…';
+    this.resultText = t("正在连接…");
     // 「测试连接」只校验总配置，不受任何子功能开关影响
     const result = await CloudLLMService.testConnection(config);
     this.testing = false;
     this.resultOk = result.ok;
     if (result.ok) {
-      this.resultText = '连接成功（' + result.latencyMs.toString() + ' ms）：' +
+      this.resultText = t("连接成功（") + result.latencyMs.toString() + ' ms）：' +
         result.content.substring(0, 40);
       await LLMConfigService.save(config);
     } else {
       this.resultOk = false;
-      this.resultText = '连接失败：' + result.error;
+      this.resultText = t("连接失败：") + result.error;
     }
   }
 
@@ -298,21 +300,21 @@ export struct LLMSettingsPanel {
     this.features = base.features;
     this.userChangedToggles = false;
     this.resultOk = false;
-    this.resultText = '已清除本机 API 配置';
-    promptAction.showToast({ message: '已清除 API 配置', duration: 1600 });
+    this.resultText = t("已清除本机 API 配置");
+    promptAction.showToast({ message: t("已清除 API 配置"), duration: 1600 });
   }
 
   @Builder
   mainView() {
     Column() {
-        Text('在线大模型')
+        Text(t("在线大模型"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: Theme.SP_SM })
 
-        Text('本应用以云端 API 大模型为主推理，端侧模型仅负责识图、语音等辅助感知。请自行填入服务商提供的密钥。')
+        Text(t("本应用以云端 API 大模型为主推理，端侧模型仅负责识图、语音等辅助感知。请自行填入服务商提供的密钥。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
@@ -320,10 +322,10 @@ export struct LLMSettingsPanel {
 
         Row() {
           Column() {
-            Text('启用云端大模型')
+            Text(t("启用云端大模型"))
               .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT)
-            Text('关闭后不会发出任何云端请求')
+            Text(t("关闭后不会发出任何云端请求"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
               .margin({ top: 2 })
@@ -345,11 +347,11 @@ export struct LLMSettingsPanel {
         Column() {
           Row() {
             Column() {
-              Text('详细功能设置')
+              Text(t("详细功能设置"))
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
-              Text('精细控制 6 个调用在线大模型的功能')
+              Text(t("精细控制 6 个调用在线大模型的功能"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 2 })
@@ -357,8 +359,8 @@ export struct LLMSettingsPanel {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             Text(this.llmEnabled
-              ? '已开启 ' + this.enabledFeatureCount().toString() + '/6 项'
-              : '总开关未开启')
+              ? t("已开启 ") + this.enabledFeatureCount().toString() + t("/6 项")
+              : t("总开关未开启"))
               .fontSize(Theme.FS_SMALL)
               .fontColor(this.llmEnabled ? Theme.PRIMARY : Theme.TEXT_HINT)
               .margin({ right: Theme.SP_SM })
@@ -381,7 +383,7 @@ export struct LLMSettingsPanel {
                 .color(Theme.DIVIDER)
                 .margin({ left: Theme.SP_LG })
 
-              Text('按需关闭个别云端能力；关闭后对应功能会自动改用端侧能力，或跳过云端请求并提示。')
+              Text(t("按需关闭个别云端能力；关闭后对应功能会自动改用端侧能力，或跳过云端请求并提示。"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.TEXT_SECONDARY)
                 .width('100%')
@@ -392,7 +394,7 @@ export struct LLMSettingsPanel {
                   SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
                     .fontSize(14)
                     .fontColor([Theme.WARNING])
-                  Text('总开关未开启')
+                  Text(t("总开关未开启"))
                     .fontSize(Theme.FS_SMALL)
                     .fontColor(Theme.WARNING)
                     .margin({ left: 6 })
@@ -406,7 +408,7 @@ export struct LLMSettingsPanel {
 
               Row() {
                 Blank()
-                Button('恢复全开')
+                Button(t("恢复全开"))
                   .height(32)
                   .fontSize(Theme.FS_SMALL)
                   .backgroundColor(Theme.PRIMARY_LIGHT)
@@ -453,7 +455,7 @@ export struct LLMSettingsPanel {
                 }
               }, (item: FeatureItem) => item.key)
 
-              Text('子开关变更后自动保存到本机；「测试连接」不受子开关影响。')
+              Text(t("子开关变更后自动保存到本机；「测试连接」不受子开关影响。"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .width('100%')
@@ -470,12 +472,12 @@ export struct LLMSettingsPanel {
         .margin({ bottom: Theme.SP_LG })
 
         Column() {
-          Text('服务地址 Base URL')
+          Text(t("服务地址 Base URL"))
             .fontSize(Theme.FS_SMALL)
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: '请输入服务地址', text: this.baseUrl })
+          TextInput({ placeholder: t("请输入服务地址"), text: this.baseUrl })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -483,7 +485,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onChange((value: string) => { this.baseUrl = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：https://api.deepseek.com')
+          Text(t("示例：https://api.deepseek.com"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -499,7 +501,7 @@ export struct LLMSettingsPanel {
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: '请输入API Key', text: this.apiKey })
+          TextInput({ placeholder: t("请输入API Key"), text: this.apiKey })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -508,7 +510,7 @@ export struct LLMSettingsPanel {
             .type(InputType.Password)
             .onChange((value: string) => { this.apiKey = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：sk-...')
+          Text(t("示例：sk-..."))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -519,12 +521,12 @@ export struct LLMSettingsPanel {
         .margin({ bottom: Theme.SP_MD })
 
         Column() {
-          Text('模型名')
+          Text(t("模型名"))
             .fontSize(Theme.FS_SMALL)
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: '请输入模型名', text: this.model })
+          TextInput({ placeholder: t("请输入模型名"), text: this.model })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -532,7 +534,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onChange((value: string) => { this.model = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：deepseek-flash')
+          Text(t("示例：deepseek-flash"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -542,20 +544,20 @@ export struct LLMSettingsPanel {
         .alignItems(HorizontalAlign.Start)
         .margin({ bottom: Theme.SP_SM })
 
-        Text('兼容 OpenAI /chat/completions 协议的服务商均可接入；地址可填到 /v1 或完整接口路径。')
+        Text(t("兼容 OpenAI /chat/completions 协议的服务商均可接入；地址可填到 /v1 或完整接口路径。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
           .margin({ bottom: Theme.SP_SM })
 
-        Text('密钥通过系统安全存储加密保存在本机，可随时清除。')
+        Text(t("密钥通过系统安全存储加密保存在本机，可随时清除。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.WARNING)
           .width('100%')
           .margin({ bottom: Theme.SP_LG })
 
         Row() {
-          Button('保存配置')
+          Button(t("保存配置"))
             .layoutWeight(1)
             .height(38)
             .fontSize(Theme.FS_SMALL)
@@ -564,7 +566,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onClick(() => { this.saveConfig(); })
           Blank().width(8)
-          Button(this.testing ? '连接中…' : '测试连接')
+          Button(this.testing ? t("连接中…") : t("测试连接"))
             .layoutWeight(1)
             .height(38)
             .fontSize(Theme.FS_SMALL)
@@ -584,7 +586,7 @@ export struct LLMSettingsPanel {
             .margin({ top: Theme.SP_MD })
         }
 
-        Button('清除 API 配置')
+        Button(t("清除 API 配置"))
           .width('100%')
           .height(38)
           .fontSize(Theme.FS_SMALL)
@@ -596,26 +598,26 @@ export struct LLMSettingsPanel {
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('联网检索')
+        Text(t("联网检索"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: Theme.SP_SM })
 
-        Text('默认内置必应搜索，自定义端点不可用时自动回退。')
+        Text(t("默认使用内置必应搜索；若配置了自定义端点则优先使用，自定义端点不可用时如实提示失败，不自动回退内置必应。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
         Column() {
-          Text('自定义端点（可选）')
+          Text(t("自定义端点（可选）"))
             .fontSize(Theme.FS_SMALL)
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: '请输入检索端点', text: this.searchEndpoint })
+          TextInput({ placeholder: t("请输入检索端点"), text: this.searchEndpoint })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -623,7 +625,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onChange((value: string) => { this.searchEndpoint = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：https://your-search-endpoint/search')
+          Text(t("示例：https://your-search-endpoint/search"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -634,12 +636,12 @@ export struct LLMSettingsPanel {
         .margin({ bottom: Theme.SP_MD })
 
         Column() {
-          Text('API Key（可选）')
+          Text(t("API Key（可选）"))
             .fontSize(Theme.FS_SMALL)
             .fontColor(Theme.TEXT_SECONDARY)
             .width('100%')
             .margin({ bottom: 4 })
-          TextInput({ placeholder: '请输入API Key', text: this.searchKey })
+          TextInput({ placeholder: t("请输入API Key"), text: this.searchKey })
             .width('100%')
             .height(40)
             .fontSize(Theme.FS_BODY)
@@ -648,7 +650,7 @@ export struct LLMSettingsPanel {
             .type(InputType.Password)
             .onChange((value: string) => { this.searchKey = value; })
           // 示例固定显示（输入后也不消失），框内占位文字由系统在输入时自动隐藏
-          Text('示例：Bearer Key')
+          Text(t("示例：Bearer Key"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .width('100%')
@@ -658,14 +660,14 @@ export struct LLMSettingsPanel {
         .alignItems(HorizontalAlign.Start)
         .margin({ bottom: Theme.SP_SM })
 
-        Text('密钥通过系统安全存储加密保存在本机，可随时清除。')
+        Text(t("密钥通过系统安全存储加密保存在本机，可随时清除。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.WARNING)
           .width('100%')
           .margin({ bottom: Theme.SP_LG })
 
         Row() {
-          Button('保存检索配置')
+          Button(t("保存检索配置"))
             .layoutWeight(1)
             .height(38)
             .fontSize(Theme.FS_SMALL)
@@ -674,7 +676,7 @@ export struct LLMSettingsPanel {
             .borderRadius(Theme.RADIUS_MD)
             .onClick(() => { this.saveSearchConfig(); })
           Blank().width(8)
-          Button(this.searchTesting ? '连接中…' : '测试连接')
+          Button(this.searchTesting ? t("连接中…") : t("测试连接"))
             .layoutWeight(1)
             .height(38)
             .fontSize(Theme.FS_SMALL)
@@ -694,7 +696,7 @@ export struct LLMSettingsPanel {
             .margin({ top: Theme.SP_MD })
         }
 
-        Button('清除检索配置')
+        Button(t("清除检索配置"))
           .width('100%')
           .height(38)
           .fontSize(Theme.FS_SMALL)
@@ -712,6 +714,7 @@ export struct LLMSettingsPanel {
     Column() {
       this.mainView()
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }

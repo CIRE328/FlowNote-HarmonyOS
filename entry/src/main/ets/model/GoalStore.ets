@@ -8,6 +8,7 @@
 //   计划里标注「云端生成」与引用了哪些画像维度。
 
 import { StorageService } from './StorageService';
+import { t } from './I18nService';
 
 export class GoalPeriod {
   static readonly DAILY: string = 'daily';
@@ -16,12 +17,12 @@ export class GoalPeriod {
 
   static label(v: string): string {
     if (v === GoalPeriod.WEEKLY) {
-      return '每周';
+      return t('每周');
     }
     if (v === GoalPeriod.MONTHLY) {
-      return '每月';
+      return t('每月');
     }
-    return '每天';
+    return t('每天');
   }
 
   static all(): string[] {

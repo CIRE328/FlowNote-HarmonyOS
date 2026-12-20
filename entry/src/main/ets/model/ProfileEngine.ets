@@ -21,6 +21,7 @@ import { StudySession, NoteSource, StudyScene } from './DataModels';
 import { StorageService } from './StorageService';
 import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
 import { MaterialStore, MaterialStats } from './MaterialStore';
+import { t } from './I18nService';
 import {
   ProfileDim, ProfileSlice, ProfileDimension, LearnerProfile, LearnerProfileStore
 } from './LearnerProfile';
@@ -83,9 +84,9 @@ export class ProfileEngine {
   private static buildVark(records: ConfirmedRecord[], feedback: Record<string, number>,
                            override: string): ProfileDimension {
     const buckets: Bucket[] = [
-      { label: '听觉型 A', count: 0 },
-      { label: '视觉型 V', count: 0 },
-      { label: '读写型 R', count: 0 }
+      { label: t('听觉型 A'), count: 0 },
+      { label: t('视觉型 V'), count: 0 },
+      { label: t('读写型 R'), count: 0 }
     ];
     for (const r of records) {
       if (r.source === NoteSource.AUDIO || r.source === NoteSource.RECORDING) {
@@ -104,10 +105,10 @@ export class ProfileEngine {
       }
     }
     const slices: ProfileSlice[] = ProfileEngine.toSlices(buckets, records.length);
-    const evidence: string = '推断口径：语音/录音记录 → 听觉型 A；板书/拍照记录 → 视觉型 V；' +
-      '手写批注 → 读写型 R。仅统计已确认入库的记录，是记录方式的统计推断，' +
-      '不代表真实认知偏好，请在画像页「校准偏向」修正。' +
-      (override.length > 0 ? '（已应用用户校准：' + override + '）' : '');
+    const evidence: string = t('推断口径：语音/录音记录 → 听觉型 A；板书/拍照记录 → 视觉型 V；') +
+      t('手写批注 → 读写型 R。仅统计已确认入库的记录，是记录方式的统计推断，') +
+      t('不代表真实认知偏好，请在画像页「校准偏向」修正。') +
+      (override.length > 0 ? t('（已应用用户校准：{0}）', override) : '');
     return {
       key: ProfileDim.VARK,
       label: ProfileDim.label(ProfileDim.VARK),
@@ -125,7 +126,7 @@ export class ProfileEngine {
     let total: number = 0;
     for (const r of records) {
       total++;
-      const name: string = r.course.length > 0 ? r.course : '未命名课程';
+      const name: string = r.course.length > 0 ? r.course : t('未命名课程');
       let hit: Bucket | null = null;
       for (const b of buckets) {
         if (b.label === name) {
@@ -144,7 +145,7 @@ export class ProfileEngine {
       label: ProfileDim.label(ProfileDim.COURSE),
       slices: ProfileEngine.toSlices(buckets, total),
       inferred: false,
-      evidence: '直接统计已确认入库记录的 course 字段（按条计数）；未填写课程归入「未命名课程」。',
+      evidence: t('直接统计已确认入库记录的 course 字段（按条计数）；未填写课程归入「未命名课程」。'),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.COURSE)
     };
   }
@@ -183,8 +184,8 @@ export class ProfileEngine {
       label: ProfileDim.label(ProfileDim.TERM),
       slices: ProfileEngine.toSlices(buckets, total),
       inferred: false,
-      evidence: '来自端侧 Natural Language Kit 分词产出的术语标签，按已确认记录的出现次数统计；' +
-        '最多展示前 ' + MAX_SLICES.toString() + ' 项，其余归「其他」。标签未经语义合并，可能有同义词重复。',
+      evidence: t('来自端侧 Natural Language Kit 分词产出的术语标签，按已确认记录的出现次数统计；') +
+        t('最多展示前 {0} 项，其余归「其他」。标签未经语义合并，可能有同义词重复。', MAX_SLICES.toString()),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.TERM)
     };
   }
@@ -193,10 +194,10 @@ export class ProfileEngine {
   private static buildWeak(records: ConfirmedRecord[],
                            feedback: Record<string, number>): ProfileDimension {
     const buckets: Bucket[] = [
-      { label: '低置信度', count: 0 },
-      { label: '曾被标疑', count: 0 },
-      { label: '曾修正', count: 0 },
-      { label: '直接确认', count: 0 }
+      { label: t('低置信度'), count: 0 },
+      { label: t('曾被标疑'), count: 0 },
+      { label: t('曾修正'), count: 0 },
+      { label: t('直接确认'), count: 0 }
     ];
     for (const r of records) {
       if (r.confidence < 0.75) {
@@ -217,9 +218,9 @@ export class ProfileEngine {
       label: ProfileDim.label(ProfileDim.WEAK),
       slices: ProfileEngine.toSlices(buckets, records.length),
       inferred: false,
-      evidence: '按已确认记录的 confidence / 是否曾被 AI 标为疑点 / 是否有修正留痕直接计数；' +
-        '一条记录可能同时命中多项，扇区计数之和可能大于记录数，比例按扇区计数总和归一化。' +
-        'AI 主动发现的疑点须经用户采纳才会反映到这里。',
+      evidence: t('按已确认记录的 confidence / 是否曾被 AI 标为疑点 / 是否有修正留痕直接计数；') +
+        t('一条记录可能同时命中多项，扇区计数之和可能大于记录数，比例按扇区计数总和归一化。') +
+        t('AI 主动发现的疑点须经用户采纳才会反映到这里。'),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.WEAK)
     };
   }
@@ -228,10 +229,10 @@ export class ProfileEngine {
   private static buildMastery(mastery: Record<string, number>,
                               feedback: Record<string, number>): ProfileDimension {
     const buckets: Bucket[] = [
-      { label: '未掌握 0', count: 0 },
-      { label: '需巩固 1', count: 0 },
-      { label: '基本掌握 2', count: 0 },
-      { label: '已掌握 3', count: 0 }
+      { label: t('未掌握 0'), count: 0 },
+      { label: t('需巩固 1'), count: 0 },
+      { label: t('基本掌握 2'), count: 0 },
+      { label: t('已掌握 3'), count: 0 }
     ];
     let total: number = 0;
     for (const key of Object.keys(mastery)) {
@@ -246,8 +247,8 @@ export class ProfileEngine {
       label: ProfileDim.label(ProfileDim.MASTERY),
       slices: ProfileEngine.toSlices(buckets, total),
       inferred: false,
-      evidence: '来自复习页「需巩固 / 已掌握」反馈写入的本机 review_mastery 记录；' +
-        '未产生复习反馈的笔记不计入，样本可能偏小。',
+      evidence: t('来自复习页「需巩固 / 已掌握」反馈写入的本机 review_mastery 记录；') +
+        t('未产生复习反馈的笔记不计入，样本可能偏小。'),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.MASTERY)
     };
   }
@@ -256,11 +257,11 @@ export class ProfileEngine {
   private static buildTime(records: ConfirmedRecord[],
                            feedback: Record<string, number>): ProfileDimension {
     const buckets: Bucket[] = [
-      { label: '早晨 5-8', count: 0 },
-      { label: '上午 8-12', count: 0 },
-      { label: '下午 12-18', count: 0 },
-      { label: '晚上 18-22', count: 0 },
-      { label: '深夜 22-5', count: 0 }
+      { label: t('早晨 5-8'), count: 0 },
+      { label: t('上午 8-12'), count: 0 },
+      { label: t('下午 12-18'), count: 0 },
+      { label: t('晚上 18-22'), count: 0 },
+      { label: t('深夜 22-5'), count: 0 }
     ];
     for (const r of records) {
       const hour: number = new Date(r.createdAt).getHours();
@@ -281,7 +282,7 @@ export class ProfileEngine {
       label: ProfileDim.label(ProfileDim.TIME),
       slices: ProfileEngine.toSlices(buckets, records.length),
       inferred: false,
-      evidence: '按已确认记录的实际生成时间的小时段统计；时间为设备本地时间。',
+      evidence: t('按已确认记录的实际生成时间的小时段统计；时间为设备本地时间。'),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.TIME)
     };
   }
@@ -299,16 +300,16 @@ export class ProfileEngine {
       }
     }
     const buckets: Bucket[] = [
-      { label: '课堂内', count: inClass },
-      { label: '课下', count: afterClass }
+      { label: t('课堂内'), count: inClass },
+      { label: t('课下'), count: afterClass }
     ];
     return {
       key: ProfileDim.SCENE,
       label: ProfileDim.label(ProfileDim.SCENE),
       slices: ProfileEngine.toSlices(buckets, inClass + afterClass),
       inferred: false,
-      evidence: '按已确认记录与上传资料标记的场景（课堂 / 课下）直接计数。' +
-        '采集页可切换场景，规划生成会据此分别给出课堂内与课下的建议。',
+      evidence: t('按已确认记录与上传资料标记的场景（课堂 / 课下）直接计数。') +
+        t('采集页可切换场景，规划生成会据此分别给出课堂内与课下的建议。'),
       weight: LearnerProfileStore.weightOf(feedback, ProfileDim.SCENE)
     };
   }
@@ -317,14 +318,14 @@ export class ProfileEngine {
   private static buildMaterial(mats: MaterialStats,
                                feedback: Record<string, number>): ProfileDimension {
     const buckets: Bucket[] = [
-      { label: '中文资料', count: mats.zh },
-      { label: '外文资料', count: mats.en },
-      { label: '其他语种', count: mats.other }
+      { label: t('中文资料'), count: mats.zh },
+      { label: t('外文资料'), count: mats.en },
+      { label: t('其他语种'), count: mats.other }
     ];
-    const evidence: string = '按用户上传资料的语言标记直接计数；已整理 ' +
-      mats.categorized.toString() + ' / ' + mats.total.toString() + ' 份，' +
-      '常见分类：' + (mats.topCategories.length > 0 ? mats.topCategories.join('、') : '暂无') + '。' +
-      '外文资料会在整理时由云端生成中文摘要与术语对照（需求 6），此处只统计数量，不推断内容。';
+    const evidence: string = t('按用户上传资料的语言标记直接计数；已整理 ') +
+      mats.categorized.toString() + ' / ' + mats.total.toString() + t(' 份，') +
+      t('常见分类：') + (mats.topCategories.length > 0 ? mats.topCategories.join('、') : t('暂无')) + '。' +
+      t('外文资料会在整理时由云端生成中文摘要与术语对照（需求 6），此处只统计数量，不推断内容。');
     return {
       key: ProfileDim.MATERIAL,
       label: ProfileDim.label(ProfileDim.MATERIAL),
@@ -355,7 +356,7 @@ export class ProfileEngine {
       }
     }
     if (rest > 0) {
-      kept.push({ label: '其他', count: rest });
+      kept.push({ label: t('其他'), count: rest });
     }
 
     const base: number = total > 0 ? total : 1;
@@ -381,11 +382,11 @@ export class ProfileEngine {
   private static summary(confirmed: number, mats: MaterialStats, sessionCount: number,
                          dims: ProfileDimension[], override: string): string {
     if (confirmed === 0 && mats.total === 0) {
-      return '画像为空：请先在笔记页确认记录，或在「资料」页上传学习资料。';
+      return t('画像为空：请先在笔记页确认记录，或在「资料」页上传学习资料。');
     }
-    let vark: string = '样本不足';
-    let course: string = '未知课程';
-    let scene: string = '未知';
+    let vark: string = t('样本不足');
+    let course: string = t('未知课程');
+    let scene: string = t('未知');
     for (const d of dims) {
       if (d.key === ProfileDim.VARK && d.slices.length > 0) {
         vark = d.slices[0].label;
@@ -397,10 +398,10 @@ export class ProfileEngine {
         scene = d.slices[0].label + ' ' + Math.round(d.slices[0].ratio * 100).toString() + '%';
       }
     }
-    const cal: string = override.length > 0 ? '（已校准）' : '（推断值，可校准）';
-    return '已确认 ' + confirmed.toString() + ' 条记录、上传 ' + mats.total.toString() +
-      ' 份资料（' + sessionCount.toString() + ' 个会话）；主导偏向 ' + vark + cal +
-      '；主要课程：' + course + '；主要场景：' + scene + '。';
+    const cal: string = override.length > 0 ? t('（已校准）') : t('（推断值，可校准）');
+    return t('已确认 ') + confirmed.toString() + t(' 条记录、上传 ') + mats.total.toString() +
+      t(' 份资料（') + sessionCount.toString() + t(' 个会话）；主导偏向 ') + vark + cal +
+      t('；主要课程：') + course + t('；主要场景：') + scene + '。';
   }
 
   // 【需求 1 核心】紧凑上下文：落盘保存，每次调用大模型直接读取。

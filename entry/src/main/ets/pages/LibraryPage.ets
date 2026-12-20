@@ -2,12 +2,14 @@
 // 第 6 个 Tab「资料」：资料整理 / 目标与计划 两个子视图。
 // 说明性文字统一收进左上角菜单「功能说明」。
 
+import { t } from '../model/I18nService';
 import { Theme } from '../components/Theme';
 import { MaterialPanel } from '../components/MaterialPanel';
 import { GoalPanel } from '../components/GoalPanel';
 
 @Component
 export struct LibraryPage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @State libTab: number = 0;
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
   @StorageLink('flownote_avoid_top_px') avoidTopPx: number = 0;
@@ -18,8 +20,8 @@ export struct LibraryPage {
       Column() {
         // 原生风格分段切换
         Row() {
-          this.tabButton(0, '资料整理', $r('sys.symbol.folder'))
-          this.tabButton(1, '目标与计划', $r('sys.symbol.flag'))
+          this.tabButton(0, t("资料整理"), $r('sys.symbol.folder'))
+          this.tabButton(1, t("目标与计划"), $r('sys.symbol.flag'))
         }
         .width('100%')
         .padding(4)
@@ -40,6 +42,7 @@ export struct LibraryPage {
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)

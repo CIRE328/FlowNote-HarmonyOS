@@ -20,6 +20,7 @@ import { LearnerProfile, ProfileDim } from './LearnerProfile';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
 import { WebSearchService, WebSearchOutcome } from './WebSearchService';
 import { NlpService, TokenResult } from './NlpService';
+import { t } from './I18nService';
 
 // 云端返回结构（字段可能缺失，逐项校验）
 interface RawCategory {
@@ -79,7 +80,7 @@ export class MaterialOrganizeService {
                         config: LLMConfig, cancelKey: string = ''): Promise<OrganizeResult> {
     const empty: OrganizeResult = emptyOrganizeResult();
     if (materials.length === 0) {
-      empty.error = '资料库为空，请先添加资料';
+      empty.error = t('资料库为空，请先添加资料');
       return empty;
     }
 
@@ -94,15 +95,15 @@ export class MaterialOrganizeService {
 
     const canCloud: boolean = LLMConfigService.isFeatureEnabled(config, 'materialOrganize');
     if (!canCloud) {
-      let reason: string = '资料整理的云端调用已在详细功能设置中关闭';
+      let reason: string = t('资料整理的云端调用已在详细功能设置中关闭');
       if (!config.enabled) {
-        reason = '云端大模型已关闭';
+        reason = t('云端大模型已关闭');
       } else if (!LLMConfigService.ready(config)) {
-        reason = '云端配置不完整';
+        reason = t('云端配置不完整');
       }
       // 功能关闭/云端不可用时不发起联网检索，直接走端侧本地整理
       return await MaterialOrganizeService.localFallback(materials, profile, citation, dims,
-        reason, '未联网：' + reason);
+        reason, t('未联网：') + reason);
     }
 
     // 需求 2：可选联网检索。关键词由用户资料标题组成，不上传笔记全文
@@ -137,7 +138,7 @@ export class MaterialOrganizeService {
     if (!parsed.ok) {
       // 模型返回非法 JSON：改用端侧整理并如实标注，而不是把空分类标成云端结果
       return await MaterialOrganizeService.localFallback(materials, profile, citation, dims,
-        '模型返回内容无法解析', search.reason);
+        t('模型返回内容无法解析'), search.reason);
     }
     // 联网状态以「本机是否真的检索到结果」为准，不采信模型自报，杜绝假联网
     parsed.webUsed = search.ok && search.hits.length > 0;
@@ -146,7 +147,7 @@ export class MaterialOrganizeService {
       for (const hit of search.hits) {
         parsed.webSources.push(hit.title.length > 0 ? hit.title : hit.url);
       }
-      parsed.webSources.push('检索说明：' + search.reason);
+      parsed.webSources.push(t('检索说明：') + search.reason);
     } else {
       parsed.webSources.push(search.reason);
     }
@@ -199,7 +200,7 @@ export class MaterialOrganizeService {
                dims: string[]): OrganizeResult {
     const result: OrganizeResult = emptyOrganizeResult();
     result.ok = true;
-    result.source = '云端生成';
+    result.source = t('云端生成');
     result.citation = citation;
     result.usedDimensions = dims;
 
@@ -210,16 +211,16 @@ export class MaterialOrganizeService {
     } catch (error) {
       result.ok = false;
       result.degraded = true;
-      result.source = '端侧关键词聚簇/抽取式摘要';
-      result.error = '模型返回不是合法 JSON，已改用端侧规则分类';
+      result.source = t('端侧关键词聚簇/抽取式摘要');
+      result.error = t('模型返回不是合法 JSON，已改用端侧规则分类');
       return MaterialOrganizeService.fillUncategorized(result, materials);
     }
 
     if (payload === null || typeof payload !== 'object') {
       result.ok = false;
       result.degraded = true;
-      result.source = '端侧关键词聚簇/抽取式摘要';
-      result.error = '模型返回结构异常，已改用端侧规则分类';
+      result.source = t('端侧关键词聚簇/抽取式摘要');
+      result.error = t('模型返回结构异常，已改用端侧规则分类');
       return MaterialOrganizeService.fillUncategorized(result, materials);
     }
 
@@ -262,7 +263,7 @@ export class MaterialOrganizeService {
         result.categories.push({
           name: name.length > 10 ? name.substring(0, 10) : name,
           itemIds: ids,
-          reason: reason.length > 0 ? reason : '云端按画像偏好归类'
+          reason: reason.length > 0 ? reason : t('云端按画像偏好归类')
         });
         count++;
       }
@@ -285,13 +286,13 @@ export class MaterialOrganizeService {
         if (zh.length === 0) {
           continue;
         }
-        let line: string = '【外文资料摘要 · 云端生成】' + id + '：' +
+        let line: string = t('【外文资料摘要 · 云端生成】') + id + '：' +
           (zh.length > 160 ? zh.substring(0, 160) : zh);
         if (Array.isArray(f.terms)) {
           const pairs: string[] = [];
-          let t: number = 0;
+          let termIdx: number = 0;
           for (const term of f.terms) {
-            if (t >= 3) {
+            if (termIdx >= 3) {
               break;
             }
             if (term === null || typeof term !== 'object') {
@@ -301,11 +302,11 @@ export class MaterialOrganizeService {
             const cn: string = typeof term.zh === 'string' ? term.zh.trim() : '';
             if (en.length > 0 && cn.length > 0) {
               pairs.push(en + ' → ' + cn);
-              t++;
+              termIdx++;
             }
           }
           if (pairs.length > 0) {
-            line = line + '\n术语对照：' + pairs.join('；');
+            line = line + '\n' + t('术语对照：') + pairs.join(t('；'));
           }
         }
         result.foreignNotes.push(line);
@@ -334,7 +335,7 @@ export class MaterialOrganizeService {
       result.categories.push({
         name: '未分类',
         itemIds: rest,
-        reason: '模型未归类或返回了无效 id，由本机兜底归入「未分类」'
+        reason: t('模型未归类或返回了无效 id，由本机兜底归入「未分类」')
       });
     }
     return result;
@@ -585,7 +586,7 @@ export class MaterialOrganizeService {
                                      webReason: string): Promise<OrganizeResult> {
     const result: OrganizeResult = emptyOrganizeResult();
     result.ok = true;
-    result.source = '端侧关键词聚簇/抽取式摘要';
+    result.source = t('端侧关键词聚簇/抽取式摘要');
     result.degraded = true;
     result.citation = citation;
     result.usedDimensions = dims;
@@ -673,7 +674,7 @@ export class MaterialOrganizeService {
       let baseName: string = kw.length > 0 ? kw : '';
       if (baseName.length === 0) {
         const first: MaterialItem = docs[members[0]].item;
-        baseName = first.course.trim().length > 0 ? first.course.trim() : '资料主题';
+        baseName = first.course.trim().length > 0 ? first.course.trim() : t('资料主题');
       }
       let name: string = baseName.length > 10 ? baseName.substring(0, 10) : baseName;
       let suffix: number = 2;
@@ -684,15 +685,14 @@ export class MaterialOrganizeService {
         suffix++;
       }
       usedNames.push(name);
-      let catReason: string = '端侧关键词聚簇：关键词「' +
+      let catReason: string = t('端侧关键词聚簇：关键词「') +
         (docs[members[0]].keywords.join('、').length > 0
-          ? docs[members[0]].keywords.join('、') : '无') + '」';
+          ? docs[members[0]].keywords.join('、') : t('无')) + '」';
       if (members.length > 1) {
-        catReason = catReason + '；簇内 ' + members.length.toString() +
-          ' 份资料 TF-IDF 余弦≥' + CLUSTER_COSINE.toString() + ' 或 Jaccard≥' +
-          CLUSTER_JACCARD.toString();
+        catReason = catReason + t('；簇内 {0} 份资料 TF-IDF 余弦≥{1} 或 Jaccard≥{2}',
+          members.length.toString(), CLUSTER_COSINE.toString(), CLUSTER_JACCARD.toString());
       } else {
-        catReason = catReason + '；未发现相似资料，单独成类';
+        catReason = catReason + t('；未发现相似资料，单独成类');
       }
       result.categories.push({ name: name, itemIds: validIds, reason: catReason });
     }
@@ -713,7 +713,7 @@ export class MaterialOrganizeService {
         result.categories.push({
           name: '其他资料',
           itemIds: overflowIds,
-          reason: '超出 6 个分类上限，按端侧聚簇结果并入「其他资料」'
+          reason: t('超出 6 个分类上限，按端侧聚簇结果并入「其他资料」')
         });
       }
     }
@@ -735,11 +735,11 @@ export class MaterialOrganizeService {
           const pct: number = Math.round(Math.max(cos, jac) * 100);
           const a: MaterialItem = docs[i].item;
           const b: MaterialItem = docs[j].item;
-          result.duplicateHints.push('疑似重复资料：「' +
-            (a.title.length > 14 ? a.title.substring(0, 14) + '…' : a.title) + '」与「' +
+          result.duplicateHints.push(t('疑似重复资料：「') +
+            (a.title.length > 14 ? a.title.substring(0, 14) + '…' : a.title) + t('」与「') +
             (b.title.length > 14 ? b.title.substring(0, 14) + '…' : b.title) +
-            '」相似度约 ' + pct.toString() + '%' +
-            (sameTitle ? '（标题相同）' : '') + '，建议核对是否重复。');
+            t('」相似度约 ') + pct.toString() + '%' +
+            (sameTitle ? t('（标题相同）') : '') + t('，建议核对是否重复。'));
         }
       }
     }
@@ -753,7 +753,7 @@ export class MaterialOrganizeService {
       if (summary.length > 0) {
         const title: string = d.item.title.length > 16
           ? d.item.title.substring(0, 16) + '…' : d.item.title;
-        result.summaries.push('【长文本抽取式摘要 · ' + title + '】' + summary);
+        result.summaries.push(t('【长文本抽取式摘要 · ') + title + '】' + summary);
       }
     }
 
@@ -765,14 +765,13 @@ export class MaterialOrganizeService {
       }
     }
     if (foreignIds.length > 0) {
-      result.foreignNotes.push('检测到 ' + foreignIds.length.toString() +
-        ' 份外文资料（id：' + foreignIds.join('、') +
-        '）。端侧不具备翻译能力，未生成中文译文；已提供端侧关键词与抽取式摘要，开启云端后可得到中文摘要与术语对照。');
+      result.foreignNotes.push(t('检测到 {0} 份外文资料（id：{1}）。端侧不具备翻译能力，未生成中文译文；已提供端侧关键词与抽取式摘要，开启云端后可得到中文摘要与术语对照。',
+        foreignIds.length.toString(), foreignIds.join('、')));
     }
 
-    result.error = '云端未参与：' + reason + '。以下为端侧' +
-      (nlpUsed ? ' textProcessing 分词' : '正则切词（textProcessing 不可用）') +
-      ' + TF-IDF 关键词聚簇与抽取式摘要，非生成式 AI 归纳。';
+    result.error = t('云端未参与：') + reason + t('。以下为端侧') +
+      (nlpUsed ? t(' textProcessing 分词') : t('正则切词（textProcessing 不可用）')) +
+      t(' + TF-IDF 关键词聚簇与抽取式摘要，非生成式 AI 归纳。');
     // 兜底：保证每份资料都有归属且 id 合法
     return MaterialOrganizeService.fillUncategorized(result, materials);
   }

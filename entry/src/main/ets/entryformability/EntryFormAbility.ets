@@ -19,13 +19,14 @@ const KEY_SCHEDULE: string = 'review_schedule_v1';
 // 卡片数据契约（ArkTS 要求对象字面量对应显式声明的接口）
 interface ReviewFormData {
   reviewCount: string;
+  lang: string;
 }
 
 export default class EntryFormAbility extends FormExtensionAbility {
 
   onAddForm(want: Want): formBindingData.FormBindingData {
     // 先返回默认数据，保证卡片立即显示
-    const defaultData: ReviewFormData = { reviewCount: '0' };
+    const defaultData: ReviewFormData = { reviewCount: '0', lang: 'zh-CN' };
     // 异步读取真实待复习数并刷新
     this.refreshCount(want);
     return formBindingData.createFormBindingData(defaultData);
@@ -39,7 +40,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
         return;
       }
       const count: number = await this.readPending();
-      const data: ReviewFormData = { reviewCount: count.toString() };
+      const lang: string = await this.readLang();
+      const data: ReviewFormData = { reviewCount: count.toString(), lang: lang };
       await formProvider.updateForm(formId, formBindingData.createFormBindingData(data));
     } catch (error) {
       const e = error as BusinessError;
@@ -89,6 +91,17 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
   }
 
+  // 读取主应用保存的界面语言，供卡片同步显示语言
+  private async readLang(): Promise<string> {
+    try {
+      const store = await preferences.getPreferences(this.context, STORE_NAME);
+      const lang: string = await store.get('language', 'zh-CN') as string;
+      return lang === 'en-US' ? 'en-US' : 'zh-CN';
+    } catch (error) {
+      return 'zh-CN';
+    }
+  }
+
   onUpdateForm(formId: string): void {
     // 定时刷新时重新读取待复习数
     this.updateById(formId);
@@ -97,7 +110,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
   private async updateById(formId: string): Promise<void> {
     try {
       const count: number = await this.readPending();
-      const data: ReviewFormData = { reviewCount: count.toString() };
+      const lang: string = await this.readLang();
+      const data: ReviewFormData = { reviewCount: count.toString(), lang: lang };
       await formProvider.updateForm(formId, formBindingData.createFormBindingData(data));
     } catch (error) {
       // 忽略刷新失败

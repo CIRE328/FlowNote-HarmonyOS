@@ -32,6 +32,7 @@ import {
 import { RelayService, RelayPackage } from '../model/RelayService';
 import { DistributedSyncService } from '../model/DistributedSyncService';
 import { ThemeModeService } from '../model/ThemeModeService';
+import { I18nService, t } from '../model/I18nService';
 
 const DOMAIN: number = 0x5200;
 const TAG: string = 'FlowNoteEntry';
@@ -61,6 +62,9 @@ export default class EntryAbility extends UIAbility {
 
   private async initData(): Promise<void> {
     await StorageService.init(this.context);
+    // 恢复上次保存的界面语言（默认简体中文），需在界面加载前写入 AppStorage
+    const savedLang: string = await I18nService.load();
+    I18nService.apply(savedLang);
     if (this.pendingContinuation) {
       this.pendingContinuation = false;
       const wasTrimmed: boolean = this.pendingContinuationTrimmed;
@@ -314,14 +318,14 @@ export default class EntryAbility extends UIAbility {
           this.pendingSyncTargetSessionId = pkg.sessionId;
           AppStorage.setOrCreate('flownote_pending_dosync', pkg.distributedSessionId);
         }
-        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, '已在' + currentLabel + '接续');
+        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, t('已在{0}接续', t(currentLabel)));
         let status: string = '';
         if (restored !== null && restored.length > 0) {
-          status = '已从其他设备恢复 ' + pkg.noteCount.toString() + ' 条笔记';
+          status = t('已从其他设备恢复 {0} 条笔记', pkg.noteCount.toString());
         } else if (pkg.distributedSessionId.length > 0) {
-          status = '仅恢复会话索引，等待跨设备同步完整笔记';
+          status = t('仅恢复会话索引，等待跨设备同步完整笔记');
         } else {
-          status = '接力包数据超限，未携带完整笔记';
+          status = t('接力包数据超限，未携带完整笔记');
         }
         AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
         hilog.info(DOMAIN, TAG, 'continuation restored=%{public}s trimmed=%{public}s',
@@ -365,7 +369,7 @@ export default class EntryAbility extends UIAbility {
     const targetSessionId: string = this.pendingSyncTargetSessionId;
     const granted: boolean = await DistributedSyncService.ensurePermission(this.context);
     if (!granted) {
-      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '跨设备同步未授权，无法接收完整笔记');
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, t('跨设备同步未授权，无法接收完整笔记'));
       return;
     }
     const ok: boolean = await DistributedSyncService.subscribe(this.context, sessionKey,
@@ -373,7 +377,7 @@ export default class EntryAbility extends UIAbility {
         this.applyRemoteSessions(payload, targetSessionId);
       });
     if (!ok) {
-      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '跨设备同步未连接，仅恢复会话索引');
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, t('跨设备同步未连接，仅恢复会话索引'));
     }
   }
 
@@ -405,7 +409,7 @@ export default class EntryAbility extends UIAbility {
       } else if (RelayService.hasSession(merged, remote[0].id)) {
         AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, remote[0].id);
       }
-      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '已同步其他设备的完整笔记');
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, t('已同步其他设备的完整笔记'));
       await ConfirmedNoteStore.syncFromSessions(merged);
       await this.backfillConfirmedMaterials(merged);
     } catch (error) {

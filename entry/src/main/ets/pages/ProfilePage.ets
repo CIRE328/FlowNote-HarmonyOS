@@ -2,6 +2,7 @@
 // 第 5 个 Tab：学习者画像 + 可视化饼图 + 学习规划问答。
 // 主界面只保留核心操作；口径与能力边界说明统一收进「功能说明」。
 
+import { t } from '../model/I18nService';
 import { StudySession } from '../model/DataModels';
 import { Theme } from '../components/Theme';
 import { PieChart } from '../components/PieChart';
@@ -21,6 +22,7 @@ const QA_CANCEL_PREFIX: string = 'profile_qa_';
 
 @Component
 export struct ProfilePage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
@@ -44,6 +46,7 @@ export struct ProfilePage {
   @State answering: boolean = false;
   @State answerStage: string = '';
   @State feedbackText: string = '';
+  @State feedbackDone: boolean = false;
   @State lastDims: string[] = [];
   @State useSkills: boolean = true;
   // 问答请求序号：仅最新一次发起的结果允许写回界面
@@ -63,7 +66,7 @@ export struct ProfilePage {
       varkOverride: '',
       feedback: {},
       sampleEnough: false,
-      summary: '正在生成画像…',
+      summary: t("正在生成画像…"),
       confirmedNoteCount: 0,
       materialCount: 0,
       compact: ''
@@ -122,7 +125,7 @@ export struct ProfilePage {
     this.selectedSlice = -1;
     this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
-    promptAction.showToast({ message: '画像已重新统计并保存到本机', duration: 1800 });
+    promptAction.showToast({ message: t("画像已重新统计并保存到本机"), duration: 1800 });
   }
 
   private currentDim(): ProfileDimension | null {
@@ -156,13 +159,13 @@ export struct ProfilePage {
   private async calibrate(vark: string): Promise<void> {
     await LearnerProfileStore.saveOverrideWithVersion(vark);
     await this.reload();
-    promptAction.showToast({ message: '已校准学习偏向：' + vark, duration: 1800 });
+    promptAction.showToast({ message: t("已校准学习偏向：") + vark, duration: 1800 });
   }
 
   private async resetProfile(): Promise<void> {
     await LearnerProfileStore.reset();
     await this.reload();
-    promptAction.showToast({ message: '已重置画像校准与反馈', duration: 1800 });
+    promptAction.showToast({ message: t("已重置画像校准与反馈"), duration: 1800 });
   }
 
   // 学习规划问答：PromptBuilder 注入画像 → 云端生成；可选走 SkillOrchestrator 让云端调用端侧技能
@@ -170,7 +173,7 @@ export struct ProfilePage {
   private async ask(): Promise<void> {
     const q: string = this.question.trim();
     if (q.length === 0) {
-      promptAction.showToast({ message: '请输入你的学习规划问题', duration: 1800 });
+      promptAction.showToast({ message: t("请输入你的学习规划问题"), duration: 1800 });
       return;
     }
     if (this.qaCancelKey.length > 0) {
@@ -187,6 +190,7 @@ export struct ProfilePage {
     this.answerCitation = '';
     this.answerSkills = '';
     this.feedbackText = '';
+    this.feedbackDone = false;
 
     try {
       const config: LLMConfig = await LLMConfigService.load();
@@ -195,11 +199,11 @@ export struct ProfilePage {
       }
       if (!LLMConfigService.isFeatureEnabled(config, 'profileQA')) {
         const reason: string = !config.enabled
-          ? '云端大模型已关闭'
+          ? t("云端大模型已关闭")
           : (!LLMConfigService.ready(config)
-            ? '云端配置不完整'
-            : '画像问答与技能编排已在「详细功能设置」中关闭');
-        promptAction.showToast({ message: reason + '，无法发起问答', duration: 2400 });
+            ? t("云端配置不完整")
+            : t("画像问答与技能编排已在「详细功能设置」中关闭"));
+        promptAction.showToast({ message: reason + t("，无法发起问答"), duration: 2400 });
         return;
       }
       // 需求 1：每次调用前都读取本地画像快照（签名变化会自动重算）
@@ -225,11 +229,11 @@ export struct ProfilePage {
           confirmSideEffect: async (skillName: string, title: string): Promise<boolean> => {
             try {
               const res = await promptAction.showDialog({
-                title: '确认执行端侧技能',
-                message: '模型请求调用「' + title + '」（' + skillName + '），该操作会在本机产生实际动作。是否允许执行？',
+                title: t("确认执行端侧技能"),
+                message: t("模型请求调用「") + title + '」（' + skillName + t("），该操作会在本机产生实际动作。是否允许执行？"),
                 buttons: [
-                  { text: '拒绝', color: Theme.TEXT_SECONDARY },
-                  { text: '允许', color: Theme.PRIMARY }
+                  { text: t("拒绝"), color: Theme.TEXT_SECONDARY },
+                  { text: t("允许"), color: Theme.PRIMARY }
                 ]
               });
               return res.index === 1;
@@ -247,9 +251,9 @@ export struct ProfilePage {
         if (run.ok) {
           this.answer = run.answer;
           this.answerSkills = run.calledSkills.length > 0
-            ? '本次调用端侧技能：' + run.calledSkills.join('、') +
-              (run.degraded ? '（部分降级）' : '')
-            : (run.degraded ? '模型未调用端侧技能，已降级为纯文本回答' : '本次未调用端侧技能');
+            ? t("本次调用端侧技能：") + run.calledSkills.join('、') +
+              (run.degraded ? t("（部分降级）") : '')
+            : (run.degraded ? t("模型未调用端侧技能，已降级为纯文本回答") : t("本次未调用端侧技能"));
         } else {
           this.answerError = run.error;
         }
@@ -262,14 +266,14 @@ export struct ProfilePage {
         }
         if (result.ok) {
           this.answer = result.content;
-          this.answerSkills = '本次未启用端侧技能编排';
+          this.answerSkills = t("本次未启用端侧技能编排");
         } else {
           this.answerError = result.error;
         }
       }
     } catch (error) {
       if (seq === this.qaSeq) {
-        this.answerError = '请求异常，请稍后重试';
+        this.answerError = t("请求异常，请稍后重试");
       }
     } finally {
       if (seq === this.qaSeq) {
@@ -279,13 +283,34 @@ export struct ProfilePage {
     }
   }
 
-  // 有用/无用反馈 → 回流校准被引用的画像维度权重
+  // 取消正在进行的问答请求：仅中断当前请求，不重新发起
+  private cancelAsk(): void {
+    if (!this.answering) {
+      return;
+    }
+    this.qaSeq++;
+    if (this.qaCancelKey.length > 0) {
+      CloudLLMService.cancel(this.qaCancelKey);
+      this.qaCancelKey = '';
+    }
+    this.answering = false;
+    this.answerStage = '';
+    this.answerError = '';
+    promptAction.showToast({ message: t("已取消本次提问"), duration: 1600 });
+  }
+
+  // 有用/无用反馈 → 回流校准被引用的画像维度权重（每次回答只记录一次，避免连点叠加权重）
   private async giveFeedback(useful: boolean): Promise<void> {
+    if (this.feedbackDone) {
+      promptAction.showToast({ message: t("本次回答已反馈"), duration: 1500 });
+      return;
+    }
+    this.feedbackDone = true;
     for (const key of this.lastDims) {
       await LearnerProfileStore.recordFeedback(key, useful);
     }
-    this.feedbackText = useful ? '已记录：该建议有用，相关维度权重上调' :
-      '已记录：该建议无用，相关维度权重下调';
+    this.feedbackText = useful ? t("已记录：该建议有用，相关维度权重上调") :
+      t("已记录：该建议无用，相关维度权重下调");
     await this.reload();
   }
 
@@ -295,12 +320,12 @@ export struct ProfilePage {
         // ===== 概览卡 =====
         Column() {
           Row() {
-            Text('画像摘要')
+            Text(t("画像摘要"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.PRIMARY)
               .fontWeight(FontWeight.Bold)
             Blank()
-            Text('已确认 ' + this.profile.confirmedNoteCount.toString() + ' · 资料 ' +
+            Text(t("已确认 ") + this.profile.confirmedNoteCount.toString() + t(" · 资料 ") +
               this.profile.materialCount.toString())
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
@@ -319,7 +344,7 @@ export struct ProfilePage {
               SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
                 .fontSize(14)
                 .fontColor([Theme.WARNING])
-              Text('样本不足 3 条，画像仅供参考')
+              Text(t("样本不足 3 条，画像仅供参考"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.WARNING)
                 .margin({ left: 6 })
@@ -332,7 +357,7 @@ export struct ProfilePage {
           }
 
           Row() {
-            Button('刷新画像')
+            Button(t("刷新画像"))
               .fontSize(Theme.FS_SMALL)
               .height(34)
               .layoutWeight(1)
@@ -341,7 +366,7 @@ export struct ProfilePage {
               .borderRadius(Theme.RADIUS_MD)
               .onClick(() => { this.forceRefresh(); })
             Blank().width(8)
-            Button('重置校准')
+            Button(t("重置校准"))
               .fontSize(Theme.FS_SMALL)
               .height(34)
               .layoutWeight(1)
@@ -387,14 +412,14 @@ export struct ProfilePage {
                 .fontColor(Theme.TEXT)
               Blank()
               if (this.currentDim()!.inferred) {
-                Text('推断值 · 可校准')
+                Text(t("推断值 · 可校准"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.WARNING)
                   .backgroundColor(Theme.WARNING_LIGHT)
                   .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                   .borderRadius(Theme.RADIUS_SM)
               } else {
-                Text('直接统计')
+                Text(t("直接统计"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.SUCCESS)
                   .backgroundColor(Theme.SUCCESS_LIGHT)
@@ -415,7 +440,7 @@ export struct ProfilePage {
                 }
               })
             } else {
-              Text('该维度暂无数据')
+              Text(t("该维度暂无数据"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.TEXT_HINT)
                 .width('100%')
@@ -426,19 +451,19 @@ export struct ProfilePage {
             // 点击扇区 -> 显示该切片来源
             if (this.selectedSlice >= 0 && this.selectedSlice < this.currentSlices().length) {
               Column() {
-                Text('来源明细')
+                Text(t("来源明细"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.ACCENT)
                   .fontWeight(FontWeight.Bold)
                   .width('100%')
                 Text(this.currentSlices()[this.selectedSlice].label + '：' +
-                  this.currentSlices()[this.selectedSlice].count.toString() + ' 条，占 ' +
+                  this.currentSlices()[this.selectedSlice].count.toString() + t(" 条，占 ") +
                   Math.round(this.currentSlices()[this.selectedSlice].ratio * 100).toString() + '%')
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.TEXT)
                   .width('100%')
                   .margin({ top: 4 })
-                Text('口径：' + this.currentDim()!.evidence)
+                Text(t("口径：") + this.currentDim()!.evidence)
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.TEXT_SECONDARY)
                   .width('100%')
@@ -452,17 +477,22 @@ export struct ProfilePage {
             } else {
               // 数据口径：默认折叠，点击展开
               Row() {
-                Text(this.showEvidence ? '收起数据口径' : '查看数据口径')
+                Button(this.showEvidence ? t("收起数据口径") : t("查看数据口径"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.PRIMARY)
+                  .backgroundColor(Theme.PRIMARY_LIGHT)
+                  .height(28)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .onClick(() => { this.showEvidence = !this.showEvidence; })
                 Blank()
-                Text('点击扇区可查看来源')
+                Text(t("点击扇区可查看来源"))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.TEXT_HINT)
               }
               .width('100%')
+              .alignItems(VerticalAlign.Center)
               .margin({ top: Theme.SP_SM })
-              .onClick(() => { this.showEvidence = !this.showEvidence; })
 
               if (this.showEvidence) {
                 Text(this.currentDim()!.evidence)
@@ -486,13 +516,13 @@ export struct ProfilePage {
           // ===== VARK 校准（用户可控）=====
           Column() {
             Row() {
-              Text('校准学习偏向')
+              Text(t("校准学习偏向"))
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
               Blank()
               Text(this.profile.varkOverride.length > 0
-                ? '已校准为 ' + this.profile.varkOverride : '跟随推断值')
+                ? t("已校准为 ") + this.profile.varkOverride : t("跟随推断值"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.PRIMARY)
             }
@@ -500,11 +530,11 @@ export struct ProfilePage {
             .margin({ bottom: Theme.SP_SM })
 
             Row() {
-              this.calibrateButton('听觉型 A', 'A')
+              this.calibrateButton(t("听觉型 A"), 'A')
               Blank().width(6)
-              this.calibrateButton('视觉型 V', 'V')
+              this.calibrateButton(t("视觉型 V"), 'V')
               Blank().width(6)
-              this.calibrateButton('读写型 R', 'R')
+              this.calibrateButton(t("读写型 R"), 'R')
             }
             .width('100%')
           }
@@ -517,12 +547,12 @@ export struct ProfilePage {
 
         // ===== 学习规划问答 =====
         Row() {
-          Text('学习规划问答')
+          Text(t("学习规划问答"))
             .fontSize(Theme.FS_H2)
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.TEXT)
             .layoutWeight(1)
-          Text('云端生成')
+          Text(t("云端生成"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.PRIMARY)
             .backgroundColor(Theme.PRIMARY_LIGHT)
@@ -533,7 +563,7 @@ export struct ProfilePage {
         .margin({ top: Theme.SP_SM, bottom: Theme.SP_MD })
 
         Row() {
-          Text('启用端侧技能辅助')
+          Text(t("启用端侧技能辅助"))
             .fontSize(Theme.FS_SMALL)
             .fontColor(Theme.TEXT)
             .layoutWeight(1)
@@ -546,7 +576,7 @@ export struct ProfilePage {
         .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_SM })
 
-        TextInput({ placeholder: '例如：我该怎么安排本周复习？', text: this.question })
+        TextInput({ placeholder: t("例如：我该怎么安排本周复习？"), text: this.question })
           .width('100%')
           .height(44)
           .fontSize(Theme.FS_BODY)
@@ -555,16 +585,41 @@ export struct ProfilePage {
           .onChange((value: string) => { this.question = value; })
           .margin({ bottom: Theme.SP_SM })
 
-        Button(this.answering ? '重新生成（中断当前请求）' : '生成规划建议')
+        if (this.answering) {
+          Row() {
+            Button(t("重新生成"))
+              .layoutWeight(1)
+              .height(44)
+              .fontSize(Theme.FS_BODY)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(Theme.PRIMARY_LIGHT)
+              .fontColor(Theme.PRIMARY)
+              .borderRadius(Theme.RADIUS_MD)
+              .onClick(() => { this.ask(); })
+            Blank().width(8)
+            Button(t("取消请求"))
+              .width(104)
+              .height(44)
+              .fontSize(Theme.FS_BODY)
+              .fontColor(Theme.DANGER)
+              .backgroundColor(Theme.DANGER_LIGHT)
+              .borderRadius(Theme.RADIUS_MD)
+              .onClick(() => { this.cancelAsk(); })
+          }
           .width('100%')
-          .height(44)
-          .fontSize(Theme.FS_BODY)
-          .fontWeight(FontWeight.Medium)
-          .backgroundColor(this.answering ? Theme.PRIMARY_LIGHT : Theme.PRIMARY)
-          .fontColor(this.answering ? Theme.PRIMARY : Theme.ON_PRIMARY)
-          .borderRadius(Theme.RADIUS_MD)
-          .onClick(() => { this.ask(); })
           .margin({ bottom: Theme.SP_MD })
+        } else {
+          Button(t("生成规划建议"))
+            .width('100%')
+            .height(44)
+            .fontSize(Theme.FS_BODY)
+            .fontWeight(FontWeight.Medium)
+            .backgroundColor(Theme.PRIMARY)
+            .fontColor(Theme.ON_PRIMARY)
+            .borderRadius(Theme.RADIUS_MD)
+            .onClick(() => { this.ask(); })
+            .margin({ bottom: Theme.SP_MD })
+        }
 
         if (this.answering && this.answerStage.length > 0) {
           Row() {
@@ -593,7 +648,7 @@ export struct ProfilePage {
               SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
                 .fontSize(14)
                 .fontColor([Theme.DANGER])
-              Text('云端生成失败')
+              Text(t("云端生成失败"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.DANGER)
                 .fontWeight(FontWeight.Bold)
@@ -606,7 +661,7 @@ export struct ProfilePage {
               .fontColor(Theme.DANGER)
               .width('100%')
               .margin({ top: 4 })
-            Text('请到左上角菜单「设置 → 在线大模型」检查配置后重试')
+            Text(t("请到左上角菜单「设置 → 在线大模型」检查配置后重试"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.TEXT_HINT)
               .width('100%')
@@ -622,12 +677,12 @@ export struct ProfilePage {
         if (this.answer.length > 0) {
           Column() {
             Row() {
-              Text('云端生成 · AI 建议')
+              Text(t("云端生成 · AI 建议"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.PRIMARY)
                 .fontWeight(FontWeight.Bold)
               Blank()
-              Text('非端侧推理')
+              Text(t("非端侧推理"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
             }
@@ -646,22 +701,25 @@ export struct ProfilePage {
                 .margin({ top: 8 })
             }
             Row() {
-              Button('有用')
+              Button(this.feedbackDone ? t("已反馈") : t("有用"))
                 .fontSize(Theme.FS_SMALL)
                 .height(34)
                 .layoutWeight(1)
-                .fontColor(Theme.ON_PRIMARY)
-                .backgroundColor(Theme.SUCCESS)
+                .fontColor(this.feedbackDone ? Theme.TEXT_HINT : Theme.ON_PRIMARY)
+                .backgroundColor(this.feedbackDone ? Theme.BG : Theme.SUCCESS)
                 .borderRadius(Theme.RADIUS_MD)
+                .enabled(!this.feedbackDone)
                 .onClick(() => { this.giveFeedback(true); })
               Blank().width(8)
-              Button('无用')
+              Button(t("无用"))
                 .fontSize(Theme.FS_SMALL)
                 .height(34)
                 .layoutWeight(1)
                 .fontColor(Theme.TEXT_SECONDARY)
                 .backgroundColor(Theme.BG)
                 .borderRadius(Theme.RADIUS_MD)
+                .enabled(!this.feedbackDone)
+                .opacity(this.feedbackDone ? 0.5 : 1)
                 .onClick(() => { this.giveFeedback(false); })
             }
             .width('100%')
@@ -688,6 +746,7 @@ export struct ProfilePage {
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
@@ -697,12 +756,12 @@ export struct ProfilePage {
 
   @Builder
   calibrateButton(label: string, value: string) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_SMALL)
       .fontColor(this.profile.varkOverride === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
       .backgroundColor(this.profile.varkOverride === value ? Theme.PRIMARY : Theme.BG)
-      .textAlign(TextAlign.Center)
       .height(34)
+      .padding(0)
       .layoutWeight(1)
       .borderRadius(Theme.RADIUS_MD)
       .animation({ duration: 200, curve: Curve.EaseOut })

@@ -9,6 +9,7 @@
 //   并要求模型标注来源、禁止把检索结果当作用户自己的学习记录；失败不假称搜索过。
 // 【隐私】检索关键词只来自用户主动输入的资料标题/主题，不上传原始笔记全文。
 
+import { t } from './I18nService';
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { StorageService } from './StorageService';
@@ -112,7 +113,7 @@ export class WebSearchService {
     if (ep.length > 0 && !WebSearchService.isHttpsEndpoint(ep)) {
       return {
         ok: false, latencyMs: 0,
-        message: '为了你的数据安全请配置服务地址为以https://开头'
+        message: t("为了你的数据安全请配置服务地址为以https://开头")
       };
     }
     const probe: string = 'HarmonyOS';
@@ -124,14 +125,14 @@ export class WebSearchService {
       return {
         ok: true,
         latencyMs: latencyMs,
-        message: (ep.length > 0 ? '自定义端点连接成功' : '内置必应搜索可用') +
-          '（' + latencyMs.toString() + ' ms，命中 ' + outcome.hits.length.toString() + ' 条）'
+        message: (ep.length > 0 ? t("自定义端点连接成功") : t("内置必应搜索可用")) +
+          '（' + latencyMs.toString() + t(" ms，命中 ") + outcome.hits.length.toString() + t(" 条）")
       };
     }
     return {
       ok: false,
       latencyMs: latencyMs,
-      message: (ep.length > 0 ? '连接失败：' : '内置搜索失败：') + outcome.reason
+      message: (ep.length > 0 ? t("连接失败：") : t("内置搜索失败：")) + outcome.reason
     };
   }
 
@@ -139,7 +140,7 @@ export class WebSearchService {
     const endpoint: string = await WebSearchService.endpoint();
     const q: string = query.trim();
     if (q.length === 0) {
-      return { ok: false, hits: [], reason: '检索关键词为空', endpoint: endpoint };
+      return { ok: false, hits: [], reason: t("检索关键词为空"), endpoint: endpoint };
     }
     if (shouldCancel !== undefined && shouldCancel()) {
       return { ok: false, hits: [], reason: '请求已取消', endpoint: endpoint };
@@ -160,7 +161,7 @@ export class WebSearchService {
     // 避免把查询词发给用户未配置的第三方服务，与隐私预期不符
     return {
       ok: false, hits: [],
-      reason: '自定义端点不可用（' + custom.reason + '），未自动回退内置必应搜索',
+      reason: t("自定义端点不可用（") + custom.reason + t("），未自动回退内置必应搜索"),
       endpoint: endpoint
     };
   }
@@ -170,7 +171,7 @@ export class WebSearchService {
     if (!WebSearchService.isHttpsEndpoint(endpoint)) {
       return {
         ok: false, hits: [],
-        reason: '为了你的数据安全请配置服务地址为以https://开头',
+        reason: t("为了你的数据安全请配置服务地址为以https://开头"),
         endpoint: endpoint
       };
     }
@@ -192,7 +193,7 @@ export class WebSearchService {
       if (response.responseCode !== 200) {
         return {
           ok: false, hits: [],
-          reason: '检索端点返回 ' + response.responseCode.toString(),
+          reason: t("检索端点返回 ") + response.responseCode.toString(),
           endpoint: endpoint
         };
       }
@@ -204,13 +205,13 @@ export class WebSearchService {
       }
       const hits: WebSearchHit[] = WebSearchService.parseHits(raw);
       if (hits.length === 0) {
-        return { ok: false, hits: [], reason: '检索端点未返回可解析的结果', endpoint: endpoint };
+        return { ok: false, hits: [], reason: t("检索端点未返回可解析的结果"), endpoint: endpoint };
       }
-      return { ok: true, hits: hits, reason: '已联网检索到 ' + hits.length.toString() + ' 条', endpoint: endpoint };
+      return { ok: true, hits: hits, reason: t("已联网检索到 ") + hits.length.toString() + t(" 条"), endpoint: endpoint };
     } catch (error) {
       const err: BusinessError = error as BusinessError;
-      const msg: string = err.message !== undefined ? err.message : '未知错误';
-      return { ok: false, hits: [], reason: '检索失败：' + msg, endpoint: endpoint };
+      const msg: string = err.message !== undefined ? err.message : t("未知错误");
+      return { ok: false, hits: [], reason: t("检索失败：") + msg, endpoint: endpoint };
     } finally {
       request.destroy();
     }
@@ -222,10 +223,10 @@ export class WebSearchService {
       'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(q),
       'https://www.bing.com/search?format=rss&q=' + encodeURIComponent(q)
     ];
-    let lastReason: string = '内置搜索未返回可解析的结果';
+    let lastReason: string = t("内置搜索未返回可解析的结果");
     for (const url of urls) {
       if (shouldCancel !== undefined && shouldCancel()) {
-        return { ok: false, hits: [], reason: '请求已取消', endpoint: '内置搜索（必应 RSS）' };
+        return { ok: false, hits: [], reason: '请求已取消', endpoint: t("内置搜索（必应 RSS）") };
       }
       const request: http.HttpRequest = http.createHttp();
       try {
@@ -250,23 +251,23 @@ export class WebSearchService {
           if (hits.length > 0) {
             return {
               ok: true, hits: hits,
-              reason: '内置搜索命中 ' + hits.length.toString() + ' 条',
-              endpoint: '内置搜索（必应 RSS）'
+              reason: t("内置搜索命中 ") + hits.length.toString() + t(" 条"),
+              endpoint: t("内置搜索（必应 RSS）")
             };
           }
-          lastReason = '内置搜索未返回可解析的结果';
+          lastReason = t("内置搜索未返回可解析的结果");
         } else {
-          lastReason = '内置搜索返回 ' + response.responseCode.toString();
+          lastReason = t("内置搜索返回 ") + response.responseCode.toString();
         }
       } catch (error) {
         const err: BusinessError = error as BusinessError;
-        const msg: string = err.message !== undefined ? err.message : '未知错误';
-        lastReason = '内置搜索失败：' + msg;
+        const msg: string = err.message !== undefined ? err.message : t("未知错误");
+        lastReason = t("内置搜索失败：") + msg;
       } finally {
         request.destroy();
       }
     }
-    return { ok: false, hits: [], reason: lastReason + '，本次不联网', endpoint: '内置搜索（必应 RSS）' };
+    return { ok: false, hits: [], reason: lastReason + t("，本次不联网"), endpoint: t("内置搜索（必应 RSS）") };
   }
 
   // 解析必应 RSS：<item><title>..</title><link>..</link><description>..</description></item>

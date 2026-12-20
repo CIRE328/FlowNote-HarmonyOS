@@ -5,6 +5,8 @@
 //  - confidence 置信度 -> 推断有依据、可解释
 //  - verify 校验状态 -> 可检查、可修正
 
+import { t } from './I18nService';
+
 export enum NoteSource {
   AUDIO = 'audio',
   OCR = 'ocr',
@@ -48,7 +50,7 @@ export enum StudyScene {
 
 export class SceneUtil {
   static label(scene: string): string {
-    return scene === StudyScene.AFTER_CLASS ? '课下' : '课堂';
+    return scene === StudyScene.AFTER_CLASS ? t('课下') : t('课堂');
   }
 
   static all(): string[] {
@@ -99,30 +101,30 @@ export class NoteItem {
 
   sourceLabel(): string {
     if (this.source === NoteSource.AUDIO) {
-      return '语音转写';
+      return t('语音转写');
     }
     if (this.source === NoteSource.OCR) {
-      return '板书识别';
+      return t('板书识别');
     }
     if (this.source === NoteSource.PHOTO) {
-      return '现场拍照';
+      return t('现场拍照');
     }
     if (this.source === NoteSource.RECORDING) {
-      return '现场录音';
+      return t('现场录音');
     }
     if (this.source === NoteSource.DOCUMENT) {
-      return '文档解析';
+      return t('文档解析');
     }
     if (this.source === NoteSource.MEDIA) {
-      return '音视频';
+      return t('音视频');
     }
     if (this.source === NoteSource.TRANSLATION) {
-      return '翻译';
+      return t('翻译');
     }
     if (this.source === NoteSource.MANUAL) {
-      return '手动存疑';
+      return t('手动存疑');
     }
-    return '手写笔记';
+    return t('手写笔记');
   }
 
   hasMedia(): boolean {
@@ -131,15 +133,15 @@ export class NoteItem {
 
   verifyLabel(): string {
     if (this.verify === VerifyState.CONFIRMED) {
-      return '已核对';
+      return t('已核对');
     }
     if (this.verify === VerifyState.CORRECTED) {
-      return '已修正';
+      return t('已修正');
     }
     if (this.verify === VerifyState.DOUBT) {
-      return '待确认';
+      return t('待确认');
     }
-    return '未核对';
+    return t('未核对');
   }
 
   confidencePercent(): number {
@@ -260,15 +262,15 @@ export class ReviewCard {
 
   masteryLabel(): string {
     if (this.mastery >= 3) {
-      return '已掌握';
+      return t('已掌握');
     }
     if (this.mastery === 2) {
-      return '基本掌握';
+      return t('基本掌握');
     }
     if (this.mastery === 1) {
-      return '需巩固';
+      return t('需巩固');
     }
-    return '未复习';
+    return t('未复习');
   }
 }
 

@@ -3,6 +3,7 @@
 // 保存为 PNG 存入应用沙箱并生成笔记。
 // 对应赛题"触控手写"的移动端优势；保存的图片会作为一条手写笔记进入采集流。
 
+import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -12,6 +13,7 @@ import { promptAction } from '@kit.ArkUI';
 
 @Component
 export struct HandwritingBoard {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   onSave?: (uri: string) => void;
   onCancel?: () => void;
   // 全屏内容覆盖层需自行避开状态栏与底部手势条
@@ -83,7 +85,7 @@ export struct HandwritingBoard {
       return;
     }
     if (!this.hasInk) {
-      promptAction.showToast({ message: '还没有书写内容', duration: 1600 });
+      promptAction.showToast({ message: t("还没有书写内容"), duration: 1600 });
       return;
     }
     this.saving = true;
@@ -113,7 +115,7 @@ export struct HandwritingBoard {
       if (path.length > 0) {
         try { fileIo.unlinkSync(path); } catch (cleanupError) { /* 忽略清理失败 */ }
       }
-      promptAction.showToast({ message: '保存失败：' + e.message, duration: 2200 });
+      promptAction.showToast({ message: t("保存失败：") + e.message, duration: 2200 });
     } finally {
       // 无论写入成功与否都关闭文件句柄，避免泄漏
       if (file !== null) {
@@ -127,20 +129,25 @@ export struct HandwritingBoard {
     Column() {
       // 顶部操作栏
       Row() {
-        Text('手写批注')
+        Text(t("手写批注"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
         Blank()
-        Text('清除')
+        Button(t("清除"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.WARNING)
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .backgroundColor(Theme.WARNING_LIGHT)
+          .height(30).padding({ left: 10, right: 10 })
+          .borderRadius(Theme.RADIUS_SM)
           .onClick(() => this.clearAll())
-        Text('取消')
+        Button(t("取消"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .backgroundColor(Theme.CARD)
+          .height(30).padding({ left: 10, right: 10 })
+          .borderRadius(Theme.RADIUS_SM)
+          .margin({ left: 8 })
           .onClick(() => { if (this.onCancel) { this.onCancel(); } })
       }
       .width('100%')
@@ -148,7 +155,7 @@ export struct HandwritingBoard {
 
       // 画笔颜色与橡皮擦工具栏
       Row() {
-        Text('画笔')
+        Text(t("画笔"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_SECONDARY)
           .margin({ right: 6 })
@@ -157,7 +164,7 @@ export struct HandwritingBoard {
             .width(24)
             .height(24)
             .backgroundColor(color)
-            .borderRadius(12)
+            .borderRadius(Theme.RADIUS_MD)
             .border({
               width: this.penColor === color && !this.eraserOn ? 2 : 1,
               color: this.penColor === color && !this.eraserOn ? Theme.PRIMARY : Theme.DIVIDER
@@ -166,11 +173,12 @@ export struct HandwritingBoard {
             .onClick(() => { this.selectPen(color); })
         }, (color: string) => color)
         Blank()
-        Text('橡皮')
+        Button(t("橡皮"))
           .fontSize(Theme.FS_TINY)
           .fontColor(this.eraserOn ? Theme.WARNING : Theme.TEXT_SECONDARY)
           .fontWeight(this.eraserOn ? FontWeight.Medium : FontWeight.Normal)
-          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+          .height(30)
+          .padding({ left: 12, right: 12 })
           .backgroundColor(this.eraserOn ? Theme.WARNING_LIGHT : Theme.CARD)
           .borderRadius(Theme.RADIUS_SM)
           .onClick(() => { this.toggleEraser(); })
@@ -188,7 +196,7 @@ export struct HandwritingBoard {
         .onReady(() => { this.applyPenStyle(); })
         .onTouch((event: TouchEvent) => { this.handleTouch(event); })
 
-      Button(this.saving ? '保存中…' : '保存为笔记')
+      Button(this.saving ? t("保存中…") : t("保存为笔记"))
         .width('100%')
         .height(46)
         .fontSize(Theme.FS_BODY)
@@ -200,6 +208,7 @@ export struct HandwritingBoard {
         .onClick(() => { this.save(); })
         .margin({ top: Theme.SP_MD })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .padding({

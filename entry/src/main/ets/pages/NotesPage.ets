@@ -2,14 +2,16 @@
 // 环节 2：逐条核对与修正。
 // 主界面只保留确认 / 修正 / 找疑点等核心操作；说明性文字统一收进「功能说明」。
 
+import { t } from '../model/I18nService';
 import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil, MediaType } from '../model/DataModels';
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { MaterialStore } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
-import { TtsReader, TtsState } from '../model/AICapabilityService';
+import { TtsReader, TtsState, AudioFilePlayer } from '../model/AICapabilityService';
 import { DeviceService } from '../model/DeviceService';
+import { DeviceTypeService } from '../model/DeviceTypeService';
 import { common } from '@kit.AbilityKit';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { CloudLLMService } from '../model/CloudLLMService';
@@ -21,6 +23,7 @@ import { promptAction } from '@kit.ArkUI';
 
 @Component
 export struct NotesPage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
@@ -41,6 +44,14 @@ export struct NotesPage {
   @State confirmBusy: boolean = false;
   @State correctionBusy: boolean = false;
   @State bilingualOnly: boolean = false;   // 原文-译文对照阅读模式
+  // 会话管理面板（新建 / 重命名 / 删除会话）
+  @State showSessionSheet: boolean = false;
+  @State newSessionTitle: string = '';
+  @State newSessionCourse: string = '';
+  @State renamingId: string = '';
+  @State renameTitle: string = '';
+  @State renameCourse: string = '';
+  @State sessionBusy: boolean = false;
   // 接力恢复时下发的目标滚动位置，变化后自动滚动
   @StorageLink('flownote_pending_scroll') @Watch('onPendingScroll') pendingScroll: number = 0;
   // 设置页执行清除后自增，用于重新读取已确认入库记录
@@ -48,6 +59,7 @@ export struct NotesPage {
   onGoLibrary?: () => void;   // 跳到「资料」页（需求 2 入口）
 
   private tts: TtsReader = new TtsReader();
+  private audioPlayer: AudioFilePlayer = new AudioFilePlayer();
   private scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
@@ -60,6 +72,7 @@ export struct NotesPage {
 
   aboutToDisappear(): void {
     this.tts.shutdown();
+    this.audioPlayer.stop();
     CloudLLMService.cancel('doubt-discover');
   }
 
@@ -98,7 +111,7 @@ export struct NotesPage {
     }
     if (this.sessions.length === 0) {
       // 清除数据后会话为空：返回空占位，避免界面读取 undefined
-      return new StudySession('', '本机暂无笔记', '', 0, '');
+      return new StudySession('', t("本机暂无笔记"), '', 0, '');
     }
     return this.sessions[0];
   }
@@ -128,9 +141,9 @@ export struct NotesPage {
       await this.loadConfirmed();
       // 画像数据源变化 → 重算并落盘，下次云端调用读取的就是更新后的画像
       await ProfileSnapshotStore.refresh(this.sessions);
-      promptAction.showToast({ message: '已确认并入库，画像已更新', duration: 2000 });
+      promptAction.showToast({ message: t("已确认并入库，画像已更新"), duration: 2000 });
     } catch (error) {
-      promptAction.showToast({ message: '入库失败，请重试', duration: 2000 });
+      promptAction.showToast({ message: t("入库失败，请重试"), duration: 2000 });
     } finally {
       this.confirmBusy = false;
     }
@@ -149,7 +162,7 @@ export struct NotesPage {
     }
     const trimmed: string = this.correctionText.trim();
     if (trimmed.length === 0) {
-      promptAction.showToast({ message: '修正内容不能为空', duration: 2000 });
+      promptAction.showToast({ message: t("修正内容不能为空"), duration: 2000 });
       return;
     }
     this.correctionBusy = true;
@@ -177,7 +190,7 @@ export struct NotesPage {
       await StorageService.saveSessions(this.sessions);
       await this.loadConfirmed();
       await ProfileSnapshotStore.refresh(this.sessions);
-      promptAction.showToast({ message: '修正已保存并入库，画像已更新', duration: 2000 });
+      promptAction.showToast({ message: t("修正已保存并入库，画像已更新"), duration: 2000 });
     } finally {
       this.correctionBusy = false;
     }
@@ -193,30 +206,42 @@ export struct NotesPage {
     await StorageService.saveSessions(this.sessions);
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: '已撤销入库，画像已更新', duration: 1800 });
+    promptAction.showToast({ message: t("已撤销入库，画像已更新"), duration: 1800 });
   }
 
   // 删除笔记（需用户确认），同步移除入库记录与资料库对应条目
   private confirmDeleteNote(note: NoteItem): void {
     if (this.isConfirmed(note.id)) {
-      promptAction.showToast({ message: '已入库笔记请先撤销入库后再删除', duration: 2000 });
+      promptAction.showToast({ message: t("已入库笔记请先撤销入库后再删除"), duration: 2000 });
       return;
     }
     AlertDialog.show({
-      title: '删除笔记',
-      message: '删除后这条笔记及资料库中的对应记录将一并移除，确定删除吗？',
+      title: t("删除笔记"),
+      message: t("删除后这条笔记及资料库中的对应记录将一并移除，确定删除吗？"),
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: '取消',
+        value: t("取消"),
         action: () => {}
       },
       secondaryButton: {
-        value: '删除',
+        value: t("删除"),
         fontColor: Theme.DANGER,
         action: () => { this.deleteNote(note); }
       }
     });
+  }
+
+  // 判断某个沙箱媒体路径是否仍被其他笔记引用（同一份音频可能同时挂在媒体信息与转写两条笔记上）
+  private isMediaUsedByOthers(uri: string, excludeNoteId: string): boolean {
+    for (const session of this.sessions) {
+      for (const n of session.notes) {
+        if (n.id !== excludeNoteId && n.mediaUri === uri) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private async deleteNote(note: NoteItem): Promise<void> {
@@ -230,8 +255,9 @@ export struct NotesPage {
     session.notes = next;
     await ConfirmedNoteStore.remove(note.id);
     await MaterialStore.remove(note.id);
-    // 回收该笔记独占的沙箱媒体文件（拍照/相册副本/录音/导入文档），避免残留占用空间
-    if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE) {
+    // 仅当没有其他笔记共享该媒体路径时，才回收沙箱文件，避免误删共享音频导致另一条笔记失效
+    if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE &&
+      !this.isMediaUsedByOthers(note.mediaUri, note.id)) {
       const context = getContext(this) as common.UIAbilityContext;
       DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
     }
@@ -239,7 +265,7 @@ export struct NotesPage {
     await StorageService.saveSessions(this.sessions);
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: '笔记已删除', duration: 1800 });
+    promptAction.showToast({ message: t("笔记已删除"), duration: 1800 });
   }
 
   // 疑难点主动发现：结合本地画像由云端提出疑点，用户确认
@@ -248,7 +274,7 @@ export struct NotesPage {
       return;
     }
     this.doubtBusy = true;
-    promptAction.showToast({ message: '正在结合画像分析疑点…', duration: 1500 });
+    promptAction.showToast({ message: t("正在结合画像分析疑点…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       CloudLLMService.resetCancel('doubt-discover');
@@ -260,7 +286,7 @@ export struct NotesPage {
       this.doubtResult = result;
       this.showDoubt = true;
     } catch (error) {
-      promptAction.showToast({ message: '疑点分析失败，请重试', duration: 2000 });
+      promptAction.showToast({ message: t("疑点分析失败，请重试"), duration: 2000 });
     } finally {
       this.doubtBusy = false;
     }
@@ -281,7 +307,7 @@ export struct NotesPage {
     // 反馈回流后重算画像，形成「画像 → 疑点 → 确认 → 画像」循环
     await ProfileSnapshotStore.refresh(this.sessions);
     promptAction.showToast({
-      message: adopt ? '已标记待确认，复习页将生成错题卡' : '已忽略，画像权重已调整',
+      message: adopt ? t("已标记待确认，复习页将生成错题卡") : t("已忽略，画像权重已调整"),
       duration: 1800
     });
   }
@@ -318,17 +344,178 @@ export struct NotesPage {
   private async speakNote(note: NoteItem): Promise<void> {
     const ok = await this.tts.speak(note.text, (state: string, message: string) => {
       if (state === TtsState.COMPLETED) {
-        promptAction.showToast({ message: '朗读完成', duration: 1500 });
+        promptAction.showToast({ message: t("朗读完成"), duration: 1500 });
       } else if (state === TtsState.ERROR) {
-        promptAction.showToast({ message: message.length > 0 ? message : '语音朗读失败', duration: 2400 });
+        promptAction.showToast({ message: message.length > 0 ? message : t("语音朗读失败"), duration: 2400 });
       } else if (state === TtsState.STOPPED) {
-        promptAction.showToast({ message: '已停止朗读', duration: 1500 });
+        promptAction.showToast({ message: t("已停止朗读"), duration: 1500 });
       }
     });
     if (ok) {
-      promptAction.showToast({ message: '正在朗读这条笔记', duration: 1600 });
+      promptAction.showToast({ message: t("正在朗读这条笔记"), duration: 1600 });
     } else {
-      promptAction.showToast({ message: '当前设备不支持语音朗读', duration: 1800 });
+      promptAction.showToast({ message: t("当前设备不支持语音朗读"), duration: 1800 });
+    }
+  }
+
+  // 播放笔记附带的音频文件（再次点击停止）；不可播放时如实提示
+  private async playAudio(note: NoteItem): Promise<void> {
+    if (this.audioPlayer.isPlaying()) {
+      this.audioPlayer.stop();
+      return;
+    }
+    if (this.tts.isSpeaking()) {
+      this.tts.stop();
+    }
+    promptAction.showToast({ message: t("正在播放音频…"), duration: 1200 });
+    await this.audioPlayer.play(note.mediaUri, (state: string, message: string) => {
+      if (state === 'completed') {
+        promptAction.showToast({ message: t("音频播放完成"), duration: 1500 });
+      } else if (state === 'error') {
+        promptAction.showToast({ message: message.length > 0 ? message : t("音频播放失败"), duration: 2400 });
+      } else if (state === 'stopped') {
+        promptAction.showToast({ message: t("已停止播放"), duration: 1400 });
+      }
+    });
+  }
+
+  // ===== 会话管理：新建 / 重命名 / 删除 =====
+  private openSessionSheet(): void {
+    this.renamingId = '';
+    this.newSessionTitle = '';
+    this.newSessionCourse = '';
+    this.showSessionSheet = true;
+  }
+
+  private async createSession(): Promise<void> {
+    if (this.sessionBusy) {
+      return;
+    }
+    const title: string = this.newSessionTitle.trim();
+    if (title.length === 0) {
+      promptAction.showToast({ message: t("请填写会话名称"), duration: 1800 });
+      return;
+    }
+    this.sessionBusy = true;
+    try {
+      const now: number = Date.now();
+      const category: string = AppStorage.get<string>('flownote_device_category') ?? 'phone';
+      const device: string = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(category));
+      const session = new StudySession(
+        's_' + now.toString() + '_' + Math.floor(Math.random() * 1000).toString(),
+        title, this.newSessionCourse.trim(), now, device
+      );
+      this.sessions = [session, ...this.sessions];
+      this.activeId = session.id;
+      await StorageService.saveSessions(this.sessions);
+      await ProfileSnapshotStore.refresh(this.sessions);
+      this.newSessionTitle = '';
+      this.newSessionCourse = '';
+      this.showSessionSheet = false;
+      promptAction.showToast({ message: t("已新建会话并切换"), duration: 1800 });
+    } finally {
+      this.sessionBusy = false;
+    }
+  }
+
+  private beginRename(session: StudySession): void {
+    this.renamingId = session.id;
+    this.renameTitle = session.title;
+    this.renameCourse = session.course;
+  }
+
+  private async saveRename(): Promise<void> {
+    if (this.sessionBusy) {
+      return;
+    }
+    const title: string = this.renameTitle.trim();
+    if (title.length === 0) {
+      promptAction.showToast({ message: t("会话名称不能为空"), duration: 1800 });
+      return;
+    }
+    this.sessionBusy = true;
+    try {
+      for (const s of this.sessions) {
+        if (s.id === this.renamingId) {
+          s.title = title;
+          s.course = this.renameCourse.trim();
+          break;
+        }
+      }
+      this.renamingId = '';
+      this.sessions = [...this.sessions];
+      await StorageService.saveSessions(this.sessions);
+      await ProfileSnapshotStore.refresh(this.sessions);
+      if (this.renamingId.length === 0) {
+        promptAction.showToast({ message: t("会话信息已更新"), duration: 1800 });
+      }
+    } finally {
+      this.sessionBusy = false;
+    }
+  }
+
+  private confirmRemoveSession(session: StudySession): void {
+    AlertDialog.show({
+      title: t("删除会话"),
+      message: t("将删除「") + session.title + t("」及其中 ") + session.notes.length.toString() +
+        t(" 条笔记，并同步移除入库记录与资料库镜像，不可恢复。确定删除吗？"),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t("取消"),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: t("删除"),
+        fontColor: Theme.DANGER,
+        action: () => { this.removeSession(session); }
+      }
+    });
+  }
+
+  private async removeSession(target: StudySession): Promise<void> {
+    if (this.sessionBusy) {
+      return;
+    }
+    this.sessionBusy = true;
+    try {
+      const noteIds: string[] = [];
+      const mediaUris: string[] = [];
+      for (const n of target.notes) {
+        noteIds.push(n.id);
+        if (n.mediaUri.length > 0 && n.mediaType !== MediaType.NONE) {
+          mediaUris.push(n.mediaUri);
+        }
+      }
+      const next: StudySession[] = [];
+      for (const s of this.sessions) {
+        if (s.id !== target.id) {
+          next.push(s);
+        }
+      }
+      this.sessions = next;
+      if (this.activeId === target.id) {
+        this.activeId = next.length > 0 ? next[0].id : '';
+      }
+      await StorageService.saveSessions(this.sessions);
+      for (const id of noteIds) {
+        await ConfirmedNoteStore.remove(id);
+      }
+      await MaterialStore.removeMany(noteIds);
+      const context = getContext(this) as common.UIAbilityContext;
+      for (const uri of mediaUris) {
+        if (!this.isMediaUsedByOthers(uri, '')) {
+          DeviceService.removeSandboxMedia(uri, context.filesDir);
+        }
+      }
+      if (this.renamingId === target.id) {
+        this.renamingId = '';
+      }
+      await this.loadConfirmed();
+      await ProfileSnapshotStore.refresh(this.sessions);
+      promptAction.showToast({ message: t("会话已删除"), duration: 1800 });
+    } finally {
+      this.sessionBusy = false;
     }
   }
 
@@ -336,16 +523,17 @@ export struct NotesPage {
     Stack() {
       Scroll(this.scroller) {
         Column() {
-          // 会话切换条：多会话测试集必须能切到指定会话逐条确认
-          if (this.sessions.length > 1) {
+          // 会话切换条：多会话可切换；末尾提供新建/管理入口（新建、重命名、删除会话）
+          if (this.sessions.length > 0) {
             Scroll() {
               Row() {
                 ForEach(this.sessions, (s: StudySession) => {
-                  Text(s.title.substring(s.title.indexOf('】') + 1))
+                  Button(s.title.substring(s.title.indexOf('】') + 1))
                     .fontSize(Theme.FS_SMALL)
                     .fontColor(s.id === this.activeId ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
                     .backgroundColor(s.id === this.activeId ? Theme.PRIMARY : Theme.CARD)
-                    .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                    .height(32)
+                    .padding({ left: 12, right: 12 })
                     .borderRadius(Theme.RADIUS_SM)
                     .margin({ right: 8 })
                     .animation({ duration: 200, curve: Curve.EaseOut })
@@ -357,6 +545,24 @@ export struct NotesPage {
                       }
                     })
                 }, (s: StudySession) => s.id)
+                Button(t("＋ 新建"))
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.PRIMARY)
+                  .backgroundColor(Theme.PRIMARY_LIGHT)
+                  .height(32)
+                  .padding({ left: 12, right: 12 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .margin({ right: 8 })
+                  .onClick(() => { this.openSessionSheet(); })
+                Button(t("管理"))
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.ACCENT)
+                  .backgroundColor(Theme.ACCENT_LIGHT)
+                  .height(32)
+                  .padding({ left: 12, right: 12 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .margin({ right: 8 })
+                  .onClick(() => { this.openSessionSheet(); })
               }
             }
             .scrollable(ScrollDirection.Horizontal)
@@ -371,7 +577,7 @@ export struct NotesPage {
           Row() {
             Column() {
               Row() {
-                Text('已入库 ' + this.confirmedInSession().toString() + ' / ' +
+                Text(t("已入库 ") + this.confirmedInSession().toString() + ' / ' +
                   this.currentSession().noteCount().toString())
                   .fontSize(Theme.FS_BODY)
                   .fontWeight(FontWeight.Medium)
@@ -388,7 +594,7 @@ export struct NotesPage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button('资料整理')
+            Button(t("资料整理"))
               .fontSize(Theme.FS_SMALL)
               .height(32)
               .fontColor(Theme.PRIMARY)
@@ -405,10 +611,10 @@ export struct NotesPage {
           // 跨语言：原文-译文对照阅读模式
           Row() {
             Column() {
-              Text('原文-译文对照阅读')
+              Text(t("原文-译文对照阅读"))
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
-              Text('共 ' + this.bilingualNotes().length.toString() + ' 组')
+              Text(t("共 ") + this.bilingualNotes().length.toString() + t(" 组"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 2 })
@@ -426,7 +632,7 @@ export struct NotesPage {
 
           if (this.bilingualOnly) {
             if (this.bilingualNotes().length === 0) {
-              Text('当前会话暂无译文笔记')
+              Text(t("当前会话暂无译文笔记"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.TEXT_HINT)
                 .width('100%')
@@ -436,7 +642,7 @@ export struct NotesPage {
             ForEach(this.bilingualNotes(), (note: NoteItem, index: number) => {
               Column() {
                 Row() {
-                  Text('对照 #' + (index + 1).toString() + ' · ' + SceneUtil.label(this.currentSession().scene))
+                  Text(t("对照 #") + (index + 1).toString() + ' · ' + SceneUtil.label(this.currentSession().scene))
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.PRIMARY)
                     .fontWeight(FontWeight.Medium)
@@ -450,7 +656,7 @@ export struct NotesPage {
 
                 Row() {
                   Column() {
-                    Text('原文')
+                    Text(t("原文"))
                       .fontSize(Theme.FS_TINY)
                       .fontColor(Theme.TEXT_HINT)
                     Text(note.originalText)
@@ -468,7 +674,7 @@ export struct NotesPage {
                   Blank().width(8)
 
                   Column() {
-                    Text('译文（云端生成 · 待核对）')
+                    Text(t("译文（云端生成 · 待核对）"))
                       .fontSize(Theme.FS_TINY)
                       .fontColor(Theme.TEXT_HINT)
                     Text(note.text)
@@ -487,13 +693,13 @@ export struct NotesPage {
                 .alignItems(VerticalAlign.Top)
 
                 Row() {
-                  Text('来源：' + note.sourceRef)
+                  Text(t("来源：") + note.sourceRef)
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.TEXT_HINT)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text('置信度 ' + note.confidencePercent().toString() + '%')
+                  Text(t("置信度 ") + note.confidencePercent().toString() + '%')
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.WARNING)
                 }
@@ -501,7 +707,7 @@ export struct NotesPage {
                 .margin({ top: Theme.SP_SM })
 
                 Row() {
-                  Button(this.isConfirmed(note.id) ? '已入库' : '确认无误并入库')
+                  Button(this.isConfirmed(note.id) ? t("已入库") : t("确认无误并入库"))
                     .fontSize(Theme.FS_SMALL)
                     .height(34)
                     .layoutWeight(1)
@@ -510,7 +716,7 @@ export struct NotesPage {
                     .borderRadius(Theme.RADIUS_MD)
                     .onClick(() => { this.confirmNote(note); })
                   Blank().width(8)
-                  Button('修订译文')
+                  Button(t("修订译文"))
                     .fontSize(Theme.FS_SMALL)
                     .height(34)
                     .layoutWeight(1)
@@ -541,6 +747,7 @@ export struct NotesPage {
                 onRevoke: () => { this.revokeNote(note); },
                 onOpenImage: () => this.previewImage(note.mediaUri),
                 onSpeak: () => { this.speakNote(note); },
+                onPlayAudio: () => { this.playAudio(note); },
                 onDoubt: () => { this.discoverDoubts(note); },
                 onDelete: () => { this.confirmDeleteNote(note); }
               })
@@ -552,14 +759,22 @@ export struct NotesPage {
               SymbolGlyph($r('sys.symbol.doc_text'))
                 .fontSize(40)
                 .fontColor([Theme.DIVIDER])
-              Text('暂无笔记')
+              Text(t("暂无笔记"))
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT_SECONDARY)
                 .margin({ top: Theme.SP_MD })
-              Text('请先到「采集」页添加内容')
+              Text(t("请先到「采集」页添加内容"))
                 .fontSize(Theme.FS_SMALL)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 4 })
+              Button(t("新建会话"))
+                .fontSize(Theme.FS_SMALL)
+                .height(36)
+                .fontColor(Theme.PRIMARY)
+                .backgroundColor(Theme.PRIMARY_LIGHT)
+                .borderRadius(Theme.RADIUS_MD)
+                .margin({ top: Theme.SP_MD })
+                .onClick(() => { this.openSessionSheet(); })
             }
             .width('100%')
             .margin({ top: 56 })
@@ -593,6 +808,7 @@ export struct NotesPage {
         this.previewCover()
       }
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .bindSheet($$this.showDoubt, this.doubtSheet(), {
@@ -602,19 +818,176 @@ export struct NotesPage {
       preferType: SheetType.BOTTOM,
       backgroundColor: Theme.CARD
     })
+    .bindSheet($$this.showSessionSheet, this.sessionSheet(), {
+      height: SheetSize.LARGE,
+      showClose: true,
+      dragBar: true,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: Theme.CARD
+    })
+  }
+
+  // 会话管理面板：新建会话 + 已有会话的重命名/删除
+  @Builder
+  sessionSheet() {
+    Scroll() {
+      Column() {
+        Text(t("会话管理"))
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
+        Text(t("新建会话"))
+          .fontSize(Theme.FS_SMALL)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .margin({ bottom: 6 })
+        TextInput({ placeholder: t("会话名称，如：高等数学·第3讲"), text: this.newSessionTitle })
+          .width('100%')
+          .height(40)
+          .fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.INPUT_BG)
+          .borderRadius(Theme.RADIUS_MD)
+          .onChange((v: string) => { this.newSessionTitle = v; })
+        TextInput({ placeholder: t("课程（可选）"), text: this.newSessionCourse })
+          .width('100%')
+          .height(40)
+          .fontSize(Theme.FS_SMALL)
+          .backgroundColor(Theme.INPUT_BG)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ top: 8 })
+          .onChange((v: string) => { this.newSessionCourse = v; })
+        Button(this.sessionBusy ? t("处理中…") : t("创建并切换"))
+          .width('100%')
+          .height(40)
+          .fontSize(Theme.FS_SMALL)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.ON_PRIMARY)
+          .backgroundColor(Theme.PRIMARY)
+          .borderRadius(Theme.RADIUS_MD)
+          .enabled(!this.sessionBusy)
+          .margin({ top: Theme.SP_MD })
+          .onClick(() => { this.createSession(); })
+
+        Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+
+        Text(t("已有会话（") + this.sessions.length.toString() + '）')
+          .fontSize(Theme.FS_SMALL)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .margin({ bottom: Theme.SP_SM })
+
+        ForEach(this.sessions, (s: StudySession) => {
+          Column() {
+            if (this.renamingId === s.id) {
+              TextInput({ placeholder: t("会话名称"), text: this.renameTitle })
+                .width('100%')
+                .height(40)
+                .fontSize(Theme.FS_SMALL)
+                .backgroundColor(Theme.INPUT_BG)
+                .borderRadius(Theme.RADIUS_MD)
+                .onChange((v: string) => { this.renameTitle = v; })
+              TextInput({ placeholder: t("课程（可选）"), text: this.renameCourse })
+                .width('100%')
+                .height(40)
+                .fontSize(Theme.FS_SMALL)
+                .backgroundColor(Theme.INPUT_BG)
+                .borderRadius(Theme.RADIUS_MD)
+                .margin({ top: 8 })
+                .onChange((v: string) => { this.renameCourse = v; })
+              Row() {
+                Button(t("取消"))
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(Theme.FS_SMALL)
+                  .fontColor(Theme.TEXT_SECONDARY)
+                  .backgroundColor(Theme.BG)
+                  .borderRadius(Theme.RADIUS_MD)
+                  .onClick(() => { this.renamingId = ''; })
+                Blank().width(8)
+                Button(t("保存"))
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(Theme.FS_SMALL)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Theme.ON_PRIMARY)
+                  .backgroundColor(Theme.PRIMARY)
+                  .borderRadius(Theme.RADIUS_MD)
+                  .onClick(() => { this.saveRename(); })
+              }
+              .width('100%')
+              .margin({ top: Theme.SP_SM })
+            } else {
+              Row() {
+                Column() {
+                  Text(s.title)
+                    .fontSize(Theme.FS_SMALL)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Theme.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text((s.course.length > 0 ? s.course + ' · ' : '') + s.notes.length.toString() + t(" 条笔记") +
+                    (s.id === this.activeId ? t(" · 当前") : ''))
+                    .fontSize(Theme.FS_TINY)
+                    .fontColor(Theme.TEXT_HINT)
+                    .margin({ top: 2 })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Button(t("重命名"))
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.PRIMARY)
+                  .backgroundColor(Theme.PRIMARY_LIGHT)
+                  .height(28)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .onClick(() => { this.beginRename(s); })
+                Blank().width(6)
+                Button(t("删除"))
+                  .fontSize(Theme.FS_TINY)
+                  .fontColor(Theme.DANGER)
+                  .backgroundColor(Theme.DANGER_LIGHT)
+                  .height(28)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(Theme.RADIUS_SM)
+                  .onClick(() => { this.confirmRemoveSession(s); })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+          }
+          .width('100%')
+          .padding(Theme.SP_MD)
+          .backgroundColor(Theme.BG)
+          .borderRadius(Theme.RADIUS_MD)
+          .margin({ bottom: Theme.SP_SM })
+        }, (s: StudySession, i: number) => s.id + '_' + i.toString() + '_' + s.title + '_' + s.course +
+          '_' + s.notes.length.toString() + '_' + (this.renamingId === s.id ? 'edit' : 'view') +
+          '_' + (this.activeId === s.id ? 'active' : ''))
+      }
+      .width('100%')
+      .padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: Theme.SP_MD, bottom: Theme.SP_LG })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   // 修正弹层（原生半模态）
   @Builder
   correctionSheet() {
     Column() {
-      Text('修正笔记')
+      Text(t("修正笔记"))
         .fontSize(Theme.FS_H2)
         .fontWeight(FontWeight.Bold)
         .fontColor(Theme.TEXT)
         .width('100%')
         .margin({ bottom: Theme.SP_MD })
-      TextArea({ placeholder: '输入正确内容', text: this.correctionText })
+      TextArea({ placeholder: t("输入正确内容"), text: this.correctionText })
         .width('100%')
         .height(140)
         .fontSize(Theme.FS_BODY)
@@ -623,7 +996,7 @@ export struct NotesPage {
         .onChange((value: string) => { this.correctionText = value; })
         .margin({ bottom: Theme.SP_MD })
       Row() {
-        Button('取消')
+        Button(t("取消"))
           .layoutWeight(1)
           .height(42)
           .fontSize(Theme.FS_BODY)
@@ -632,7 +1005,7 @@ export struct NotesPage {
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.showCorrection = false; })
         Blank().width(12)
-        Button('保存修正并入库')
+        Button(t("保存修正并入库"))
           .layoutWeight(1)
           .height(42)
           .fontSize(Theme.FS_BODY)
@@ -666,16 +1039,17 @@ export struct NotesPage {
         .width('100%')
         .height('100%')
         .objectFit(ImageFit.Contain)
-      SymbolGlyph($r('sys.symbol.xmark'))
-        .fontSize(22)
-        .fontColor([Color.White])
-        .width(40)
-        .height(40)
-        .padding(8)
-        .margin({ top: px2vp(this.avoidTopPx) + 16, right: 16 })
-        .backgroundColor(Theme.OVERLAY)
-        .borderRadius(20)
-        .onClick(() => { this.showPreview = false; })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(20)
+          .fontColor([Color.White])
+      }
+      .width(40)
+      .height(40)
+      .padding(0)
+      .backgroundColor(Theme.OVERLAY)
+      .margin({ top: px2vp(this.avoidTopPx) + 16, right: 16 })
+      .onClick(() => { this.showPreview = false; })
     }
     .width('100%')
     .height('100%')

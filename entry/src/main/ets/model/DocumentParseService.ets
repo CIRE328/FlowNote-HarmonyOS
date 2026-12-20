@@ -11,6 +11,7 @@
 // 【数据诚实】PDF 中图片、水印里的文字官方不支持提取（返回空串）；Word/PPT 只取文本节点，
 //         不含公式、图片、批注。这里属于「端侧规则解析 + 端侧 OCR」，不是云端 AI 生成。
 
+import { t } from './I18nService';
 import { pdfService } from '@kit.PDFKit';
 import { image } from '@kit.ImageKit';
 import { zlib, BusinessError } from '@kit.BasicServicesKit';
@@ -49,7 +50,7 @@ export class DocumentParseService {
     if (suffix === 'pptx') {
       return await DocumentParseService.parsePptxSlides(sandboxPath);
     }
-    return { success: false, text: '', kind: suffix, message: '暂不支持的文档格式：' + suffix, ocrUsed: false };
+    return { success: false, text: '', kind: suffix, message: t("暂不支持的文档格式：") + suffix, ocrUsed: false };
   }
 
   // ---- PDF：系统 PDFService 逐页提取文本；无文字层时自动转 OCR ----
@@ -60,7 +61,7 @@ export class DocumentParseService {
       if (result !== pdfService.ParseResult.PARSE_SUCCESS) {
         return {
           success: false, text: '', kind: 'pdf', ocrUsed: false,
-          message: 'PDF 解析失败（' + DocumentParseService.pdfError(result) + '）'
+          message: t("PDF 解析失败（") + DocumentParseService.pdfError(result) + '）'
         };
       }
       const count: number = doc.getPageCount();
@@ -85,14 +86,14 @@ export class DocumentParseService {
       if (text.trim().length > 0) {
         let body: string = text.trim();
         if (count > textPageCount) {
-          body += '\n…（共 ' + count.toString() + ' 页，仅解析前 ' + textPageCount.toString() + ' 页）';
+          body += t("\n…（共 ") + count.toString() + t(" 页，仅解析前 ") + textPageCount.toString() + t(" 页）");
         }
-        let message: string = 'PDF 解析成功（' + textPageCount.toString() + ' 页';
+        let message: string = t("PDF 解析成功（") + textPageCount.toString() + t(" 页");
         if (count > textPageCount) {
-          message += '，共 ' + count.toString() + ' 页仅解析前 ' + textPageCount.toString() + ' 页';
+          message += t("，共 ") + count.toString() + t(" 页仅解析前 ") + textPageCount.toString() + t(" 页");
         }
         if (failedPages > 0) {
-          message += '，' + failedPages.toString() + ' 页提取失败已跳过';
+          message += '，' + failedPages.toString() + t(" 页提取失败已跳过");
         }
         message += '）';
         return {
@@ -104,7 +105,7 @@ export class DocumentParseService {
       return await DocumentParseService.ocrPdfPages(doc, count);
     } catch (error) {
       const e: BusinessError = error as BusinessError;
-      return { success: false, text: '', kind: 'pdf', message: 'PDF 解析异常：' + e.message, ocrUsed: false };
+      return { success: false, text: '', kind: 'pdf', message: t("PDF 解析异常：") + e.message, ocrUsed: false };
     } finally {
       try { doc.releaseDocument(); } catch (e) { /* 释放失败忽略 */ }
     }
@@ -149,30 +150,30 @@ export class DocumentParseService {
     }
     if (ocrText.trim().length > 0) {
       let body: string = ocrText.trim();
-      const msg: string = 'PDF 无文字层，已自动 OCR 识别（' + okPages.toString() + ' 页' +
-        (pageCount > limit ? '，仅前 ' + limit.toString() + ' 页' : '') + '）';
+      const msg: string = t("PDF 无文字层，已自动 OCR 识别（") + okPages.toString() + t(" 页") +
+        (pageCount > limit ? t("，仅前 ") + limit.toString() + t(" 页") : '') + '）';
       if (pageCount > limit) {
-        body += '\n…（共 ' + pageCount.toString() + ' 页，仅识别前 ' + limit.toString() + ' 页）';
+        body += t("\n…（共 ") + pageCount.toString() + t(" 页，仅识别前 ") + limit.toString() + t(" 页）");
       }
       return { success: true, text: body, kind: 'pdf', message: msg, ocrUsed: true };
     }
     const failMsg: string = ocrUnavailable
-      ? '该 PDF 为扫描件/图片型，当前设备端侧 OCR 不可用，未能识别出文字'
-      : '该 PDF 为扫描件/图片型，端侧 OCR 未识别出文字（可能页面模糊或无文字）';
+      ? t("该 PDF 为扫描件/图片型，当前设备端侧 OCR 不可用，未能识别出文字")
+      : t("该 PDF 为扫描件/图片型，端侧 OCR 未识别出文字（可能页面模糊或无文字）");
     return { success: false, text: '', kind: 'pdf', message: failMsg, ocrUsed: true };
   }
 
   private static pdfError(result: pdfService.ParseResult): string {
     if (result === pdfService.ParseResult.PARSE_ERROR_PASSWORD) {
-      return '密码错误';
+      return t("密码错误");
     }
     if (result === pdfService.ParseResult.PARSE_ERROR_FORMAT) {
-      return '格式错误';
+      return t("格式错误");
     }
     if (result === pdfService.ParseResult.PARSE_ERROR_FILE) {
-      return '文件读取失败';
+      return t("文件读取失败");
     }
-    return '错误码 ' + result.toString();
+    return t("错误码 ") + result.toString();
   }
 
   // ---- DOCX：解压 zip 容器，抽取 word/document.xml 的 <w:t> 文本 ----
@@ -183,19 +184,19 @@ export class DocumentParseService {
       const xml: string | null = DocumentParseService.readXmlText(extractDir + '/' + entry);
       if (xml === null) {
         DocumentParseService.cleanup(extractDir);
-        return { success: false, text: '', kind: kind, message: '文档正文过大，暂不支持解析', ocrUsed: false };
+        return { success: false, text: '', kind: kind, message: t("文档正文过大，暂不支持解析"), ocrUsed: false };
       }
       // 按段落拆分后分别抽取文本并换行拼接，保留段落边界，避免正文粘连
       const text: string = DocumentParseService.extractParagraphs(xml, 'w:p', tag);
       DocumentParseService.cleanup(extractDir);
       if (text.trim().length === 0) {
-        return { success: false, text: '', kind: kind, message: '未解析到正文文字（可能为纯图片/扫描件）', ocrUsed: false };
+        return { success: false, text: '', kind: kind, message: t("未解析到正文文字（可能为纯图片/扫描件）"), ocrUsed: false };
       }
-      return { success: true, text: text, kind: kind, message: kind + ' 解析成功', ocrUsed: false };
+      return { success: true, text: text, kind: kind, message: kind + t(" 解析成功"), ocrUsed: false };
     } catch (error) {
       const e: BusinessError = error as BusinessError;
       DocumentParseService.cleanup(extractDir);
-      return { success: false, text: '', kind: kind, message: kind + ' 解析异常：' + e.message, ocrUsed: false };
+      return { success: false, text: '', kind: kind, message: kind + t(" 解析异常：") + e.message, ocrUsed: false };
     }
   }
 
@@ -231,13 +232,13 @@ export class DocumentParseService {
       }
       DocumentParseService.cleanup(extractDir);
       if (text.trim().length === 0) {
-        return { success: false, text: '', kind: 'pptx', message: '未解析到正文文字（可能为纯图片幻灯片）', ocrUsed: false };
+        return { success: false, text: '', kind: 'pptx', message: t("未解析到正文文字（可能为纯图片幻灯片）"), ocrUsed: false };
       }
-      return { success: true, text: text, kind: 'pptx', message: 'PPT 解析成功（' + found.toString() + ' 页）', ocrUsed: false };
+      return { success: true, text: text, kind: 'pptx', message: t("PPT 解析成功（") + found.toString() + t(" 页）"), ocrUsed: false };
     } catch (error) {
       const e: BusinessError = error as BusinessError;
       DocumentParseService.cleanup(extractDir);
-      return { success: false, text: '', kind: 'pptx', message: 'PPT 解析异常：' + e.message, ocrUsed: false };
+      return { success: false, text: '', kind: 'pptx', message: t("PPT 解析异常：") + e.message, ocrUsed: false };
     }
   }
 

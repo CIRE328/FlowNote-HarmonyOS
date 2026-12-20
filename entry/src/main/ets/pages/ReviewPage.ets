@@ -5,6 +5,7 @@
 //  - 推送开关（用户可控：可关闭）
 // 说明性文字统一收进左上角菜单「功能说明」。
 
+import { t } from '../model/I18nService';
 import { StudySession, ReviewCard, CardKind } from '../model/DataModels';
 // AppStorage 键使用字符串字面量，避免常量表达式在装饰器中的兼容问题
 import { AIService } from '../model/AIService';
@@ -17,6 +18,7 @@ import { common } from '@kit.AbilityKit';
 
 @Component
 export struct ReviewPage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   // 监听会话变化：笔记页确认/修正/删除后自动按最新笔记重建复习卡
   @StorageLink('flownote_sessions') @Watch('onSessionsChange') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
@@ -42,7 +44,7 @@ export struct ReviewPage {
     }
     if (this.sessions.length === 0) {
       // 清除数据后会话为空：返回空占位，避免界面读取 undefined
-      return new StudySession('', '本机暂无笔记', '', 0, '');
+      return new StudySession('', t("本机暂无笔记"), '', 0, '');
     }
     return this.sessions[0];
   }
@@ -209,8 +211,8 @@ export struct ReviewPage {
     await this.syncWidgetCount();
     promptAction.showToast({
       message: level >= 3
-        ? '已掌握 · 排程：下次复习 ' + ReviewScheduler.dueText(next.dueAt, now)
-        : '需巩固 · 排程：' + ReviewScheduler.dueText(next.dueAt, now) + '再复习',
+        ? t("已掌握 · 排程：下次复习 ") + ReviewScheduler.dueText(next.dueAt, now)
+        : t("需巩固 · 排程：") + ReviewScheduler.dueText(next.dueAt, now) + t("再复习"),
       duration: 2200
     });
   }
@@ -218,23 +220,23 @@ export struct ReviewPage {
   // 发送一次复习提醒（系统通知）；关闭开关后不再发送
   private async sendReminder(): Promise<void> {
     if (!this.pushEnabled) {
-      promptAction.showToast({ message: '复习提醒已关闭，请先开启开关', duration: 2000 });
+      promptAction.showToast({ message: t("复习提醒已关闭，请先开启开关"), duration: 2000 });
       return;
     }
     const context = getContext(this) as common.UIAbilityContext;
     const granted = await NotificationService.ensureEnabled(context);
     if (!granted) {
-      promptAction.showToast({ message: '未获得通知权限', duration: 2000 });
+      promptAction.showToast({ message: t("未获得通知权限"), duration: 2000 });
       return;
     }
     const pending: number = this.dueCount();
     if (pending <= 0) {
-      promptAction.showToast({ message: '当前没有到期需复习的内容', duration: 1800 });
+      promptAction.showToast({ message: t("当前没有到期需复习的内容"), duration: 1800 });
       return;
     }
     const sent = await NotificationService.publishReviewReminder(pending);
     promptAction.showToast({
-      message: sent ? '已发送复习提醒（' + pending + ' 张待巩固）' : '通知发送失败',
+      message: sent ? t("已发送复习提醒（") + pending + t(" 张待巩固）") : t("通知发送失败"),
       duration: 2000
     });
   }
@@ -244,10 +246,10 @@ export struct ReviewPage {
       Column() {
         // 复习概览：今日到期 / 复习 / 错题 / 已掌握
         Row() {
-          this.stat('今日到期', this.dueCount(), Theme.WARNING)
-          this.stat('复习', this.reviewCards().length, Theme.PRIMARY)
-          this.stat('错题', this.wrongCards().length, Theme.DANGER)
-          this.stat('已掌握', this.masteredCount(), Theme.SUCCESS)
+          this.stat(t("今日到期"), this.dueCount(), Theme.WARNING)
+          this.stat(t("复习"), this.reviewCards().length, Theme.PRIMARY)
+          this.stat(t("错题"), this.wrongCards().length, Theme.DANGER)
+          this.stat(t("已掌握"), this.masteredCount(), Theme.SUCCESS)
         }
         .width('100%')
         .padding({ top: Theme.SP_LG, bottom: Theme.SP_LG })
@@ -259,7 +261,7 @@ export struct ReviewPage {
         Column() {
           Row() {
             Row() {
-              Text('只看今日到期')
+              Text(t("只看今日到期"))
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
               Text(this.dueCount().toString())
@@ -281,10 +283,10 @@ export struct ReviewPage {
 
           Row() {
             Column() {
-              Text('复习提醒')
+              Text(t("复习提醒"))
                 .fontSize(Theme.FS_BODY)
                 .fontColor(Theme.TEXT)
-              Text(this.pushEnabled ? '已开启系统通知与桌面提醒' : '已关闭，不再发送提醒')
+              Text(this.pushEnabled ? t("已开启系统通知与桌面提醒") : t("已关闭，不再发送提醒"))
                 .fontSize(Theme.FS_TINY)
                 .fontColor(Theme.TEXT_HINT)
                 .margin({ top: 2 })
@@ -296,7 +298,7 @@ export struct ReviewPage {
                 this.pushEnabled = isOn;
                 StorageService.putString('review_push_enabled', isOn ? 'true' : 'false');
                 promptAction.showToast({
-                  message: isOn ? '已开启复习提醒' : '已关闭复习提醒',
+                  message: isOn ? t("已开启复习提醒") : t("已关闭复习提醒"),
                   duration: 1600
                 });
               })
@@ -304,7 +306,7 @@ export struct ReviewPage {
           .width('100%')
 
           if (this.pushEnabled) {
-            Button('立即发送复习提醒')
+            Button(t("立即发送复习提醒"))
               .width('100%')
               .height(36)
               .fontSize(Theme.FS_SMALL)
@@ -323,26 +325,31 @@ export struct ReviewPage {
 
         // 卡片组标题 + 重新生成入口
         Row() {
-          Text('今日卡片')
+          Text(t("今日卡片"))
             .fontSize(Theme.FS_BODY)
             .fontWeight(FontWeight.Medium)
             .fontColor(Theme.TEXT)
             .layoutWeight(1)
-          Row() {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(14)
-              .fontColor([Theme.PRIMARY])
-            Text('重新生成')
-              .fontSize(Theme.FS_SMALL)
-              .fontColor(Theme.PRIMARY)
-              .margin({ left: 4 })
+          Button() {
+            Row() {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                .fontSize(14)
+                .fontColor([Theme.PRIMARY])
+              Text(t("重新生成"))
+                .fontSize(Theme.FS_SMALL)
+                .fontColor(Theme.PRIMARY)
+                .margin({ left: 4 })
+            }
+            .alignItems(VerticalAlign.Center)
           }
-          .alignItems(VerticalAlign.Center)
-          .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .backgroundColor(Theme.PRIMARY_LIGHT)
+          .borderRadius(Theme.RADIUS_SM)
           .onClick(() => {
             this.generateCards();
             this.loadState();
-            promptAction.showToast({ message: '已根据最新核对结果重新生成', duration: 2000 });
+            promptAction.showToast({ message: t("已根据最新核对结果重新生成"), duration: 2000 });
           })
         }
         .width('100%')
@@ -350,7 +357,7 @@ export struct ReviewPage {
 
         // 错题卡（易错点优先，按到期时间排序）
         if (this.filterDue(this.wrongCards()).length > 0) {
-          this.groupTitle('错题卡')
+          this.groupTitle(t("错题卡"))
           ForEach(this.filterDue(this.wrongCards()), (card: ReviewCard) => {
             this.cardItem(card, true)
           }, (card: ReviewCard) => card.id)
@@ -358,7 +365,7 @@ export struct ReviewPage {
 
         // 复习卡
         if (this.filterDue(this.reviewCards()).length > 0) {
-          this.groupTitle('复习卡')
+          this.groupTitle(t("复习卡"))
           ForEach(this.filterDue(this.reviewCards()), (card: ReviewCard) => {
             this.cardItem(card, false)
           }, (card: ReviewCard) => card.id)
@@ -369,11 +376,11 @@ export struct ReviewPage {
             SymbolGlyph($r('sys.symbol.checkmark_circle'))
               .fontSize(36)
               .fontColor([Theme.SUCCESS])
-            Text('今日暂无到期卡片')
+            Text(t("今日暂无到期卡片"))
               .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT_SECONDARY)
               .margin({ top: Theme.SP_SM })
-            Text('关闭「只看今日到期」可查看全部卡片')
+            Text(t("关闭「只看今日到期」可查看全部卡片"))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_HINT)
               .margin({ top: 4 })
@@ -387,15 +394,15 @@ export struct ReviewPage {
             SymbolGlyph($r('sys.symbol.star'))
               .fontSize(40)
               .fontColor([Theme.DIVIDER])
-            Text('暂无复习卡')
+            Text(t("暂无复习卡"))
               .fontSize(Theme.FS_BODY)
               .fontColor(Theme.TEXT_SECONDARY)
               .margin({ top: Theme.SP_MD })
-            Text('先确认或修正至少一条笔记')
+            Text(t("先确认或修正至少一条笔记"))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_HINT)
               .margin({ top: 4, bottom: Theme.SP_LG })
-            Button('去笔记页核对')
+            Button(t("去笔记页核对"))
               .fontSize(Theme.FS_SMALL)
               .height(38)
               .width(160)
@@ -414,6 +421,7 @@ export struct ReviewPage {
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
@@ -484,7 +492,7 @@ export struct ReviewPage {
   cardItem(card: ReviewCard, isWrong: boolean) {
     Column() {
       Row() {
-        Text(isWrong ? '错题' : '考点')
+        Text(isWrong ? t("错题") : t("考点"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.ON_PRIMARY)
           .backgroundColor(isWrong ? Theme.DANGER : Theme.PRIMARY)
@@ -521,7 +529,7 @@ export struct ReviewPage {
           .backgroundColor(Theme.BG)
           .borderRadius(Theme.RADIUS_MD)
           .margin({ top: Theme.SP_SM })
-        Text('来源：' + card.sourceRef)
+        Text(t("来源：") + card.sourceRef)
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
@@ -530,7 +538,7 @@ export struct ReviewPage {
       }
 
       Row() {
-        Button(this.showAnswer[card.id] === true ? '收起答案' : '查看答案')
+        Button(this.showAnswer[card.id] === true ? t("收起答案") : t("查看答案"))
           .fontSize(Theme.FS_SMALL)
           .height(32)
           .fontColor(Theme.PRIMARY)
@@ -545,7 +553,7 @@ export struct ReviewPage {
             this.showAnswer = next;
           })
         Blank()
-        Button('需巩固')
+        Button(t("需巩固"))
           .fontSize(Theme.FS_SMALL)
           .height(32)
           .fontColor(Theme.WARNING)
@@ -553,7 +561,7 @@ export struct ReviewPage {
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => this.markMastery(card, 1))
         Blank().width(6)
-        Button('已掌握')
+        Button(t("已掌握"))
           .fontSize(Theme.FS_SMALL)
           .height(32)
           .fontColor(Theme.ON_PRIMARY)

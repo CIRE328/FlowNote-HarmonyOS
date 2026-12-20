@@ -9,6 +9,7 @@
 //   「有用/无用」反馈会回流调整维度权重，形成闭环。
 
 import { StorageService } from './StorageService';
+import { t } from './I18nService';
 
 // 画像维度键（用于引用标注与饼图切换）
 export class ProfileDim {
@@ -29,28 +30,28 @@ export class ProfileDim {
 
   static label(key: string): string {
     if (key === ProfileDim.VARK) {
-      return '学习偏向';
+      return t('学习偏向');
     }
     if (key === ProfileDim.COURSE) {
-      return '课程分布';
+      return t('课程分布');
     }
     if (key === ProfileDim.TERM) {
-      return '知识点热度';
+      return t('知识点热度');
     }
     if (key === ProfileDim.WEAK) {
-      return '薄弱环节';
+      return t('薄弱环节');
     }
     if (key === ProfileDim.MASTERY) {
-      return '掌握度';
+      return t('掌握度');
     }
     if (key === ProfileDim.TIME) {
-      return '学习时段';
+      return t('学习时段');
     }
     if (key === ProfileDim.SCENE) {
-      return '课堂/课下';
+      return t('课堂/课下');
     }
     if (key === ProfileDim.MATERIAL) {
-      return '资料偏好';
+      return t('资料偏好');
     }
     return key;
   }

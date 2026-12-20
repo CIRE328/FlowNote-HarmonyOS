@@ -9,6 +9,7 @@
 //   下次调用大模型时读取的就是更新后的画像 —— 形成「确认 → 画像 → 更准的疑点/规划」循环。
 // 【去重】以 noteId 为唯一键，重复确认只更新不新增；修正后再次确认会覆盖证据字段。
 
+import { t } from './I18nService';
 import { StudySession, NoteItem, VerifyState, StudyScene } from './DataModels';
 import { StorageService } from './StorageService';
 import { MaterialStore } from './MaterialStore';
@@ -79,7 +80,7 @@ export class ConfirmedNoteStore {
     const record: ConfirmedRecord = {
       noteId: note.id,
       sessionId: sessionId,
-      course: course.trim().length > 0 ? course.trim() : '未命名课程',
+      course: course.trim().length > 0 ? course.trim() : t("未命名课程"),
       scene: scene === StudyScene.AFTER_CLASS ? StudyScene.AFTER_CLASS : StudyScene.IN_CLASS,
       source: note.source,
       tags: note.tags,
@@ -88,7 +89,7 @@ export class ConfirmedNoteStore {
       // 疑点采纳会在 editHistory 留痕；用户随后确认入库时 verify 已变 CONFIRMED，
       // 因此用留痕判定「曾被 AI 标为疑点」，避免该证据丢失
       hadDoubt: note.verify === VerifyState.DOUBT ||
-        note.editHistory.indexOf('【AI 疑点') >= 0,
+        note.editHistory.indexOf(t("【AI 疑点")) >= 0,
       createdAt: sessionCreatedAt + note.timestamp,
       confirmedAt: Date.now(),
       textExcerpt: excerpt

@@ -10,6 +10,7 @@
 //   系统提示词明确禁止编造画像里没有的数据与来源。
 // 【隐私】疑点场景只发送用户主动选择的那一条记录；资料整理只发送资料标题与摘录。
 
+import { t } from './I18nService';
 import { LLMMessage } from './CloudLLMService';
 import { LearnerProfile, ProfileDimension, ProfileDim } from './LearnerProfile';
 
@@ -123,7 +124,7 @@ export class PromptBuilder {
     for (const key of dims) {
       labels.push(ProfileDim.label(key));
     }
-    return '本次引用画像维度：' + (labels.length > 0 ? labels.join('、') : '无');
+    return t("本次引用画像维度：") + (labels.length > 0 ? labels.join('、') : t("无"));
   }
 
   // 【需求 1】紧凑上下文：直接用落盘快照里的 compact，而不是每次展开全量明细。

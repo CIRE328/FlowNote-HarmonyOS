@@ -6,12 +6,14 @@
 // 【完整闭环】采纳 → 笔记标记「待确认」+ 修正留痕 → 复习页生成错题卡；
 //   忽略 → 反馈回流降低对应画像维度权重。
 
+import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { DoubtItem, DoubtResult } from '../model/DoubtDiscoveryService';
 import { ProfileDim } from '../model/LearnerProfile';
 
 @Component
 export struct DoubtPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @Prop result: DoubtResult = DoubtPanel.emptyResult();
   onDecide?: (item: DoubtItem, adopt: boolean) => void;
   onClose?: () => void;
@@ -58,7 +60,7 @@ export struct DoubtPanel {
     Column() {
       // 标题栏
       Row() {
-        Text('疑难点建议')
+        Text(t("疑难点建议"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -71,12 +73,12 @@ export struct DoubtPanel {
       Column() {
         Row() {
           Text(this.result.source.length > 0 ? this.result.source
-            : (this.result.degraded ? '端侧规则与学习统计' : '云端生成 · AI 推断'))
+            : (this.result.degraded ? t("端侧规则与学习统计") : t("云端生成 · AI 推断")))
             .fontSize(Theme.FS_TINY)
             .fontColor(this.result.degraded ? Theme.WARNING : Theme.PRIMARY)
             .fontWeight(FontWeight.Bold)
           Blank()
-          Text('待处理 ' + this.pendingCount().toString() + ' 条')
+          Text(t("待处理 ") + this.pendingCount().toString() + t(" 条"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
         }
@@ -101,7 +103,7 @@ export struct DoubtPanel {
       .margin({ bottom: Theme.SP_MD })
 
       if (this.result.items.length === 0) {
-        Text('未发现可定位到原文的疑点。可稍后重试，或直接在笔记页手动标记。')
+        Text(t("未发现可定位到原文的疑点。可稍后重试，或直接在笔记页手动标记。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
@@ -124,7 +126,7 @@ export struct DoubtPanel {
                   .borderRadius(Theme.RADIUS_MD)
 
                 Row() {
-                  Text('依据维度：' + ProfileDim.label(item.dimension))
+                  Text(t("依据维度：") + ProfileDim.label(item.dimension))
                     .fontSize(Theme.FS_TINY)
                     .fontColor(Theme.ACCENT)
                 }
@@ -137,14 +139,14 @@ export struct DoubtPanel {
                   .width('100%')
                   .margin({ top: 4 })
 
-                Text('建议：' + item.suggestion)
+                Text(t("建议：") + item.suggestion)
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.TEXT_SECONDARY)
                   .width('100%')
                   .margin({ top: 4 })
 
                 Row() {
-                  Button('忽略')
+                  Button(t("忽略"))
                     .fontSize(Theme.FS_TINY)
                     .height(30)
                     .layoutWeight(1)
@@ -159,7 +161,7 @@ export struct DoubtPanel {
                       }
                     })
                   Blank().width(8)
-                  Button('采纳 · 标记待确认')
+                  Button(t("采纳 · 标记待确认"))
                     .fontSize(Theme.FS_TINY)
                     .height(30)
                     .layoutWeight(1)
@@ -189,6 +191,7 @@ export struct DoubtPanel {
       .layoutWeight(1)
       .width('100%')
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .padding({ left: Theme.SP_LG, right: Theme.SP_LG, bottom: Theme.SP_LG })

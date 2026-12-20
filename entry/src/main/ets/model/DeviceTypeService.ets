@@ -27,6 +27,7 @@
 
 import { deviceInfo, Callback, BusinessError } from '@kit.BasicServicesKit';
 import { display } from '@kit.ArkUI';
+import { t } from './I18nService';
 
 // 应用内部区分三类，便于接力方向判断。
 // PC 表示鸿蒙电脑（deviceType 为 2in1，含折叠电脑），不是手机。
@@ -117,23 +118,23 @@ export class DeviceTypeService {
     // 5) 判定依据文案（数据诚实）
     let reason: string = '';
     if (rawType === 'tablet') {
-      reason = `硬件类型 deviceType="${rawType}"，判定为平板`;
+      reason = t('硬件类型 deviceType="{0}"，判定为平板', rawType);
     } else if (isPcType) {
       if (isFoldable) {
-        reason = `硬件类型 deviceType="${rawType}"（PC/二合一），且检测到可折叠能力；` +
-          `折叠电脑属于电脑，不按手机处理`;
+        reason = t('硬件类型 deviceType="{0}"（PC/二合一），且检测到可折叠能力；', rawType) +
+          t('折叠电脑属于电脑，不按手机处理');
       } else {
-        reason = `硬件类型 deviceType="${rawType}"（PC/二合一），判定为鸿蒙电脑`;
+        reason = t('硬件类型 deviceType="{0}"（PC/二合一），判定为鸿蒙电脑', rawType);
       }
     } else if (isFoldable) {
-      reason = `硬件类型 deviceType="${rawType}"（手机），且检测到可折叠能力；` +
-        `折叠手机（大折叠/阔折叠/三折叠）无论展开与否都属于手机，故按手机处理`;
+      reason = t('硬件类型 deviceType="{0}"（手机），且检测到可折叠能力；', rawType) +
+        t('折叠手机（大折叠/阔折叠/三折叠）无论展开与否都属于手机，故按手机处理');
     } else if (rawType === 'phone') {
-      reason = `硬件类型 deviceType="${rawType}"，判定为手机`;
+      reason = t('硬件类型 deviceType="{0}"，判定为手机', rawType);
     } else if (rawType === 'default') {
-      reason = `硬件类型 deviceType="${rawType}"（未明确），按最常见的手机形态处理`;
+      reason = t('硬件类型 deviceType="{0}"（未明确），按最常见的手机形态处理', rawType);
     } else {
-      reason = `硬件类型 deviceType="${rawType}"（非手机/平板/电脑形态），按手机处理并可手动校正`;
+      reason = t('硬件类型 deviceType="{0}"（非手机/平板/电脑形态），按手机处理并可手动校正', rawType);
     }
 
     const result = new DeviceProfile();
@@ -151,25 +152,25 @@ export class DeviceTypeService {
   // 折叠状态 -> 中文
   static foldLabel(status: number, isFoldable: boolean): string {
     if (!isFoldable || status === FOLD_UNKNOWN) {
-      return '不可折叠';
+      return t('不可折叠');
     }
     if (status === FOLD_EXPANDED) {
-      return '完全展开';
+      return t('完全展开');
     }
     if (status === FOLD_FOLDED) {
-      return '折叠闭合';
+      return t('折叠闭合');
     }
     if (status === FOLD_HALF) {
-      return '半折/悬停';
+      return t('半折/悬停');
     }
     // 数值 >= 11 为「双折叠轴」状态，对应三折叠设备（本机 SDK 定义）
     if (status === 11 || status === 21 || status === 23) {
-      return '三折展开态';
+      return t('三折展开态');
     }
     if (status === 12 || status === 13 || status === 22) {
-      return '三折过渡态';
+      return t('三折过渡态');
     }
-    return `折叠态(${status})`;
+    return t('折叠态({0})', status.toString());
   }
 
   // 折叠形态推断（辅助描述，不作为归类依据）
@@ -177,16 +178,16 @@ export class DeviceTypeService {
   static foldForm(status: number, isFoldable: boolean, rawType: string): string {
     const isPcType: boolean = (rawType === '2in1' || rawType === 'pc');
     if (isPcType) {
-      return isFoldable ? '折叠电脑（鸿蒙电脑）' : '鸿蒙电脑（2in1）';
+      return isFoldable ? t('折叠电脑（鸿蒙电脑）') : t('鸿蒙电脑（2in1）');
     }
     if (!isFoldable) {
-      return '直板设备';
+      return t('直板设备');
     }
     // 双折叠轴状态码(>=11) => 三折叠手机
     if (status >= 11) {
-      return '三折叠手机（双折叠轴）';
+      return t('三折叠手机（双折叠轴）');
     }
-    return '折叠手机（单折叠轴：大折叠/阔折叠/竖折）';
+    return t('折叠手机（单折叠轴：大折叠/阔折叠/竖折）');
   }
 
   // 注册折叠状态变化监听，返回一个「取消监听」函数，页面销毁时直接调用即可。
@@ -256,15 +257,15 @@ export class DeviceTypeService {
 
   static overrideLabel(override: DeviceOverride): string {
     if (override === DeviceOverride.PHONE) {
-      return '手动指定：手机';
+      return t('手动指定：手机');
     }
     if (override === DeviceOverride.TABLET) {
-      return '手动指定：平板';
+      return t('手动指定：平板');
     }
     if (override === DeviceOverride.PC) {
-      return '手动指定：电脑';
+      return t('手动指定：电脑');
     }
-    return '跟随自动识别';
+    return t('跟随自动识别');
   }
 
   // 从字符串安全还原为 DeviceOverride（避免 string as 枚举 的严格模式问题）

@@ -3,6 +3,7 @@
 // 设计目标：把原先散落在各主页面的说明性小字集中到这里，让主界面只保留核心功能。
 // 设置面板承载「设备自动识别 + 手动校正」（原先在接力页）。
 
+import { t, I18nService, LANG_ZH, LANG_EN } from '../model/I18nService';
 import { DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride } from '../model/DeviceTypeService';
 import { StorageService, KEY_DEVICE_OVERRIDE } from '../model/StorageService';
 import { DataResetService } from '../model/DataResetService';
@@ -11,7 +12,7 @@ import { StudySession } from '../model/DataModels';
 import { ThemeModeService } from '../model/ThemeModeService';
 import { Theme } from './Theme';
 import { promptAction } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
 
 const APP_VERSION: string = '1.6.0';
@@ -19,26 +20,27 @@ const APP_VERSION: string = '1.6.0';
 // ============ 提示：三句话上手 ============
 @Component
 export struct TipsPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   build() {
     Scroll() {
       Column() {
-        Text('快速上手')
+        Text(t("快速上手"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
-        this.step('1', '采集', '在「采集」页先选「课堂内 / 课下」，再拍照识别板书或开启语音转写；内容自动成为笔记。')
-        this.step('2', '确认入库', '在「笔记」页逐条「确认无误并入库」或「我要修正」；只有入库记录参与画像，可撤销。')
-        this.step('3', '复习', '在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。')
-        this.step('4', '画像', '在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。')
-        this.step('5', '资料与目标', '在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。')
-        this.step('6', '接入', '左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名，其下方可另配检索端点。随时可关闭。')
+        this.step('1', t("采集"), t("在「采集」页先选「课堂内 / 课下」，再拍照识别板书或开启语音转写；内容自动成为笔记。"))
+        this.step('2', t("确认入库"), t("在「笔记」页逐条「确认无误并入库」或「我要修正」；只有入库记录参与画像，可撤销。"))
+        this.step('3', t("复习"), t("在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。"))
+        this.step('4', t("画像"), t("在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。"))
+        this.step('5', t("资料与目标"), t("在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。"))
+        this.step('6', t("接入"), t("左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名，其下方可另配检索端点。随时可关闭。"))
 
-        Text('提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；' +
-          '云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。' +
-          '未接入云端时不会发起任何网络请求。')
+        Text(t("提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；") +
+          t("云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。") +
+          t("未接入云端时不会发起任何网络请求。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
@@ -47,6 +49,7 @@ export struct TipsPanel {
       .width('100%')
       .padding(Theme.SP_LG)
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
@@ -64,7 +67,7 @@ export struct TipsPanel {
         .height(24)
         .textAlign(TextAlign.Center)
         .backgroundColor(Theme.PRIMARY)
-        .borderRadius(12)
+        .borderRadius(Theme.RADIUS_MD)
       Column() {
         Text(title)
           .fontSize(Theme.FS_BODY)
@@ -90,6 +93,7 @@ export struct TipsPanel {
 // ============ 设置：设备识别 + 手动校正 ============
 @Component
 export struct SettingsPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_device_override') override: string = DeviceOverride.AUTO;
   @StorageLink('flownote_device_category') effectiveCategory: string = DeviceCategory.PHONE;
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
@@ -134,13 +138,13 @@ export struct SettingsPanel {
   private async clearAllInformation(): Promise<void> {
     try {
       const result = await promptAction.showDialog({
-        title: '清除所有信息',
-        message: '将清空本机全部数据：所有笔记与已确认入库记录、接力记录、复习进度、' +
-          '学习者画像与快照、资料库、目标与计划、云端大模型与检索配置及密钥、设备校正设置。' +
-          '清除后不可恢复，是否继续？',
+        title: t("清除所有信息"),
+        message: t("将清空本机全部数据：所有笔记与已确认入库记录、接力记录、复习进度、") +
+          t("学习者画像与快照、资料库、目标与计划、云端大模型与检索配置及密钥、设备校正设置。") +
+          t("清除后不可恢复，是否继续？"),
         buttons: [
-          { text: '取消', color: Theme.TEXT_SECONDARY },
-          { text: '确认清除', color: Theme.DANGER }
+          { text: t("取消"), color: Theme.TEXT_SECONDARY },
+          { text: t("确认清除"), color: Theme.DANGER }
         ]
       });
       if (result.index !== 1) {
@@ -154,9 +158,9 @@ export struct SettingsPanel {
         this.themeMode = ThemeModeService.SYSTEM;
         ThemeModeService.apply(ThemeModeService.SYSTEM, getContext(this) as common.UIAbilityContext);
         this.resetRuntimeState();
-        promptAction.showToast({ message: '已清除本机所有信息', duration: 2200 });
+        promptAction.showToast({ message: t("已清除本机所有信息"), duration: 2200 });
       } else {
-        promptAction.showToast({ message: '清除失败，请稍后重试', duration: 2000 });
+        promptAction.showToast({ message: t("清除失败，请稍后重试"), duration: 2000 });
       }
     } catch (error) {
       // 用户取消对话框
@@ -167,12 +171,12 @@ export struct SettingsPanel {
   private async clearLearningData(): Promise<void> {
     try {
       const result = await promptAction.showDialog({
-        title: '删除笔记、接力与复习进度',
-        message: '将删除本机所有笔记（含已确认入库记录）、接力记录与复习进度，不可恢复；' +
-          '资料库、目标与计划、画像校准、云端配置与设备设置会保留。是否继续？',
+        title: t("删除笔记、接力与复习进度"),
+        message: t("将删除本机所有笔记（含已确认入库记录）、接力记录与复习进度，不可恢复；") +
+          t("资料库、目标与计划、画像校准、云端配置与设备设置会保留。是否继续？"),
         buttons: [
-          { text: '取消', color: Theme.TEXT_SECONDARY },
-          { text: '确认删除', color: Theme.DANGER }
+          { text: t("取消"), color: Theme.TEXT_SECONDARY },
+          { text: t("确认删除"), color: Theme.DANGER }
         ]
       });
       if (result.index !== 1) {
@@ -181,9 +185,9 @@ export struct SettingsPanel {
       const ok = await DataResetService.clearLearningData(getContext(this) as common.UIAbilityContext);
       if (ok) {
         this.resetRuntimeState();
-        promptAction.showToast({ message: '已删除笔记、接力与复习进度', duration: 2200 });
+        promptAction.showToast({ message: t("已删除笔记、接力与复习进度"), duration: 2200 });
       } else {
-        promptAction.showToast({ message: '删除失败，请稍后重试', duration: 2000 });
+        promptAction.showToast({ message: t("删除失败，请稍后重试"), duration: 2000 });
       }
     } catch (error) {
       // 用户取消对话框
@@ -248,11 +252,55 @@ export struct SettingsPanel {
     await ThemeModeService.save(normalized);
   }
 
+  // 切换界面语言：弹窗提示需重启应用；取消则保持原语言，确定后保存并自动重启以全面切换语言
+  private chooseLanguage(lang: string): void {
+    const next: string = lang === LANG_EN ? LANG_EN : LANG_ZH;
+    if (next === this.language) {
+      return;
+    }
+    AlertDialog.show({
+      title: t('需要重新启动应用'),
+      message: t('切换语言需要重新启动应用才能生效，是否立即重启？'),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: t('取消'),
+        action: () => {
+          // 取消：不写入语言设置，保持当前语言
+        }
+      },
+      secondaryButton: {
+        value: t('确定'),
+        action: () => {
+          this.applyLanguageAndRestart(next);
+        }
+      }
+    });
+  }
+
+  private async applyLanguageAndRestart(lang: string): Promise<void> {
+    await I18nService.save(lang);
+    const ctx = getContext(this) as common.UIAbilityContext;
+    const want: Want = {
+      bundleName: ctx.abilityInfo.bundleName,
+      abilityName: ctx.abilityInfo.name
+    };
+    try {
+      await ctx.restartApp(want);
+    } catch (e) {
+      try {
+        await ctx.terminateSelf();
+      } catch (e2) {
+        // 忽略重启失败
+      }
+    }
+  }
+
   build() {
     Scroll() {
       Column() {
         // 与其他菜单一致：第一行显示面板标题
-        Text('设置')
+        Text(t("设置"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -264,30 +312,51 @@ export struct SettingsPanel {
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('外观')
+        Text(t("外观"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: 4 })
-        Text('默认跟随系统，也可手动指定浅色或深色。')
+        Text(t("默认跟随系统，也可手动指定浅色或深色。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
         Row() {
-          this.themeOption('跟随系统', ThemeModeService.SYSTEM)
+          this.themeOption(t("跟随系统"), ThemeModeService.SYSTEM)
           Blank().width(8)
-          this.themeOption('浅色', ThemeModeService.LIGHT)
+          this.themeOption(t("浅色"), ThemeModeService.LIGHT)
           Blank().width(8)
-          this.themeOption('深色', ThemeModeService.DARK)
+          this.themeOption(t("深色"), ThemeModeService.DARK)
         }
         .width('100%')
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('设备识别')
+        Text(t("语言"))
+          .fontSize(Theme.FS_H2)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .margin({ bottom: 4 })
+        Text(t("选择界面显示语言，切换后需重启应用生效。"))
+          .fontSize(Theme.FS_SMALL)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .margin({ bottom: Theme.SP_MD })
+
+        Row() {
+          this.languageOption('简体中文', LANG_ZH)
+          Blank().width(8)
+          this.languageOption('English', LANG_EN)
+        }
+        .width('100%')
+
+        Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+
+        Text(t("设备识别"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -301,8 +370,8 @@ export struct SettingsPanel {
             .fontColor(Theme.PRIMARY)
             .margin({ right: Theme.SP_MD })
           Column() {
-            Text('当前设备：' + DeviceTypeService.categoryLabel(
-              DeviceTypeService.parseCategory(this.effectiveCategory)))
+            Text(t("当前设备：") + t(DeviceTypeService.categoryLabel(
+              DeviceTypeService.parseCategory(this.effectiveCategory))))
               .fontSize(Theme.FS_BODY)
               .fontWeight(FontWeight.Bold)
               .fontColor(Theme.PRIMARY)
@@ -318,37 +387,37 @@ export struct SettingsPanel {
         .margin({ bottom: Theme.SP_MD })
 
         this.infoRow('deviceType', this.profile.rawType)
-        this.infoRow('折叠状态', this.foldLive.length > 0 ? this.foldLive : this.profile.foldLabel)
+        this.infoRow(t("折叠状态"), this.foldLive.length > 0 ? this.foldLive : this.profile.foldLabel)
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('手动校正')
+        Text(t("手动校正"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: 4 })
-        Text('自动识别有误时可强制指定，设置会被记住。')
+        Text(t("自动识别有误时可强制指定，设置会被记住。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
         Row() {
-          this.option('跟随自动', DeviceOverride.AUTO)
+          this.option(t("跟随自动"), DeviceOverride.AUTO)
           Blank().width(8)
-          this.option('手机', DeviceOverride.PHONE)
+          this.option(t("手机"), DeviceOverride.PHONE)
         }
         .width('100%')
         .margin({ bottom: 8 })
         Row() {
-          this.option('平板', DeviceOverride.TABLET)
+          this.option(t("平板"), DeviceOverride.TABLET)
           Blank().width(8)
-          this.option('电脑', DeviceOverride.PC)
+          this.option(t("电脑"), DeviceOverride.PC)
         }
         .width('100%')
 
-        Text('当前生效：' + DeviceTypeService.overrideLabel(
+        Text(t("当前生效：") + DeviceTypeService.overrideLabel(
           DeviceTypeService.parseOverride(this.override)))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.PRIMARY)
@@ -357,36 +426,36 @@ export struct SettingsPanel {
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('使用统计')
+        Text(t("使用统计"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: Theme.SP_SM })
         Row() {
-          this.statItem('会话', this.sessions.length)
-          this.statItem('笔记', this.totalNotes())
-          this.statItem('已修正', this.correctedCount())
-          this.statItem('存疑', this.doubtCount())
+          this.statItem(t("会话"), this.sessions.length)
+          this.statItem(t("笔记"), this.totalNotes())
+          this.statItem(t("已修正"), this.correctedCount())
+          this.statItem(t("存疑"), this.doubtCount())
         }
         .width('100%')
         .padding({ top: Theme.SP_SM, bottom: Theme.SP_SM })
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('数据管理')
+        Text(t("数据管理"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: 4 })
-        Text('两档清除都只作用于本机，不会改动云端账号里的数据，都需二次确认。')
+        Text(t("两档清除都只作用于本机，不会改动云端账号里的数据，都需二次确认。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
-        Button('清除所有信息')
+        Button(t("清除所有信息"))
           .width('100%')
           .height(42)
           .fontSize(Theme.FS_SMALL)
@@ -394,14 +463,14 @@ export struct SettingsPanel {
           .fontColor(Theme.ON_PRIMARY)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.clearAllInformation(); })
-        Text('清空本机全部数据：笔记与已确认入库记录、接力记录、复习进度、画像与快照、' +
-          '资料库、目标与计划、云端与检索配置、设备校正设置。')
+        Text(t("清空本机全部数据：笔记与已确认入库记录、接力记录、复习进度、画像与快照、") +
+          t("资料库、目标与计划、云端与检索配置、设备校正设置。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ top: 6, bottom: Theme.SP_MD })
 
-        Button('删除笔记、接力与复习进度')
+        Button(t("删除笔记、接力与复习进度"))
           .width('100%')
           .height(42)
           .fontSize(Theme.FS_SMALL)
@@ -410,7 +479,7 @@ export struct SettingsPanel {
           .border({ width: 1, color: Theme.DANGER })
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.clearLearningData(); })
-        Text('只删学习过程数据；资料库、目标与计划、画像校准、云端配置与设备设置会保留。')
+        Text(t("只删学习过程数据；资料库、目标与计划、画像校准、云端配置与设备设置会保留。"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
@@ -419,6 +488,7 @@ export struct SettingsPanel {
       .width('100%')
       .padding(Theme.SP_LG)
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
@@ -449,6 +519,19 @@ export struct SettingsPanel {
       .border({ width: 1, color: this.themeMode === value ? Theme.PRIMARY : Theme.DIVIDER })
       .borderRadius(Theme.RADIUS_MD)
       .onClick(() => { this.chooseTheme(value); })
+  }
+
+  @Builder
+  languageOption(label: string, value: string) {
+    Button(label)
+      .fontSize(Theme.FS_SMALL)
+      .layoutWeight(1)
+      .height(38)
+      .backgroundColor(this.language === value ? Theme.PRIMARY : Theme.CARD)
+      .fontColor(this.language === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
+      .border({ width: 1, color: this.language === value ? Theme.PRIMARY : Theme.DIVIDER })
+      .borderRadius(Theme.RADIUS_MD)
+      .onClick(() => { this.chooseLanguage(value); })
   }
 
   @Builder
@@ -492,125 +575,126 @@ interface HelpTopic {
 
 @Component
 export struct HelpPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @State openKey: string = '';
 
   private topics(): HelpTopic[] {
     return [
       {
         key: 'capture',
-        title: '采集与识别',
-        body: '采集前可先选择本节属于「课堂内」还是「课下」，该场景会贯穿笔记、资料、目标、画像与计划。\n\n' +
-          '拍照与相册选图经端侧 OCR 识别为文字；语音经端侧离线语音识别实时转写；手写批注保存为图片笔记。' +
-          '识别结果可能不完整，可在笔记页手动修正。\n\n' +
-          '「采集后翻译」由云端大模型生成译文，译文单独记为「待核对」笔记，可与原文对照阅读；' +
-          '未配置云端时不会产生译文。\n\n' +
-          '「课下导入」中，PDF / Word / PPT 由端侧解析文字（扫描件 PDF 自动逐页 OCR，最多前 12 页）；' +
-          '音视频通过系统能力读取元数据，内容转写需云端大模型支持音频转写接口，' +
-          '不支持或未配置时会明确提示并暂不开放。'
+        title: t("采集与识别"),
+        body: t("采集前可先选择本节属于「课堂内」还是「课下」，该场景会贯穿笔记、资料、目标、画像与计划。\n\n") +
+          t("拍照与相册选图经端侧 OCR 识别为文字；语音经端侧离线语音识别实时转写；手写批注保存为图片笔记。") +
+          t("识别结果可能不完整，可在笔记页手动修正。\n\n") +
+          t("「采集后翻译」由云端大模型生成译文，译文单独记为「待核对」笔记，可与原文对照阅读；") +
+          t("未配置云端时不会产生译文。\n\n") +
+          t("「课下导入」中，PDF / Word / PPT 由端侧解析文字（扫描件 PDF 自动逐页 OCR，最多前 12 页）；") +
+          t("音视频通过系统能力读取元数据，内容转写需云端大模型支持音频转写接口，") +
+          t("不支持或未配置时会明确提示并暂不开放。")
       },
       {
         key: 'notes',
-        title: '笔记与确认入库',
-        body: '每条笔记标注来源、时间码、场景、置信度与校验状态；存疑、低置信度会标为「待确认」。\n\n' +
-          '逐条点「确认无误并入库」或「我要修正」后，记录才写入本机已确认记录数据库并参与画像统计；' +
-          '未确认、待确认的记录不会影响画像。入库状态可见、可撤销，修正会留下历史记录；' +
-          '术语标签在入库时由端侧 NLP 静默补齐。\n\n' +
-          '场景可在采集页切换，笔记会继承当前会话场景。开启「原文-译文对照阅读」后，' +
-          '译文笔记会与对应原文并排展示。'
+        title: t("笔记与确认入库"),
+        body: t("每条笔记标注来源、时间码、场景、置信度与校验状态；存疑、低置信度会标为「待确认」。\n\n") +
+          t("逐条点「确认无误并入库」或「我要修正」后，记录才写入本机已确认记录数据库并参与画像统计；") +
+          t("未确认、待确认的记录不会影响画像。入库状态可见、可撤销，修正会留下历史记录；") +
+          t("术语标签在入库时由端侧 NLP 静默补齐。\n\n") +
+          t("场景可在采集页切换，笔记会继承当前会话场景。开启「原文-译文对照阅读」后，") +
+          t("译文笔记会与对应原文并排展示。")
       },
       {
         key: 'relay',
-        title: '跨设备接力',
-        body: '学习任务打包后在设备间迁移：手机适合采集、平板适合整理、电脑适合桌面复盘。\n\n' +
-          '接力包按官方约束限制在 100KB 内，超出时会降级为仅传递任务标识；同时记录阅读位置，' +
-          '切换设备后自动回到上次看到的地方。接力数据可发布到分布式数据对象，供其他设备同步，' +
-          '需双端同账号、开启 WLAN/蓝牙并完成组网。\n\n' +
-          '系统级跨设备接续需两台登录同一华为账号、开启 WLAN/蓝牙与「多设备协同 > 接续」的真机，' +
-          '模拟器不支持；设备识别与手动校正可在「设置」中调整。'
+        title: t("跨设备接力"),
+        body: t("学习任务打包后在设备间迁移：手机适合采集、平板适合整理、电脑适合桌面复盘。\n\n") +
+          t("接力包按官方约束限制在 100KB 内，超出时会降级为仅传递任务标识；同时记录阅读位置，") +
+          t("切换设备后自动回到上次看到的地方。接力数据可发布到分布式数据对象，供其他设备同步，") +
+          t("需双端同账号、开启 WLAN/蓝牙并完成组网。\n\n") +
+          t("系统级跨设备接续需两台登录同一华为账号、开启 WLAN/蓝牙与「多设备协同 > 接续」的真机，") +
+          t("模拟器不支持；设备识别与手动校正可在「设置」中调整。")
       },
       {
         key: 'review',
-        title: '复习与间隔重复',
-        body: '复习卡由已核对 / 已修正的笔记生成；存疑、低置信度或被修正过的内容单独生成「错题卡」。\n\n' +
-          '间隔重复自动排程：标记「已掌握」后按 1 天 → 3 天 → 间隔 × 难度因子递增；' +
-          '「需巩固」则 1 小时后重排。掌握度与排程会持久化保存。\n\n' +
-          '「只看今日到期」可只显示到期卡片；复习提醒受开关控制，关闭后不再发送系统通知与桌面提醒，' +
-          '开启后可手动立即发送提醒，并在桌面元服务卡片查看待复习数量。'
+        title: t("复习与间隔重复"),
+        body: t("复习卡由已核对 / 已修正的笔记生成；存疑、低置信度或被修正过的内容单独生成「错题卡」。\n\n") +
+          t("间隔重复自动排程：标记「已掌握」后按 1 天 → 3 天 → 间隔 × 难度因子递增；") +
+          t("「需巩固」则 1 小时后重排。掌握度与排程会持久化保存。\n\n") +
+          t("「只看今日到期」可只显示到期卡片；复习提醒受开关控制，关闭后不再发送系统通知与桌面提醒，") +
+          t("开启后可手动立即发送提醒，并在桌面元服务卡片查看待复习数量。")
       },
       {
         key: 'profile',
-        title: '画像与规划问答',
-        body: '画像由已确认入库记录、上传资料与本机复习反馈确定性统计生成，不是云端模型推理；' +
-          '包含学习偏向（VARK，由记录方式推断）、课程分布、知识点热度、薄弱环节、掌握度、学习时段、' +
-          '课堂/课下分布、资料偏好八个维度，页面可查看各维度「数据口径」。\n\n' +
-          '画像以 JSON 快照保存在本机并附版本签名，云端调用读取约 300~500 字紧凑上下文，' +
-          '签名不变时不重算、不重传原始笔记；确认、上传或反馈变化后自动重算。\n\n' +
-          '样本不足 3 条（已确认记录 + 资料）时画像与建议可能不稳定。VARK 可手动校准，' +
-          '校准只影响排序与注入，不改动原始证据。\n\n' +
-          '学习规划问答由云端大模型生成，回答标注「云端生成」并列出引用维度与调用的端侧技能，' +
-          '原始笔记不会随问答上传；「有用 / 无用」反馈会回流调整相关维度权重。' +
-          '启用端侧技能辅助后，云端可决定调用端侧 OCR、分词、统计等技能，' +
-          '模型不支持工具调用时自动降级为纯文本回答。'
+        title: t("画像与规划问答"),
+        body: t("画像由已确认入库记录、上传资料与本机复习反馈确定性统计生成，不是云端模型推理；") +
+          t("包含学习偏向（VARK，由记录方式推断）、课程分布、知识点热度、薄弱环节、掌握度、学习时段、") +
+          t("课堂/课下分布、资料偏好八个维度，页面可查看各维度「数据口径」。\n\n") +
+          t("画像以 JSON 快照保存在本机并附版本签名，云端调用读取约 300~500 字紧凑上下文，") +
+          t("签名不变时不重算、不重传原始笔记；确认、上传或反馈变化后自动重算。\n\n") +
+          t("样本不足 3 条（已确认记录 + 资料）时画像与建议可能不稳定。VARK 可手动校准，") +
+          t("校准只影响排序与注入，不改动原始证据。\n\n") +
+          t("学习规划问答由云端大模型生成，回答标注「云端生成」并列出引用维度与调用的端侧技能，") +
+          t("原始笔记不会随问答上传；「有用 / 无用」反馈会回流调整相关维度权重。") +
+          t("启用端侧技能辅助后，云端可决定调用端侧 OCR、分词、统计等技能，") +
+          t("模型不支持工具调用时自动降级为纯文本回答。")
       },
       {
         key: 'doubt',
-        title: '疑难发现',
-        body: '在笔记页对某条记录点「结合画像找疑点」，云端大模型结合本机画像给出最多 3 条疑点。' +
-          '每条都必须引用笔记原文片段并通过逐字校验，通不过的会被丢弃。\n\n' +
-          '采纳后该笔记标为「待确认」并留下修正痕迹，复习页据此生成错题卡；' +
-          '忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，' +
-          '自动改用端侧多信号加权（疑问/转折词、低置信度与存疑标记、术语低频/未确认、复习遗忘记录），' +
-          '保留原文定位校验、去重与 Top N 排序，界面如实标注「端侧规则与学习统计」。'
+        title: t("疑难发现"),
+        body: t("在笔记页对某条记录点「结合画像找疑点」，云端大模型结合本机画像给出最多 3 条疑点。") +
+          t("每条都必须引用笔记原文片段并通过逐字校验，通不过的会被丢弃。\n\n") +
+          t("采纳后该笔记标为「待确认」并留下修正痕迹，复习页据此生成错题卡；") +
+          t("忽略或采纳都会回流调整画像维度权重并触发快照重算。云端未开启、配置不全或调用失败时，") +
+          t("自动改用端侧多信号加权（疑问/转折词、低置信度与存疑标记、术语低频/未确认、复习遗忘记录），") +
+          t("保留原文定位校验、去重与 Top N 排序，界面如实标注「端侧规则与学习统计」。")
       },
       {
         key: 'material',
-        title: '资料整理',
-        body: '资料库支持粘贴纯文本，也支持从文件导入 PDF / Word / PPT / TXT / MD 并由端侧解析为文本；' +
-          '扫描件与图片内文字无法直接提取（PDF 会自动 OCR，仍失败会弹窗提示）。\n\n' +
-          '点「一键分类资料」后，云端结合画像（可选联网检索）输出分类结果，并逐条校验资料 id，' +
-          '禁止编造条目；分类名可改、条目可移出，须点「保存分类结果」才写回。\n\n' +
-          '联网检索默认使用内置必应 RSS（无需 Key），可在「设置 → 在线大模型」下方自配 GET ?q= 端点并优先使用，' +
-          '自定义端点不可用时提示并自动回退内置必应搜索；均失败时如实标注「未联网检索」。外文资料的中文摘要与术语对照由云端生成，' +
-          '仅供参考、未经事实核验。云端不可用时改用端侧 NlpService 分词（失败回退正则+停用词）' +
-          '做 TF-IDF 关键词权重与余弦/Jaccard 聚簇归类，并为长文本生成抽取式摘要（2~3 句）、' +
-          '提示疑似重复资料，标注「端侧关键词聚簇/抽取式摘要」；分类仍需用户确认后写回。'
+        title: t("资料整理"),
+        body: t("资料库支持粘贴纯文本，也支持从文件导入 PDF / Word / PPT / TXT / MD 并由端侧解析为文本；") +
+          t("扫描件与图片内文字无法直接提取（PDF 会自动 OCR，仍失败会弹窗提示）。\n\n") +
+          t("点「一键分类资料」后，云端结合画像（可选联网检索）输出分类结果，并逐条校验资料 id，") +
+          t("禁止编造条目；分类名可改、条目可移出，须点「保存分类结果」才写回。\n\n") +
+          t("联网检索默认使用内置必应 RSS（无需 Key），可在「设置 → 在线大模型」下方自配 GET ?q= 端点并优先使用，") +
+          t("自定义端点不可用时如实提示失败、不再自动回退内置必应；均失败时标注「未联网检索」。外文资料的中文摘要与术语对照由云端生成，") +
+          t("仅供参考、未经事实核验。云端不可用时改用端侧 NlpService 分词（失败回退正则+停用词）") +
+          t("做 TF-IDF 关键词权重与余弦/Jaccard 聚簇归类，并为长文本生成抽取式摘要（2~3 句）、") +
+          t("提示疑似重复资料，标注「端侧关键词聚簇/抽取式摘要」；分类仍需用户确认后写回。")
       },
       {
         key: 'goal',
-        title: '目标与计划',
-        body: '在「资料」页的「目标与计划」中设置周期、科目、课堂/课下场景与每次时长；' +
-          '云端按画像生成计划并强制分为【课堂内】与【课下】两段，计划落盘可回看。' +
-          '云端不可用时改用确定性「本地排期算法」：结合目标周期/时长/科目/场景、' +
-          'ReviewScheduler 到期卡与高 lapses 遗忘卡、画像薄弱维度，按时间预算拆分' +
-          '课堂内（轻量采集/存疑）与课下（到期复习→遗忘疑点→未确认入库→新资料阅读）任务。'
+        title: t("目标与计划"),
+        body: t("在「资料」页的「目标与计划」中设置周期、科目、课堂/课下场景与每次时长；") +
+          t("云端按画像生成计划并强制分为【课堂内】与【课下】两段，计划落盘可回看。") +
+          t("云端不可用时改用确定性「本地排期算法」：结合目标周期/时长/科目/场景、") +
+          t("ReviewScheduler 到期卡与高 lapses 遗忘卡、画像薄弱维度，按时间预算拆分") +
+          t("课堂内（轻量采集/存疑）与课下（到期复习→遗忘疑点→未确认入库→新资料阅读）任务。")
       },
       {
         key: 'llm',
-        title: '在线大模型与技能编排',
-        body: '主推理采用云端 API 大模型，在「设置 → 在线大模型」中填写兼容 OpenAI /chat/completions ' +
-          '协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、分词等辅助感知。' +
-          '开关关闭或配置不全时不会发出任何网络请求；无网、鉴权失败、限流等都会返回可读错误，不填充假数据。\n\n' +
-          '密钥通过系统安全存储（Asset Store）加密保存在本机，不写入 Preferences，可随时清除。\n\n' +
-          '端侧技能采用 Registry + 两阶段编排：把 OCR、分词实体抽取、TTS 朗读、本机笔记统计登记为技能，' +
-          '由云端模型决定是否调用，App 在本地执行后回传结果，再由云端生成回答；' +
-          '模型不支持工具调用时自动降级为纯文本回答。'
+        title: t("在线大模型与技能编排"),
+        body: t("主推理采用云端 API 大模型，在「设置 → 在线大模型」中填写兼容 OpenAI /chat/completions ") +
+          t("协议的服务地址、API Key 与模型名。端侧模型仅承担识图、语音、分词等辅助感知。") +
+          t("开关关闭或配置不全时不会发出任何网络请求；无网、鉴权失败、限流等都会返回可读错误，不填充假数据。\n\n") +
+          t("密钥通过系统安全存储（Asset Store）加密保存在本机，不写入 Preferences，可随时清除。\n\n") +
+          t("端侧技能采用 Registry + 两阶段编排：把 OCR、分词实体抽取、TTS 朗读、本机笔记统计登记为技能，") +
+          t("由云端模型决定是否调用，App 在本地执行后回传结果，再由云端生成回答；") +
+          t("模型不支持工具调用时自动降级为纯文本回答。")
       },
       {
         key: 'ai',
-        title: 'AI 能力来源与数据说明',
-        body: '端侧模型（由 HarmonyOS 提供，离线运行、数据不出设备）：Core Vision Kit 文字识别 OCR、' +
-          'Core Speech Kit 语音识别与朗读、Natural Language Kit 中文分词与实体抽取。\n\n' +
-          '端侧规则代码（非模型）：来源引用补齐、置信度判定、错题卡分类、复习卡固定句式出题、' +
-          '八维画像与紧凑上下文统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、' +
-          '资料 TF-IDF 聚簇与抽取式摘要、导入音频端侧离线转写（writeAudio 喂流）。\n\n' +
-          '云端大模型（用户自行配置）：学习规划问答、疑点推理、资料整理、目标计划与外文摘要，' +
-          '所有云端输出均标注「云端生成」。\n\n' +
-          '首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），' +
-          '其中术语标签为人工预置，并非端侧 NLP 真实输出。会话、修正历史、接力包、掌握度、' +
-          '画像快照、已确认记录、资料库、目标与计划等均保存在本机；' +
-          '云端只接收紧凑画像、用户主动选择的那一条记录文本、资料标题与摘录及可选的检索关键词。\n\n' +
-          '「设置」中两档清除均需二次确认且只作用于本机：「清除所有信息」清空全部数据；' +
-          '「删除笔记、接力与复习进度」只清学习过程数据，保留资料、目标、画像校准与配置。'
+        title: t("AI 能力来源与数据说明"),
+        body: t("端侧模型（由 HarmonyOS 提供，离线运行、数据不出设备）：Core Vision Kit 文字识别 OCR、") +
+          t("Core Speech Kit 语音识别与朗读、Natural Language Kit 中文分词与实体抽取。\n\n") +
+          t("端侧规则代码（非模型）：来源引用补齐、置信度判定、错题卡分类、复习卡固定句式出题、") +
+          t("八维画像与紧凑上下文统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、") +
+          t("资料 TF-IDF 聚簇与抽取式摘要、导入音频端侧离线转写（writeAudio 喂流）。\n\n") +
+          t("云端大模型（用户自行配置）：学习规划问答、疑点推理、资料整理、目标计划与外文摘要，") +
+          t("所有云端输出均标注「云端生成」。\n\n") +
+          t("首次启动会生成一组标题带「【测试数据集】」的演示会话（4 个会话 / 14 条记录），") +
+          t("其中术语标签为人工预置，并非端侧 NLP 真实输出。会话、修正历史、接力包、掌握度、") +
+          t("画像快照、已确认记录、资料库、目标与计划等均保存在本机；") +
+          t("云端只接收紧凑画像、用户主动选择的那一条记录文本、资料标题与摘录及可选的检索关键词。\n\n") +
+          t("「设置」中两档清除均需二次确认且只作用于本机：「清除所有信息」清空全部数据；") +
+          t("「删除笔记、接力与复习进度」只清学习过程数据，保留资料、目标、画像校准与配置。")
       }
     ];
   }
@@ -619,7 +703,7 @@ export struct HelpPanel {
     Scroll() {
       Column() {
         // 与其他菜单一致：第一行显示面板标题
-        Text('功能说明')
+        Text(t("功能说明"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
@@ -680,6 +764,7 @@ export struct HelpPanel {
       .alignItems(HorizontalAlign.Start)
       .padding(Theme.SP_LG)
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     // 选项全部折叠时内容顶部对齐，不再垂直居中
@@ -692,67 +777,68 @@ export struct HelpPanel {
 // ============ 关于 ============
 @Component
 export struct AboutPanel {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   build() {
     Scroll() {
       Column() {
         // 与其他菜单一致：第一行显示面板标题
-        Text('关于')
+        Text(t("关于"))
           .fontSize(Theme.FS_H2)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: Theme.SP_MD })
 
-        Text('接力式 AI 学习流')
+        Text(t("接力式 AI 学习流"))
           .fontSize(Theme.FS_TITLE)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.PRIMARY)
           .width('100%')
-        Text('FlowNote · 让学习跨设备不中断')
+        Text(t("FlowNote · 让学习跨设备不中断"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
           .margin({ top: 4, bottom: Theme.SP_LG })
 
-        this.row('版本', APP_VERSION)
-        this.row('运行平台', 'HarmonyOS NEXT 7.0（API 26）')
-        this.row('核心能力', '端侧 OCR / 语音 / 朗读 / 分词实体、手写批注、跨设备接力、八维画像与饼图（本机快照）、确认入库数据库、资料整理与目标计划、课堂/课下场景、云端大模型规划问答与疑点发现')
+        this.row(t("版本"), APP_VERSION)
+        this.row(t("运行平台"), 'HarmonyOS NEXT 7.0（API 26）')
+        this.row(t("核心能力"), t("端侧 OCR / 语音 / 朗读 / 分词实体、手写批注、跨设备接力、八维画像与饼图（本机快照）、确认入库数据库、资料整理与目标计划、课堂/课下场景、云端大模型规划问答与疑点发现"))
 
         Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
 
-        Text('AI 说明')
+        Text(t("AI 说明"))
           .fontSize(Theme.FS_BODY)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT)
           .width('100%')
           .margin({ bottom: 4 })
-        Text('端侧模型：OCR（Core Vision Kit）、语音识别与朗读（Core Speech Kit）、' +
-          '中文分词与实体抽取（Natural Language Kit），均离线运行、数据不出设备；' +
-          '在两阶段编排中作为可被云端调用的端侧技能。' +
-          '端侧统计：八维学习者画像只由已确认入库记录、上传资料与本机复习反馈确定性统计生成，' +
-          '以 JSON 快照落盘并附版本签名，云端只读取 300~500 字紧凑上下文，非模型推理。' +
-          '规则与统计代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、资料 TF-IDF 聚簇与抽取式摘要、音频离线转写切片；' +
-          '笔记页「端侧整理」与「核对提示」已移除。' +
-          '云端大模型：由用户自行接入兼容 OpenAI 协议的 API，负责学习规划问答、结合画像的疑难点发现、' +
-          '资料整理、目标计划与外文摘要；所有云端输出在界面标注「云端生成」，' +
-          '并列出引用的画像维度与调用的端侧技能。云端可随时关闭，关闭后不发起任何请求。')
+        Text(t("端侧模型：OCR（Core Vision Kit）、语音识别与朗读（Core Speech Kit）、") +
+          t("中文分词与实体抽取（Natural Language Kit），均离线运行、数据不出设备；") +
+          t("在两阶段编排中作为可被云端调用的端侧技能。") +
+          t("端侧统计：八维学习者画像只由已确认入库记录、上传资料与本机复习反馈确定性统计生成，") +
+          t("以 JSON 快照落盘并附版本签名，云端只读取 300~500 字紧凑上下文，非模型推理。") +
+          t("规则与统计代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、资料 TF-IDF 聚簇与抽取式摘要、音频离线转写切片；") +
+          t("笔记页「端侧整理」与「核对提示」已移除。") +
+          t("云端大模型：由用户自行接入兼容 OpenAI 协议的 API，负责学习规划问答、结合画像的疑难点发现、") +
+          t("资料整理、目标计划与外文摘要；所有云端输出在界面标注「云端生成」，") +
+          t("并列出引用的画像维度与调用的端侧技能。云端可随时关闭，关闭后不发起任何请求。"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
 
-        Text('团队成员：孟科企、曹家齐')
+        Text(t("团队成员：孟科企、曹家齐"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
           .margin({ top: Theme.SP_LG })
 
-        Text('负责人邮箱：mengkeqi@mails.neu.edu.cn')
+        Text(t("负责人邮箱：mengkeqi@mails.neu.edu.cn"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
           .margin({ top: Theme.SP_LG })
 
-        Text('第二十届全国大学生软件创新大赛作品，赛题一：AI 赋能学习生产力——面向移动终端的场景创新')
+        Text(t("第二十届全国大学生软件创新大赛作品，赛题一：AI 赋能学习生产力——面向移动终端的场景创新"))
           .fontSize(Theme.FS_SMALL)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
@@ -761,6 +847,7 @@ export struct AboutPanel {
       .width('100%')
       .padding(Theme.SP_LG)
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹

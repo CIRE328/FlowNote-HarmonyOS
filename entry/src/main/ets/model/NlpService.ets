@@ -17,6 +17,7 @@
 // 【降级策略】端侧模型不可用（模拟器、低版本设备、服务异常）时返回 ok=false，
 // 由调用方降级为规则整理，并在界面如实说明，绝不假装成功。
 
+import { t } from './I18nService';
 import { textProcessing, EntityType } from '@kit.NaturalLanguageKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
@@ -106,11 +107,11 @@ export class NlpService {
   static async analyze(text: string, referenceTimestamp?: number): Promise<NlpAnalysis> {
     const empty: NlpAnalysis = {
       ok: false, terms: [], tags: [], entityCount: 0, wordCount: 0,
-      reason: '端侧语言模型不可用'
+      reason: t("端侧语言模型不可用")
     };
     const trimmed: string = text.trim();
     if (trimmed.length < 2) {
-      empty.reason = '文本过短，无需分析';
+      empty.reason = t("文本过短，无需分析");
       return empty;
     }
     const ready: boolean = await NlpService.ensureInit();
@@ -130,7 +131,7 @@ export class NlpService {
       console.warn(`[FlowNote] wordSegment failed: ${e.code}, ${e.message}`);
       // 单次调用失败仅本次降级，不把 NlpService.available 永久置为 false；
       // 只有系统不支持或 init 失败才永久降级（见 doInit）。
-      empty.reason = `分词失败（${e.code}），本次已降级为规则整理`;
+      empty.reason = t('分词失败（{0}），本次已降级为规则整理', e.code.toString());
       return empty;
     }
 
@@ -180,8 +181,9 @@ export class NlpService {
     }
 
     const reason: string = terms.length > 0
-      ? `端侧分词 ${wordCount} 词，抽出 ${terms.length} 个术语、${entityCount} 个实体`
-      : `端侧分词 ${wordCount} 词，未抽到高权重术语`;
+      ? t('端侧分词 {0} 词，抽出 {1} 个术语、{2} 个实体', wordCount.toString(),
+        terms.length.toString(), entityCount.toString())
+      : t('端侧分词 {0} 词，未抽到高权重术语', wordCount.toString());
 
     return {
       ok: true,
@@ -293,7 +295,7 @@ export class NlpService {
   static async tokens(text: string): Promise<TokenResult> {
     const trimmed: string = text.trim();
     if (trimmed.length < 2) {
-      return { ok: false, tokens: [], reason: '文本过短' };
+      return { ok: false, tokens: [], reason: t("文本过短") };
     }
     const ready: boolean = await NlpService.ensureInit();
     if (ready) {
@@ -314,7 +316,7 @@ export class NlpService {
           tokens.push(word);
         }
         if (tokens.length > 0) {
-          return { ok: true, tokens: tokens, reason: '端侧 textProcessing 分词 ' + tokens.length.toString() + ' 词' };
+          return { ok: true, tokens: tokens, reason: t("端侧 textProcessing 分词 ") + tokens.length.toString() + t(" 词") };
         }
       } catch (error) {
         const e = error as BusinessError;
@@ -324,7 +326,7 @@ export class NlpService {
     return {
       ok: false,
       tokens: NlpService.fallbackTokens(trimmed),
-      reason: '端侧分词不可用，回退正则切词 + 停用词'
+      reason: t("端侧分词不可用，回退正则切词 + 停用词")
     };
   }
 

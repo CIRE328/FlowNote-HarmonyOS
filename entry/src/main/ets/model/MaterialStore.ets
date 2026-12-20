@@ -11,6 +11,7 @@
 
 import { StudyScene, NoteItem, NoteSource, MediaType } from './DataModels';
 import { StorageService } from './StorageService';
+import { t } from './I18nService';
 
 // 资料语言（需求 6：跨越语言障碍的轻量支撑）
 export class MaterialLang {
@@ -20,12 +21,12 @@ export class MaterialLang {
 
   static label(v: string): string {
     if (v === MaterialLang.EN) {
-      return '外文';
+      return t('外文');
     }
     if (v === MaterialLang.OTHER) {
-      return '其他语种';
+      return t('其他语种');
     }
-    return '中文';
+    return t('中文');
   }
 }
 
@@ -39,18 +40,18 @@ export class MaterialOrigin {
 
   static label(v: string): string {
     if (v === MaterialOrigin.OCR) {
-      return '图片识别';
+      return t('图片识别');
     }
     if (v === MaterialOrigin.ASR) {
-      return '语音转写';
+      return t('语音转写');
     }
     if (v === MaterialOrigin.IMPORT) {
-      return '文件导入';
+      return t('文件导入');
     }
     if (v === MaterialOrigin.HANDWRITING) {
-      return '手写笔记';
+      return t('手写笔记');
     }
-    return '手动录入';
+    return t('手动录入');
   }
 }
 

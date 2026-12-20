@@ -10,6 +10,7 @@
 // 每次反馈自动计算下次到期时间并持久化到 Preferences（键 review_schedule_v1）。
 
 import { StorageService } from './StorageService';
+import { t } from './I18nService';
 
 export interface ReviewSchedule {
   cardId: string;
@@ -102,31 +103,31 @@ export class ReviewScheduler {
   // 下次复习时间的人性化文案
   static dueText(dueAt: number, now: number): string {
     if (dueAt <= 0) {
-      return '今日待复习';
+      return t('今日待复习');
     }
     const diff: number = dueAt - now;
     if (diff <= 0) {
-      return '已到期';
+      return t('已到期');
     }
     const hours: number = Math.ceil(diff / HOUR_MS);
     if (hours <= 1) {
-      return '1 小时内';
+      return t('1 小时内');
     }
     if (hours <= 24) {
-      return hours.toString() + ' 小时后';
+      return t('{0} 小时后', hours.toString());
     }
     const days: number = Math.round(diff / DAY_MS);
-    return days.toString() + ' 天后';
+    return t('{0} 天后', days.toString());
   }
 
   // 间隔文案（如「间隔 3 天」）
   static intervalText(schedule: ReviewSchedule | null): string {
     if (schedule === null || schedule.intervalDays <= 0) {
-      return '新卡';
+      return t('新卡');
     }
     if (schedule.intervalDays === 1) {
-      return '间隔 1 天';
+      return t('间隔 1 天');
     }
-    return '间隔 ' + schedule.intervalDays.toString() + ' 天';
+    return t('间隔 {0} 天', schedule.intervalDays.toString());
   }
 }

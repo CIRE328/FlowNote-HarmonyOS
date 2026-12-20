@@ -13,6 +13,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { LLMConfig, LLMConfigService } from './LLMConfigService';
+import { t } from './I18nService';
 
 // ===== OpenAI tools 协议类型（ArkTS 严格模式：全部显式类型）=====
 export interface LLMToolProperty {
@@ -116,7 +117,7 @@ interface ActiveRequest {
 export class CloudLLMService {
 
   // 【安全】服务地址必须以 https:// 开头，拒绝 http:// 或无协议地址
-  private static readonly HTTPS_REQUIRED_MSG: string = '为了你的数据安全请配置服务地址为以https://开头';
+  private static readonly HTTPS_REQUIRED_MSG: string = t("为了你的数据安全请配置服务地址为以https://开头");
 
   private static isHttpsBaseUrl(baseUrl: string): boolean {
     return LLMConfigService.isHttpsBaseUrl(baseUrl);
@@ -213,12 +214,12 @@ export class CloudLLMService {
   // 重试耗尽后给用户清晰的限流/服务器繁忙提示
   private static transientFinalMessage(code: number, isTimeout: boolean): string {
     if (isTimeout) {
-      return '请求超时（服务器繁忙），已自动重试 1 次仍失败，请稍后再试';
+      return t('请求超时（服务器繁忙），已自动重试 1 次仍失败，请稍后再试');
     }
     if (code === 429) {
-      return '服务限流（429 请求过于频繁），已自动重试 1 次仍失败，请稍后再试';
+      return t('服务限流（429 请求过于频繁），已自动重试 1 次仍失败，请稍后再试');
     }
-    return '服务器繁忙（' + code.toString() + '），已自动重试 1 次仍失败，请稍后再试';
+    return t("服务器繁忙（") + code.toString() + t("），已自动重试 1 次仍失败，请稍后再试");
   }
 
   // 主调用。
@@ -233,13 +234,13 @@ export class CloudLLMService {
                     cancelKey: string = ''): Promise<LLMResult> {
     const started: number = Date.now();
     if (!config.enabled) {
-      return CloudLLMService.fail('云端大模型已关闭，可在「大模型」设置中开启', 0, started);
+      return CloudLLMService.fail(t('云端大模型已关闭，可在「大模型」设置中开启'), 0, started);
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
       return CloudLLMService.fail(CloudLLMService.HTTPS_REQUIRED_MSG, 0, started);
     }
     if (!LLMConfigService.ready(config)) {
-      return CloudLLMService.fail('配置不完整：请填写服务地址、API Key 与模型名', 0, started);
+      return CloudLLMService.fail(t('配置不完整：请填写服务地址、API Key 与模型名'), 0, started);
     }
 
     const endpoint: string = CloudLLMService.buildEndpoint(config.baseUrl);
@@ -263,7 +264,7 @@ export class CloudLLMService {
       CloudLLMService.activeRequests.set(cancelKey, entry);
     }
 
-    let last: LLMResult = CloudLLMService.fail('请求未执行', 0, started);
+    let last: LLMResult = CloudLLMService.fail(t("请求未执行"), 0, started);
     try {
       for (let attempt = 0; attempt < CloudLLMService.MAX_ATTEMPTS; attempt++) {
         if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
@@ -312,15 +313,15 @@ export class CloudLLMService {
             try {
               parsed = JSON.parse(raw) as ChatResponseBody;
             } catch (parseError) {
-              return CloudLLMService.fail('服务端返回内容格式异常（非合法 JSON）', code, started);
+              return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
             }
             if (parsed.error !== undefined && parsed.error !== null) {
               const message: string = parsed.error.message !== undefined
-                ? parsed.error.message : '服务端返回错误';
+                ? parsed.error.message : t("服务端返回错误");
               return CloudLLMService.fail(message, code, started);
             }
             if (parsed.choices === undefined || parsed.choices.length === 0) {
-              return CloudLLMService.fail('服务端未返回内容', code, started);
+              return CloudLLMService.fail(t('服务端未返回内容'), code, started);
             }
 
             const choice: ResponseChoice = parsed.choices[0];
@@ -333,7 +334,7 @@ export class CloudLLMService {
                 ? message.tool_calls : [];
             // 内容为空但返回了工具调用，属于合法响应，不算失败
             if (content.length === 0 && toolCalls.length === 0) {
-              return CloudLLMService.fail('返回内容为空', code, started);
+              return CloudLLMService.fail(t('返回内容为空'), code, started);
             }
 
             return {
@@ -412,13 +413,13 @@ export class CloudLLMService {
                                cancelKey: string = ''): Promise<LLMResult> {
     const started: number = Date.now();
     if (!config.enabled) {
-      return CloudLLMService.fail('云端大模型已关闭，可在「大模型」设置中开启', 0, started);
+      return CloudLLMService.fail(t('云端大模型已关闭，可在「大模型」设置中开启'), 0, started);
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
       return CloudLLMService.fail(CloudLLMService.HTTPS_REQUIRED_MSG, 0, started);
     }
     if (!LLMConfigService.ready(config)) {
-      return CloudLLMService.fail('配置不完整：请填写服务地址、API Key 与模型名', 0, started);
+      return CloudLLMService.fail(t('配置不完整：请填写服务地址、API Key 与模型名'), 0, started);
     }
     const entry: ActiveRequest = { request: undefined, cancelled: false };
     if (cancelKey.length > 0) {
@@ -432,7 +433,7 @@ export class CloudLLMService {
       try {
         const stat: fileIo.Stat = fileIo.statSync(file.fd);
         if (stat.size > 25 * 1024 * 1024) {
-          return CloudLLMService.fail('音频文件超过 25MB，暂不支持转写', 0, started);
+          return CloudLLMService.fail(t('音频文件超过 25MB，暂不支持转写'), 0, started);
         }
         const buf: ArrayBuffer = new ArrayBuffer(stat.size);
         fileIo.readSync(file.fd, buf);
@@ -459,7 +460,7 @@ export class CloudLLMService {
       }
     } catch (error) {
       const e: BusinessError = error as BusinessError;
-      return CloudLLMService.fail('读取音频文件失败：' + e.message, 0, started);
+      return CloudLLMService.fail(t("读取音频文件失败：") + e.message, 0, started);
     }
 
     const endpoint: string = CloudLLMService.buildAudioEndpoint(config.baseUrl);
@@ -497,11 +498,11 @@ export class CloudLLMService {
       try {
         parsed = JSON.parse(raw) as AudioTranscriptionBody;
       } catch (parseError) {
-        return CloudLLMService.fail('服务端返回内容格式异常（非合法 JSON）', code, started);
+        return CloudLLMService.fail(t('服务端返回内容格式异常（非合法 JSON）'), code, started);
       }
       const text: string = parsed.text !== undefined ? parsed.text : '';
       if (text.trim().length === 0) {
-        return CloudLLMService.fail('服务端未返回转写文本（可能该服务商不支持音频转写接口）', code, started);
+        return CloudLLMService.fail(t('服务端未返回转写文本（可能该服务商不支持音频转写接口）'), code, started);
       }
       return {
         ok: true,
@@ -554,13 +555,13 @@ export class CloudLLMService {
   //  - 其他状态或网络异常 → unknown，由调用方按真实请求结果再判定。
   static async probeAudioSupport(config: LLMConfig, cancelKey: string = ''): Promise<AudioCapability> {
     if (!config.enabled) {
-      return { status: 'unconfigured', detail: '云端大模型已关闭，无法转写内容', statusCode: 0 };
+      return { status: 'unconfigured', detail: t('云端大模型已关闭，无法转写内容'), statusCode: 0 };
     }
     if (!CloudLLMService.isHttpsBaseUrl(config.baseUrl)) {
       return { status: 'unconfigured', detail: CloudLLMService.HTTPS_REQUIRED_MSG, statusCode: 0 };
     }
     if (!LLMConfigService.ready(config)) {
-      return { status: 'unconfigured', detail: '云端配置不完整，无法转写内容', statusCode: 0 };
+      return { status: 'unconfigured', detail: t("云端配置不完整，无法转写内容"), statusCode: 0 };
     }
     const key: string = CloudLLMService.audioCapKey(config);
     const cached: AudioCapability | undefined = CloudLLMService.audioCapCache.get(key);
@@ -579,10 +580,10 @@ export class CloudLLMService {
     if (cancelKey.length > 0) {
       CloudLLMService.activeRequests.set(cancelKey, entry);
     }
-    let cap: AudioCapability = { status: 'unknown', detail: '无法判断服务是否支持转写', statusCode: 0 };
+    let cap: AudioCapability = { status: 'unknown', detail: t("无法判断服务是否支持转写"), statusCode: 0 };
     try {
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+        return { status: 'unknown', detail: t("能力探测已取消"), statusCode: 0 };
       }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
@@ -596,25 +597,25 @@ export class CloudLLMService {
       };
       const response: http.HttpResponse = await request.request(endpoint, options);
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+        return { status: 'unknown', detail: t("能力探测已取消"), statusCode: 0 };
       }
       const code: number = response.responseCode;
       if (code === 200 || code === 400 || code === 415 || code === 422) {
-        cap = { status: 'supported', detail: '服务提供音频转写接口', statusCode: code };
+        cap = { status: 'supported', detail: t("服务提供音频转写接口"), statusCode: code };
       } else if (code === 404 || code === 405 || code === 501) {
-        cap = { status: 'unsupported', detail: '服务未提供音频转写接口（' + code.toString() + '）', statusCode: code };
+        cap = { status: 'unsupported', detail: t("服务未提供音频转写接口（") + code.toString() + '）', statusCode: code };
       } else if (code === 401 || code === 403) {
-        cap = { status: 'auth_error', detail: 'API Key 无效或权限不足（' + code.toString() + '）', statusCode: code };
+        cap = { status: 'auth_error', detail: t("API Key 无效或权限不足（") + code.toString() + '）', statusCode: code };
       } else {
-        cap = { status: 'unknown', detail: '能力探测返回 ' + code.toString(), statusCode: code };
+        cap = { status: 'unknown', detail: t("能力探测返回 ") + code.toString(), statusCode: code };
       }
     } catch (error) {
       if (entry.cancelled || CloudLLMService.isCancelled(cancelKey)) {
-        return { status: 'unknown', detail: '能力探测已取消', statusCode: 0 };
+        return { status: 'unknown', detail: t("能力探测已取消"), statusCode: 0 };
       }
       const e: BusinessError = error as BusinessError;
-      const msg: string = e.message !== undefined ? e.message : '未知错误';
-      cap = { status: 'unknown', detail: '能力探测网络异常：' + msg, statusCode: 0 };
+      const msg: string = e.message !== undefined ? e.message : t("未知错误");
+      cap = { status: 'unknown', detail: t("能力探测网络异常：") + msg, statusCode: 0 };
     } finally {
       request.destroy();
       entry.request = undefined;
@@ -629,7 +630,7 @@ export class CloudLLMService {
   }
 
   // 真实请求返回「接口不存在」类状态码后，把该配置记为不支持，界面据此暂时关闭入口
-  static markAudioUnsupported(config: LLMConfig, detail: string = '当前接入的大模型不支持音频转写接口'): void {
+  static markAudioUnsupported(config: LLMConfig, detail: string = t("当前接入的大模型不支持音频转写接口")): void {
     CloudLLMService.audioCapCache.set(CloudLLMService.audioCapKey(config),
       { status: 'unsupported', detail: detail, statusCode: 404 });
   }
@@ -647,34 +648,34 @@ export class CloudLLMService {
 
   private static explainHttp(code: number, raw: string): string {
     if (code === 401 || code === 403) {
-      return 'API Key 无效或权限不足（' + code.toString() + '）';
+      return t("API Key 无效或权限不足（") + code.toString() + '）';
     }
     if (code === 404) {
-      return '接口地址不正确，请检查服务地址（404）';
+      return t("接口地址不正确，请检查服务地址（404）");
     }
     if (code === 400) {
       // 不预判原因，保留服务端原始报错，便于编排器区分「不支持 tools」与参数/上下文错误
-      const detail: string = raw.length > 0 ? raw.substring(0, 200) : '服务端未返回详细原因';
-      return '请求被拒绝（400）：' + detail;
+      const detail: string = raw.length > 0 ? raw.substring(0, 200) : t("服务端未返回详细原因");
+      return t("请求被拒绝（400）：") + detail;
     }
     if (code === 429) {
-      return '服务器限流/繁忙（429），请稍后重试';
+      return t("服务器限流/繁忙（429），请稍后重试");
     }
     if (code === 502 || code === 503) {
-      return '服务器繁忙（' + code.toString() + '），请稍后重试';
+      return t("服务器繁忙（") + code.toString() + t("），请稍后重试");
     }
     if (code >= 500) {
-      return '服务商暂时不可用（' + code.toString() + '）';
+      return t("服务商暂时不可用（") + code.toString() + '）';
     }
-    return '请求失败（' + code.toString() + '）：' + raw.substring(0, 120);
+    return t("请求失败（") + code.toString() + '）：' + raw.substring(0, 120);
   }
 
   private static explainException(err: BusinessError): string {
     const code: number = err.code;
     if (code === 6 || code === 7 || code === 28) {
-      return '网络不可用或请求超时，请检查网络与服务地址';
+      return t("网络不可用或请求超时，请检查网络与服务地址");
     }
-    const message: string = err.message !== undefined ? err.message : '未知错误';
-    return '网络请求异常：' + message;
+    const message: string = err.message !== undefined ? err.message : t("未知错误");
+    return t("网络请求异常：") + message;
   }
 }

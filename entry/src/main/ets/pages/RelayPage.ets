@@ -2,8 +2,9 @@
 // 环节 3：跨设备接力。
 // 主界面只保留核心操作；设备识别与手动校正已移入「设置」，相关说明移入「功能说明」。
 
+import { t } from '../model/I18nService';
 import { StudySession } from '../model/DataModels';
-import { StorageService } from '../model/StorageService';
+import { StorageService, KEY_RELAY_PACKAGE } from '../model/StorageService';
 import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { DeviceTypeService, DeviceCategory, DeviceOverride } from '../model/DeviceTypeService';
 import { RelayService, RelayLogItem, RELAY_LIMIT_BYTES } from '../model/RelayService';
@@ -15,6 +16,7 @@ import { common } from '@kit.AbilityKit';
 
 @Component
 export struct RelayPage {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @StorageLink('flownote_sessions') sessions: StudySession[] = [];
   @StorageLink('flownote_active_id') activeId: string = '';
   // 全屏沉浸式布局：页面内容需要避开悬浮顶栏与底部胶囊 Tab 栏
@@ -60,14 +62,14 @@ export struct RelayPage {
     }
     if (this.sessions.length === 0) {
       // 清除数据后会话为空：返回空占位，避免界面读取 undefined
-      return new StudySession('', '本机暂无会话', '', 0, '');
+      return new StudySession('', t("本机暂无会话"), '', 0, '');
     }
     return this.sessions[0];
   }
 
   private async startRelay(): Promise<void> {
     if (this.sessions.length === 0) {
-      promptAction.showToast({ message: '本机暂无会话，无法发起接力', duration: 1800 });
+      promptAction.showToast({ message: t("本机暂无会话，无法发起接力"), duration: 1800 });
       return;
     }
     // 读取用户在「设置」中选择的设备覆盖值，随接力包一并记录
@@ -95,9 +97,9 @@ export struct RelayPage {
     await RelayService.savePackage(pkg);
 
     const toLabel = DeviceTypeService.categoryLabel(this.target);
-    let status: string = '已打包，待在' + toLabel + '接续' + (distOk ? '（已开启跨设备同步）' : '');
+    let status: string = t("已打包，待在{0}接续", t(toLabel)) + (distOk ? t("（已开启跨设备同步）") : '');
     if (pkg.trimmed && !distOk) {
-      status = '已打包（本机可接收）；笔记超 100KB，跨设备需授权跨设备同步';
+      status = t("已打包（本机可接收）；笔记超 100KB，跨设备需授权跨设备同步");
     }
     this.relayStatus = status;
     this.continueDevice = '';
@@ -115,35 +117,42 @@ export struct RelayPage {
 
     await this.refreshLogs();
     await this.refreshPackageInfo();
-    promptAction.showToast({ message: '接力包已生成', duration: 1800 });
+    promptAction.showToast({ message: t("接力包已生成"), duration: 1800 });
   }
 
   private async receiveRelay(): Promise<void> {
     const pkg = await RelayService.loadPackage();
     if (pkg === null) {
-      promptAction.showToast({ message: '请先发起接力，或接力包已过期', duration: 1800 });
+      promptAction.showToast({ message: t("请先发起接力，或接力包已过期"), duration: 1800 });
       return;
     }
     const actualLabel = DeviceTypeService.categoryLabel(this.effective());
     const fromLabel = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(pkg.fromCategory));
     let restored: StudySession[] | null = null;
+    let restoredOk: boolean = false;
     try {
       restored = RelayService.restoreSessions(pkg);
       // 合并恢复：保留本机已有会话与本地独有笔记，避免直接覆盖造成数据丢失
       if (restored !== null && restored.length > 0) {
         const merged: StudySession[] = RelayService.mergeSessions(this.sessions, restored, actualLabel);
-        this.sessions = merged;
-        try {
-          await StorageService.saveSessions(merged);
-          await ConfirmedNoteStore.syncFromSessions(merged);
-        } catch (err) {
-          console.warn('[FlowNote] receiveRelay save failed');
+        // 先确认真正落盘成功，再更新内存状态并提示成功，避免“显示恢复成功但重启后丢失”
+        const saved: boolean = await StorageService.saveSessionsChecked(merged);
+        if (!saved) {
+          this.relayStatus = t("接收失败：保存到本机失败，请稍后重试");
+          AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
+          promptAction.showToast({ message: this.relayStatus, duration: 2400 });
+          return;
         }
+        this.sessions = merged;
+        await ConfirmedNoteStore.syncFromSessions(merged);
+        // 成功接收后消费接力包，避免旧包在有效期内被反复恢复覆盖本地新内容
+        await StorageService.putString(KEY_RELAY_PACKAGE, '');
+        restoredOk = true;
       }
     } catch (err) {
       // 数据版本不兼容或字段异常时终止本次接收，避免页面卡在无反馈状态
       console.warn('[FlowNote] receiveRelay parse/merge failed');
-      promptAction.showToast({ message: '接力包数据异常，无法恢复，请重新发起接力', duration: 2400 });
+      promptAction.showToast({ message: t("接力包数据异常，无法恢复，请重新发起接力"), duration: 2400 });
       return;
     }
     // 只有本机存在该会话时才切换，避免 activeId 悬空导致界面展示无关会话
@@ -169,16 +178,16 @@ export struct RelayPage {
         });
     }
 
-    this.continueDevice = '已在' + actualLabel + '接续';
+    this.continueDevice = t("已在{0}接续", t(actualLabel));
     let status: string = '';
-    if (restored !== null && restored.length > 0) {
-      status = '已恢复 ' + pkg.noteCount.toString() + ' 条笔记';
+    if (restoredOk) {
+      status = t("已恢复 ") + pkg.noteCount.toString() + t(" 条笔记");
     } else if (distOk) {
-      status = '仅恢复会话标识，等待其他设备同步完整笔记';
+      status = t("仅恢复会话标识，等待其他设备同步完整笔记");
     } else if (distAttempted) {
-      status = '仅恢复会话标识（跨设备同步未连接）';
+      status = t("仅恢复会话标识（跨设备同步未连接）");
     } else {
-      status = '仅恢复会话标识（接力包未携带完整笔记）';
+      status = t("仅恢复会话标识（接力包未携带完整笔记）");
     }
     this.relayStatus = status;
     AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
@@ -190,11 +199,11 @@ export struct RelayPage {
     log.mode = '接收接力';
     log.noteCount = pkg.noteCount;
     log.byteSize = pkg.byteSize;
-    log.result = restored !== null && restored.length > 0 ? '恢复成功' :
-      (distOk ? '等待跨设备同步' : '仅恢复ID');
+    log.result = restoredOk ? '恢复成功' : (distOk ? '等待跨设备同步' : '仅恢复ID');
     await RelayService.appendLog(log);
 
     await this.refreshLogs();
+    await this.refreshPackageInfo();
     promptAction.showToast({ message: this.relayStatus, duration: 1800 });
   }
 
@@ -219,12 +228,17 @@ export struct RelayPage {
       return;
     }
     this.sessions = merged;
-    StorageService.saveSessions(merged);
-    ConfirmedNoteStore.syncFromSessions(merged);
+    StorageService.saveSessionsChecked(merged).then((saved: boolean) => {
+      if (!saved) {
+        promptAction.showToast({ message: t("同步数据保存失败，重启后可能丢失"), duration: 2400 });
+        return;
+      }
+      ConfirmedNoteStore.syncFromSessions(merged);
+    });
     if (RelayService.hasSession(merged, targetSessionId)) {
       this.activeId = targetSessionId;
     }
-    const status: string = '已同步其他设备的最新笔记';
+    const status: string = t("已同步其他设备的最新笔记");
     this.relayStatus = status;
     AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
     promptAction.showToast({ message: status, duration: 1800 });
@@ -243,9 +257,11 @@ export struct RelayPage {
     }
     const percent = Math.round(pkg.byteSize / RELAY_LIMIT_BYTES * 100);
     if (pkg.trimmed) {
-      this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（超出 100KB，跨设备经分布式同步）`;
+      this.packageInfo = t('接力包 {0} 条 · {1}B（超出 100KB，跨设备经分布式同步）',
+        pkg.noteCount.toString(), pkg.byteSize.toString());
     } else {
-      this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（占 100KB 的 ${percent}%）`;
+      this.packageInfo = t('接力包 {0} 条 · {1}B（占 100KB 的 {2}%）',
+        pkg.noteCount.toString(), pkg.byteSize.toString(), percent.toString());
     }
   }
 
@@ -272,7 +288,7 @@ export struct RelayPage {
         // 当前任务卡
         Column() {
           Row() {
-            Text(this.currentSession().course.length > 0 ? this.currentSession().course : '当前会话')
+            Text(this.currentSession().course.length > 0 ? this.currentSession().course : t("当前会话"))
               .fontSize(Theme.FS_TINY)
               .fontColor(Theme.PRIMARY)
               .backgroundColor(Theme.PRIMARY_LIGHT)
@@ -302,13 +318,13 @@ export struct RelayPage {
             .width('100%')
 
           Row() {
-            Text('笔记 ' + this.currentSession().noteCount().toString())
+            Text(t("笔记 ") + this.currentSession().noteCount().toString())
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_SECONDARY)
             Text(' · ')
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT_HINT)
-            Text('存疑 ' + this.currentSession().doubtCount().toString())
+            Text(t("存疑 ") + this.currentSession().doubtCount().toString())
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.WARNING)
           }
@@ -327,7 +343,7 @@ export struct RelayPage {
             SymbolGlyph(this.deviceIcon(this.effective()))
               .fontSize(30)
               .fontColor([Theme.PRIMARY])
-            Text(DeviceTypeService.categoryLabel(this.effective()))
+            Text(t(DeviceTypeService.categoryLabel(this.effective())))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT)
               .margin({ top: 6 })
@@ -342,7 +358,7 @@ export struct RelayPage {
             SymbolGlyph(this.deviceIcon(this.target))
               .fontSize(30)
               .fontColor([Theme.ACCENT])
-            Text(DeviceTypeService.categoryLabel(this.target))
+            Text(t(DeviceTypeService.categoryLabel(this.target)))
               .fontSize(Theme.FS_SMALL)
               .fontColor(Theme.TEXT)
               .margin({ top: 6 })
@@ -358,9 +374,9 @@ export struct RelayPage {
 
         // 目标设备分段选择
         Row() {
-          this.targetButton('手机', DeviceCategory.PHONE)
-          this.targetButton('平板', DeviceCategory.TABLET)
-          this.targetButton('电脑', DeviceCategory.PC)
+          this.targetButton(t("手机"), DeviceCategory.PHONE)
+          this.targetButton(t("平板"), DeviceCategory.TABLET)
+          this.targetButton(t("电脑"), DeviceCategory.PC)
         }
         .width('100%')
         .padding(4)
@@ -368,7 +384,7 @@ export struct RelayPage {
         .borderRadius(Theme.RADIUS_MD)
         .margin({ bottom: Theme.SP_MD })
 
-        Button('发起接力')
+        Button(t("发起接力"))
           .width('100%')
           .height(46)
           .fontSize(Theme.FS_BODY)
@@ -379,7 +395,7 @@ export struct RelayPage {
           .onClick(() => { this.startRelay(); })
           .margin({ bottom: Theme.SP_SM })
 
-        Button('接收接力')
+        Button(t("接收接力"))
           .width('100%')
           .height(46)
           .fontSize(Theme.FS_BODY)
@@ -390,7 +406,7 @@ export struct RelayPage {
           .onClick(() => { this.receiveRelay(); })
           .margin({ bottom: Theme.SP_SM })
 
-        Text('接力内容源自笔记页面所选内容')
+        Text(t("接力内容源自笔记页面所选内容"))
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
           .width('100%')
@@ -425,13 +441,13 @@ export struct RelayPage {
         if (this.logs.length > 0) {
           Column() {
             Row() {
-              Text('接力记录')
+              Text(t("接力记录"))
                 .fontSize(Theme.FS_BODY)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Theme.TEXT)
                 .layoutWeight(1)
               if (this.logs.length > 3) {
-                Text(this.showAllLogs ? '收起' : '全部 ' + this.logs.length.toString() + ' 条')
+                Text(this.showAllLogs ? t("收起") : t("全部 ") + this.logs.length.toString() + t(" 条"))
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.PRIMARY)
                   .onClick(() => { this.showAllLogs = !this.showAllLogs; })
@@ -442,13 +458,13 @@ export struct RelayPage {
 
             ForEach(this.visibleLogs(), (item: RelayLogItem, index: number) => {
               Row() {
-                Text(item.mode)
+                Text(t(item.mode))
                   .fontSize(Theme.FS_TINY)
                   .fontColor(Theme.ON_PRIMARY)
                   .backgroundColor(item.mode === '接收接力' ? Theme.PRIMARY : Theme.ACCENT)
                   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                   .borderRadius(Theme.RADIUS_SM)
-                Text(`${item.from} → ${item.to} · ${item.noteCount} 条 · ${item.byteSize}B`)
+                Text(`${t(item.from)} → ${t(item.to)} · ${item.noteCount}` + t(" 条") + ` · ${item.byteSize}B`)
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.TEXT_SECONDARY)
                   .layoutWeight(1)
@@ -479,6 +495,7 @@ export struct RelayPage {
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
@@ -488,13 +505,13 @@ export struct RelayPage {
 
   @Builder
   targetButton(label: string, value: DeviceCategory) {
-    Text(label)
+    Button(label)
       .fontSize(Theme.FS_SMALL)
       .fontWeight(this.target === value ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.target === value ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
-      .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .height(36)
+      .padding(0)
       .backgroundColor(this.target === value ? Theme.PRIMARY : Color.Transparent)
       .borderRadius(Theme.RADIUS_SM)
       .animation({ duration: 220, curve: Curve.EaseOut })

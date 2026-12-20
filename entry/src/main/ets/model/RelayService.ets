@@ -19,6 +19,7 @@
 //   笔记里的 mediaUri（拍照/录音）是源设备沙箱路径，跨设备后不可直接访问。
 //   接力包保留路径与类型作为「来源标注」，但明确标注媒体文件本体不随包迁移。
 
+import { t } from './I18nService';
 import { util } from '@kit.ArkTS';
 import { StudySession, NoteItem, VerifyState, SceneUtil } from './DataModels';
 import { StorageService, KEY_RELAY_PACKAGE, KEY_RELAY_LOG } from './StorageService';
@@ -160,13 +161,13 @@ export class RelayService {
       // 超 100KB：系统接续的 wantParam 剔除完整笔记，完整数据改由分布式数据对象同步；
       // 本地保存的接力包仍保留完整 sessionsJson，本机接收不受影响
       pkg.trimmed = true;
-      pkg.note = '笔记数据 ' + pkg.byteSize.toString() + ' 字节，超过 100KB 限制：' +
-        '系统接续仅传递会话索引，完整内容需通过分布式数据对象同步（双设备组网并授权）。' +
-        '媒体素材仅保留来源路径，文件本体不随包迁移。';
+      pkg.note = t("笔记数据 ") + pkg.byteSize.toString() + t(" 字节，超过 100KB 限制：") +
+        t("系统接续仅传递会话索引，完整内容需通过分布式数据对象同步（双设备组网并授权）。") +
+        t("媒体素材仅保留来源路径，文件本体不随包迁移。");
     } else {
       pkg.trimmed = false;
-      pkg.note = '完整笔记已打包（' + pkg.byteSize.toString() + ' 字节，未超过 100KB 限制）。' +
-        '媒体素材仅保留来源路径，文件本体不随包迁移。';
+      pkg.note = t("完整笔记已打包（") + pkg.byteSize.toString() + t(" 字节，未超过 100KB 限制）。") +
+        t("媒体素材仅保留来源路径，文件本体不随包迁移。");
     }
     return pkg;
   }

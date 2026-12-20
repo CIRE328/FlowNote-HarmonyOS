@@ -3,6 +3,7 @@
 // 使用 CanvasRenderingContext2D.arc() 逐扇区绘制，支持点击查看该扇区来源。
 // 【浅色主题】扇区使用品牌色系，背景与文字保持浅色/深色可读对比。
 
+import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { ProfileSlice } from '../model/LearnerProfile';
 
@@ -17,6 +18,7 @@ const RING_FALLBACK: string = '#FFFFFF';
 
 @Component
 export struct PieChart {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @Prop @Watch('onSlicesChange') slices: ProfileSlice[] = [];
   @Prop centerLabel: string = '';
   @Prop @Watch('onRefreshChange') refreshKey: number = 0;
@@ -144,7 +146,7 @@ export struct PieChart {
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.TEXT)
             .textAlign(TextAlign.Center)
-          Text('条记录')
+          Text(t("条记录"))
             .fontSize(Theme.FS_TINY)
             .fontColor(Theme.TEXT_HINT)
             .margin({ top: 2 })
@@ -183,6 +185,7 @@ export struct PieChart {
       .width('100%')
       .margin({ top: Theme.SP_MD })
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .alignItems(HorizontalAlign.Center)
   }

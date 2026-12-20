@@ -2,6 +2,7 @@
 // 主入口：居中标题顶栏 + 左上角原生菜单 + 底部六 Tab。
 // 视觉使用 HarmonyOS 原生浅色 + 品牌蓝，深色模式由颜色资源自动适配。
 
+import { t } from '../model/I18nService';
 import { StudySession } from '../model/DataModels';
 // AppStorage 键使用字符串字面量，避免常量表达式在装饰器中的兼容问题
 import { SeedData } from '../model/SeedData';
@@ -20,12 +21,13 @@ import { curves, SymbolGlyphModifier } from '@kit.ArkUI';
 import { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 
 const PAGE_TITLES: string[] = [
-  '学习采集', '结构化笔记', '跨设备接力', '复习闭环', '学习者画像', '资料与目标'
+  t("学习采集"), t("结构化笔记"), t("跨设备接力"), t("复习闭环"), t("学习者画像"), t("资料与目标")
 ];
 
 @Entry
 @Component
 struct Index {
+  @StorageProp('flownote_lang') language: string = 'zh-CN';
   @State currentTab: number = 0;
   @State showPanel: boolean = false;
   @State panelType: string = 'tips';
@@ -115,22 +117,22 @@ struct Index {
   private menuItems(): MenuElement[] {
     return [
       {
-        value: '设置',
+        value: t("设置"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.gearshape')),
         action: () => { this.openPanel('settings'); }
       },
       {
-        value: '快速上手',
+        value: t("快速上手"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.lightbulb')),
         action: () => { this.openPanel('tips'); }
       },
       {
-        value: '功能说明',
+        value: t("功能说明"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.info_circle')),
         action: () => { this.openPanel('help'); }
       },
       {
-        value: '关于',
+        value: t("关于"),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.questionmark_circle')),
         action: () => { this.openPanel('about'); }
       }
@@ -151,38 +153,37 @@ struct Index {
   }
 
   build() {
-    // 原生全屏分层：HdsTabs 提供官方悬浮胶囊页签，顶部悬浮栏覆盖其上
     Stack({ alignContent: Alignment.TopStart }) {
       HdsTabs({ barPosition: BarPosition.End, index: this.currentTab }) {
         TabContent() {
           CapturePage({ onGoNotes: () => { this.currentTab = 1; } })
         }
-        .tabBar(this.tabBarItem(0, '采集'))
+        .tabBar(this.tabBarItem(0, t("采集")))
 
         TabContent() {
           NotesPage({ onGoLibrary: () => { this.currentTab = 5; } })
         }
-        .tabBar(this.tabBarItem(1, '笔记'))
+        .tabBar(this.tabBarItem(1, t("笔记")))
 
         TabContent() {
           RelayPage({ onGoReview: () => { this.currentTab = 3; } })
         }
-        .tabBar(this.tabBarItem(2, '接力'))
+        .tabBar(this.tabBarItem(2, t("接力")))
 
         TabContent() {
           ReviewPage({ onGoNotes: () => { this.currentTab = 1; } })
         }
-        .tabBar(this.tabBarItem(3, '复习'))
+        .tabBar(this.tabBarItem(3, t("复习")))
 
         TabContent() {
           ProfilePage()
         }
-        .tabBar(this.tabBarItem(4, '画像'))
+        .tabBar(this.tabBarItem(4, t("画像")))
 
         TabContent() {
           LibraryPage()
         }
-        .tabBar(this.tabBarItem(5, '资料'))
+        .tabBar(this.tabBarItem(5, t("资料")))
       }
       .width('100%')
       .height('100%')
@@ -223,6 +224,7 @@ struct Index {
 
       this.topHeader()
     }
+    .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.BG)
@@ -286,6 +288,10 @@ struct Index {
 
       Text(name)
         .fontSize(12)
+        .minFontSize(9)
+        .maxFontSize(12)
+        .maxLines(1)
+        .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
         .lineHeight(16)
         .height(16)
         .width('100%')
