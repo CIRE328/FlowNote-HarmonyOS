@@ -803,52 +803,58 @@ async function testStorageFailureHonesty(): Promise<string> {
     StorageService.decodeSessions('{}').length !== 0) {
     errors.push('空会话或非数组 JSON 应解码为空数组');
   }
-  // 测试环境未初始化 Preferences：写入必须如实返回 false，不能假装成功
-  const putOk: boolean = await StorageService.putStringChecked('__flownote_test_key__', '1');
-  if (putOk) {
-    errors.push('存储未初始化时 putStringChecked 不应返回成功');
-  }
-  const saveOk: boolean = await StorageService.saveSessionsChecked([]);
-  if (saveOk) {
-    errors.push('存储未初始化时 saveSessionsChecked 不应返回成功');
-  }
-  // 第 6 项回归：写入失败时 clearLearningData 不应误报成功
-  const clearedOk: boolean = await DataResetService.clearLearningData();
-  if (clearedOk) {
-    errors.push('存储未就绪时 clearLearningData 不应返回成功');
-  }
-  // 第 7 项回归：关键业务写操作在未落盘时必须如实返回 false
-  const testNote = new NoteItem('t-fail', '写入失败测试', NoteSource.AUDIO, '录音', 0, 0.9);
-  if (await ConfirmedNoteStore.put(testNote, 's', '课程', 'in_class', 0)) {
-    errors.push('ConfirmedNoteStore.put 写入失败时不应返回成功');
-  }
-  if (await ConfirmedNoteStore.remove('t-fail')) {
-    errors.push('ConfirmedNoteStore.remove 写入失败时不应返回成功');
-  }
-  if (await MaterialStore.remove('t-fail') || await MaterialStore.clear() ||
-    await MaterialStore.applyCategories([])) {
-    errors.push('MaterialStore 写入失败时不应返回成功');
-  }
-  if (await GoalStore.removeGoal('missing-goal') || await GoalStore.clearPlans()) {
-    errors.push('GoalStore 写入失败时不应返回成功');
-  }
-  const emptySchedules: Record<string, ReviewSchedule> = {};
-  if (await ReviewScheduler.saveAll(emptySchedules) || await ReviewScheduler.clear()) {
-    errors.push('ReviewScheduler 写入失败时不应返回成功');
-  }
-  if (await LearnerProfileStore.recordFeedback('vark', true) ||
-    await LearnerProfileStore.saveOverrideWithVersion('visual') ||
-    await LearnerProfileStore.reset()) {
-    errors.push('LearnerProfileStore 写入失败时不应返回成功');
-  }
-  if (await I18nService.save(LANG_ZH)) {
-    errors.push('I18nService.save 写入失败时不应返回成功');
-  }
-  if (await LLMConfigService.clear() || await WebSearchService.clear()) {
-    errors.push('配置清除写入失败时不应返回成功');
-  }
-  if (await RelayService.savePackage(new RelayPackage())) {
-    errors.push('RelayService.savePackage 写入失败时不应返回成功');
+  // 模拟存储不可写：写入失败必须如实返回 false，不能假装成功；
+  // 使用 StorageService 的模拟开关，避免在运行中的应用里真实清空数据或删除密钥
+  StorageService.setSimulateWriteFailure(true);
+  try {
+    const putOk: boolean = await StorageService.putStringChecked('__flownote_test_key__', '1');
+    if (putOk) {
+      errors.push('存储不可写时 putStringChecked 不应返回成功');
+    }
+    const saveOk: boolean = await StorageService.saveSessionsChecked([]);
+    if (saveOk) {
+      errors.push('存储不可写时 saveSessionsChecked 不应返回成功');
+    }
+    // 第 6 项回归：写入失败时 clearLearningData 不应误报成功
+    const clearedOk: boolean = await DataResetService.clearLearningData();
+    if (clearedOk) {
+      errors.push('存储不可写时 clearLearningData 不应返回成功');
+    }
+    // 第 7 项回归：关键业务写操作在未落盘时必须如实返回 false
+    const testNote = new NoteItem('t-fail', '写入失败测试', NoteSource.AUDIO, '录音', 0, 0.9);
+    if (await ConfirmedNoteStore.put(testNote, 's', '课程', 'in_class', 0)) {
+      errors.push('ConfirmedNoteStore.put 写入失败时不应返回成功');
+    }
+    if (await ConfirmedNoteStore.remove('t-fail')) {
+      errors.push('ConfirmedNoteStore.remove 写入失败时不应返回成功');
+    }
+    if (await MaterialStore.remove('t-fail') || await MaterialStore.clear() ||
+      await MaterialStore.applyCategories([])) {
+      errors.push('MaterialStore 写入失败时不应返回成功');
+    }
+    if (await GoalStore.removeGoal('missing-goal') || await GoalStore.clearPlans()) {
+      errors.push('GoalStore 写入失败时不应返回成功');
+    }
+    const emptySchedules: Record<string, ReviewSchedule> = {};
+    if (await ReviewScheduler.saveAll(emptySchedules) || await ReviewScheduler.clear()) {
+      errors.push('ReviewScheduler 写入失败时不应返回成功');
+    }
+    if (await LearnerProfileStore.recordFeedback('vark', true) ||
+      await LearnerProfileStore.saveOverrideWithVersion('visual') ||
+      await LearnerProfileStore.reset()) {
+      errors.push('LearnerProfileStore 写入失败时不应返回成功');
+    }
+    if (await I18nService.save(LANG_ZH)) {
+      errors.push('I18nService.save 写入失败时不应返回成功');
+    }
+    if (await LLMConfigService.clear() || await WebSearchService.clear()) {
+      errors.push('配置清除写入失败时不应返回成功');
+    }
+    if (await RelayService.savePackage(new RelayPackage())) {
+      errors.push('RelayService.savePackage 写入失败时不应返回成功');
+    }
+  } finally {
+    StorageService.setSimulateWriteFailure(false);
   }
   return joinErrors(errors);
 }

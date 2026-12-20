@@ -420,6 +420,16 @@ export struct CapturePage {
     }
   }
 
+  // 统一更新导入进度文案与复位导入状态，避免在长流程中反复直接赋值状态变量
+  private setImportProgress(text: string): void {
+    this.importBusyText = text;
+  }
+
+  private finishImport(): void {
+    this.importBusy = false;
+    this.importBusyText = '';
+  }
+
   private async doImportMedia(): Promise<void> {
     // 用户首次触发音视频导入时再探测云端转写能力（只探测一次，不阻塞导入流程）
     if (!this.capChecked) {
@@ -443,13 +453,12 @@ export struct CapturePage {
       suffix === 'aac' || suffix === 'flac';
     // 导入前锁定目标会话，避免异步转写结果写入切换后的其他会话
     const targetSessionId: string = this.ensureSession().id;
-    this.importBusyText = t("正在读取媒体信息…");
+    this.setImportProgress(t("正在读取媒体信息…"));
     let sandboxPath: string = '';
     try {
       sandboxPath = DeviceService.copyUriToSandbox(context, picked.uri, '.' + suffix);
     } catch (error) {
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
       return;
     }
@@ -457,8 +466,7 @@ export struct CapturePage {
     const meta = await MediaImportService.extractMetadata(sandboxPath);
     if (!meta.success) {
       DeviceService.removeSandboxFile(sandboxPath);
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       showToast(this.getUIContext(), { message: meta.message, duration: 2600 });
       return;
     }
@@ -478,8 +486,7 @@ export struct CapturePage {
     note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
     if (!(await this.commitNote(note, targetSessionId))) {
       DeviceService.removeSandboxFile(sandboxPath);
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2200 });
       return;
     }
@@ -489,10 +496,10 @@ export struct CapturePage {
     if (isAudio) {
       this.offlineCancel = false;
       this.offlineTranscribing = true;
-      this.importBusyText = t("端侧离线转写中…");
+      this.setImportProgress(t("端侧离线转写中…"));
       const options: OfflineTranscribeOptions = {
         onProgress: (done: number, total: number): void => {
-          this.importBusyText = t("端侧离线转写 ") + done.toString() + '/' + total.toString() + t(" 段");
+          this.setImportProgress(t("端侧离线转写 ") + done.toString() + '/' + total.toString() + t(" 段"));
         },
         isCancelled: (): boolean => {
           return this.offlineCancel;
@@ -513,8 +520,7 @@ export struct CapturePage {
         return;
       }
       if (offline.cancelled) {
-        this.importBusy = false;
-        this.importBusyText = '';
+        this.finishImport();
         showToast(this.getUIContext(), { message: t("已取消转写（已保留媒体信息）"), duration: 2400 });
         return;
       }
@@ -532,8 +538,7 @@ export struct CapturePage {
         offNote.mediaType = MediaType.AUDIO;
         offNote.verify = VerifyState.DOUBT;
         const offCommitted: boolean = await this.commitNote(offNote, targetSessionId);
-        this.importBusy = false;
-        this.importBusyText = '';
+        this.finishImport();
         if (!offCommitted) {
           showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2200 });
           return;
@@ -548,7 +553,7 @@ export struct CapturePage {
     }
 
     // 音视频内容转写：先由程序探测所接大模型是否支持 /audio/transcriptions
-    this.importBusyText = t("正在检测云端转写能力…");
+    this.setImportProgress(t("正在检测云端转写能力…"));
     const transKey: string = 'capture-transcribe-' + (++this.transcribeSeq).toString();
     this.transcribeCancelKey = transKey;
     const config = await LLMConfigService.load();
@@ -558,8 +563,7 @@ export struct CapturePage {
     }
     if (!LLMConfigService.isFeatureEnabled(config, 'audioTranscribe')) {
       this.transcribeCancelKey = '';
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       let featureReason: string = t("已在「详细功能设置」中关闭");
       if (!config.enabled) {
         featureReason = t("云端大模型总开关未开启");
@@ -585,8 +589,7 @@ export struct CapturePage {
     }
     if (cap.status === 'unconfigured' || cap.status === 'unsupported') {
       this.transcribeCancelKey = '';
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       this.markTranscribeClosed(cap.status);
       const kindLabel: string = isAudio ? t("音频") : t("视频");
       const reason: string = cap.status === 'unconfigured'
@@ -600,8 +603,7 @@ export struct CapturePage {
     }
     if (cap.status === 'auth_error') {
       this.transcribeCancelKey = '';
-      this.importBusy = false;
-      this.importBusyText = '';
+      this.finishImport();
       showToast(this.getUIContext(), { message: cap.detail + t("，无法转写（已保留媒体信息）"), duration: 3000 });
       return;
     }
@@ -609,7 +611,7 @@ export struct CapturePage {
     // supported：正常转写；unknown：按真实请求结果再判定
     this.transcribeOpen = true;
     this.transcribeHint = '';
-    this.importBusyText = isAudio ? t("正在云端转写音频…") : t("正在云端转写视频内容…");
+    this.setImportProgress(isAudio ? t("正在云端转写音频…") : t("正在云端转写视频内容…"));
     const trans = await CloudLLMService.transcribeAudio(sandboxPath, config, transKey);
     this.transcribeCancelKey = '';
     if (this.destroyed) {
@@ -647,8 +649,7 @@ export struct CapturePage {
         duration: 3000
       });
     }
-    this.importBusy = false;
-    this.importBusyText = '';
+    this.finishImport();
   }
 
   // 探测当前所接大模型是否支持内容转写；不支持/未配置时界面提示并暂不开放

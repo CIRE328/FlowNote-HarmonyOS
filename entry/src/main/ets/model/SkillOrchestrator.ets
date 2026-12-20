@@ -25,7 +25,7 @@ const TOOL_UNSUPPORTED_HINTS: string[] = [
 export interface SkillRunOptions {
   onProgress?: (stage: string) => void;
   // 有副作用技能执行前的可控校验：返回 false 时跳过执行并如实回传；支持异步确认对话框
-  confirmSideEffect?: (skillName: string, title: string) => boolean | Promise<boolean>;
+  confirmSideEffect?: (skillName: string, title: string) => Promise<boolean>;
   // 取消键：传入后可通过 CloudLLMService.cancel(key) 立即中断本轮编排
   cancelKey?: string;
 }

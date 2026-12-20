@@ -17,77 +17,84 @@ import { showToast, hostAbilityContext } from './SafeUi';
 
 const APP_VERSION: string = '1.7.0';
 
+// 全局 @Builder 按引用传参的对象：language 变化时触发面板内文案刷新
+export interface PanelLocale {
+  language: string;
+}
+
+// 按面板语言翻译文案：显式读取 language 参与 ArkUI 依赖收集，保证面板打开时语言变化可刷新
+function panelText(language: string, zh: string): string {
+  return language === LANG_EN ? t(zh) : zh;
+}
+
 // ============ 提示：三句话上手 ============
-@Component
-export struct TipsPanel {
-  @StorageProp('flownote_lang') language: string = 'zh-CN';
-  build() {
-    Scroll() {
-      Column() {
-        Text(t("快速上手"))
-          .fontSize(Theme.FS_H2)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Theme.TEXT)
-          .width('100%')
-          .margin({ bottom: Theme.SP_MD })
-
-        this.step('1', t("采集"), t("在「采集」页先选「课堂内 / 课下」，再拍照识别板书或开启语音转写；内容自动成为笔记。"))
-        this.step('2', t("确认入库"), t("在「笔记」页逐条「确认无误并入库」或「我要修正」；只有入库记录参与画像，可撤销。"))
-        this.step('3', t("复习"), t("在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。"))
-        this.step('4', t("画像"), t("在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。"))
-        this.step('5', t("资料与目标"), t("在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。"))
-        this.step('6', t("接入"), t("左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名，其下方可另配检索端点。随时可关闭。"))
-
-        Text(t("提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；") +
-          t("云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。") +
-          t("未接入云端时不会发起任何网络请求。"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .margin({ top: Theme.SP_MD })
-      }
-      .width('100%')
-      .padding(Theme.SP_LG)
-    }
-    .opacity(this.language.length >= 0 ? 1 : 1)
-    .width('100%')
-    .height('100%')
-    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
-    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-  }
-
-  @Builder
-  step(no: string, title: string, desc: string) {
-    Row() {
-      Text(no)
-        .fontSize(Theme.FS_BODY)
+@Builder
+export function TipsPanel($$: PanelLocale) {
+  Scroll() {
+    Column() {
+      Text(panelText($$.language, "快速上手"))
+        .fontSize(Theme.FS_H2)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Theme.ON_PRIMARY)
-        .width(24)
-        .height(24)
-        .textAlign(TextAlign.Center)
-        .backgroundColor(Theme.PRIMARY)
-        .borderRadius(Theme.RADIUS_MD)
-      Column() {
-        Text(title)
-          .fontSize(Theme.FS_BODY)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Theme.TEXT)
-          .width('100%')
-        Text(desc)
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .margin({ top: 2 })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .margin({ left: Theme.SP_MD })
+        .fontColor(Theme.TEXT)
+        .width('100%')
+        .margin({ bottom: Theme.SP_MD })
+
+      TipStep($$, '1', "采集", "在「采集」页先选「课堂内 / 课下」，再拍照识别板书或开启语音转写；内容自动成为笔记。")
+      TipStep($$, '2', "确认入库", "在「笔记」页逐条「确认无误并入库」或「我要修正」；只有入库记录参与画像，可撤销。")
+      TipStep($$, '3', "复习", "在「复习」页生成复习卡与错题卡，按掌握度持续巩固；反馈会回流画像。")
+      TipStep($$, '4', "画像", "在「画像」页查看八维饼图；学习规划问答引用本机画像快照，可校准学习偏向。")
+      TipStep($$, '5', "资料与目标", "在「资料」页上传资料并按画像整理（分类可改），设置定期目标生成个性化计划。")
+      TipStep($$, '6', "接入", "左上角菜单「设置」内的「在线大模型」自填服务地址、Key 与模型名，其下方可另配检索端点。随时可关闭。")
+
+      Text(panelText($$.language, "提示：识别结果来自端侧 AI，可能存在误差，请以确认后的内容为准；") +
+        panelText($$.language, "云端回答、疑点、整理结果与计划均为 AI 推断，界面已逐处标注来源，请自行判断。") +
+        panelText($$.language, "未接入云端时不会发起任何网络请求。"))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_SECONDARY)
+        .width('100%')
+        .margin({ top: Theme.SP_MD })
     }
     .width('100%')
-    .alignItems(VerticalAlign.Top)
-    .margin({ bottom: Theme.SP_LG })
+    .padding(Theme.SP_LG)
   }
+  .opacity($$.language.length >= 0 ? 1 : 1)
+  .width('100%')
+  .height('100%')
+  // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+  .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+}
+
+@Builder
+function TipStep(locale: PanelLocale, no: string, title: string, desc: string) {
+  Row() {
+    Text(no)
+      .fontSize(Theme.FS_BODY)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(Theme.ON_PRIMARY)
+      .width(24)
+      .height(24)
+      .textAlign(TextAlign.Center)
+      .backgroundColor(Theme.PRIMARY)
+      .borderRadius(Theme.RADIUS_MD)
+    Column() {
+      Text(panelText(locale.language, title))
+        .fontSize(Theme.FS_BODY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+      Text(panelText(locale.language, desc))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_SECONDARY)
+        .width('100%')
+        .margin({ top: 2 })
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+    .margin({ left: Theme.SP_MD })
+  }
+  .width('100%')
+  .alignItems(VerticalAlign.Top)
+  .margin({ bottom: Theme.SP_LG })
 }
 
 // ============ 设置：设备识别 + 手动校正 ============
@@ -811,98 +818,95 @@ export struct HelpPanel {
 }
 
 // ============ 关于 ============
-@Component
-export struct AboutPanel {
-  @StorageProp('flownote_lang') language: string = 'zh-CN';
-  build() {
-    Scroll() {
-      Column() {
-        // 与其他菜单一致：第一行显示面板标题
-        Text(t("关于"))
-          .fontSize(Theme.FS_H2)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Theme.TEXT)
-          .width('100%')
-          .margin({ bottom: Theme.SP_MD })
+@Builder
+export function AboutPanel($$: PanelLocale) {
+  Scroll() {
+    Column() {
+      // 与其他菜单一致：第一行显示面板标题
+      Text(panelText($$.language, "关于"))
+        .fontSize(Theme.FS_H2)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+        .margin({ bottom: Theme.SP_MD })
 
-        Text(t("接力式 AI 学习流"))
-          .fontSize(Theme.FS_TITLE)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Theme.PRIMARY)
-          .width('100%')
-        Text(t("FlowNote · 让学习跨设备不中断"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-          .margin({ top: 4, bottom: Theme.SP_LG })
-
-        this.row(t("版本"), APP_VERSION)
-        this.row(t("运行平台"), 'HarmonyOS NEXT 7.0（API 26）')
-        this.row(t("核心能力"), t("端侧 OCR / 语音 / 朗读 / 分词实体、手写批注、跨设备接力、八维画像与饼图（本机快照）、确认入库数据库、资料整理与目标计划、课堂/课下场景、云端大模型规划问答与疑点发现"))
-
-        Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
-
-        Text(t("AI 说明"))
-          .fontSize(Theme.FS_BODY)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Theme.TEXT)
-          .width('100%')
-          .margin({ bottom: 4 })
-        Text(t("端侧模型：OCR（Core Vision Kit）、语音识别与朗读（Core Speech Kit）、") +
-          t("中文分词与实体抽取（Natural Language Kit），均离线运行、数据不出设备；") +
-          t("在两阶段编排中作为可被云端调用的端侧技能。") +
-          t("端侧统计：八维学习者画像只由已确认入库记录、上传资料与本机复习反馈确定性统计生成，") +
-          t("以 JSON 快照落盘并附版本签名，云端只读取 300~500 字紧凑上下文，非模型推理。") +
-          t("规则与统计代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、资料 TF-IDF 聚簇与抽取式摘要、音频离线转写切片；") +
-          t("笔记页「端侧整理」与「核对提示」已移除。") +
-          t("云端大模型：由用户自行接入兼容 OpenAI 协议的 API，负责学习规划问答、结合画像的疑难点发现、") +
-          t("资料整理、目标计划与外文摘要；所有云端输出在界面标注「云端生成」，") +
-          t("并列出引用的画像维度与调用的端侧技能。云端可随时关闭，关闭后不发起任何请求。"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_SECONDARY)
-          .width('100%')
-
-        Text(t("团队成员：孟科企、曹家齐"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_HINT)
-          .width('100%')
-          .margin({ top: Theme.SP_LG })
-
-        Text(t("负责人邮箱：mengkeqi@mails.neu.edu.cn"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_HINT)
-          .width('100%')
-          .margin({ top: Theme.SP_LG })
-
-        Text(t("第二十届全国大学生软件创新大赛作品，赛题一：AI 赋能学习生产力——面向移动终端的场景创新"))
-          .fontSize(Theme.FS_SMALL)
-          .fontColor(Theme.TEXT_HINT)
-          .width('100%')
-          .margin({ top: Theme.SP_LG })
-      }
-      .width('100%')
-      .padding(Theme.SP_LG)
-    }
-    .opacity(this.language.length >= 0 ? 1 : 1)
-    .width('100%')
-    .height('100%')
-    // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
-    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-  }
-
-  @Builder
-  row(label: string, value: string) {
-    Row() {
-      Text(label)
+      Text(panelText($$.language, "接力式 AI 学习流"))
+        .fontSize(Theme.FS_TITLE)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Theme.PRIMARY)
+        .width('100%')
+      Text(panelText($$.language, "FlowNote · 让学习跨设备不中断"))
         .fontSize(Theme.FS_SMALL)
         .fontColor(Theme.TEXT_SECONDARY)
-        .width(80)
-      Text(value)
-        .fontSize(Theme.FS_SMALL)
+        .width('100%')
+        .margin({ top: 4, bottom: Theme.SP_LG })
+
+      AboutRow($$, "版本", APP_VERSION)
+      AboutRow($$, "运行平台", 'HarmonyOS NEXT 7.0（API 26）')
+      AboutRow($$, "核心能力", "端侧 OCR / 语音 / 朗读 / 分词实体、手写批注、跨设备接力、八维画像与饼图（本机快照）、确认入库数据库、资料整理与目标计划、课堂/课下场景、云端大模型规划问答与疑点发现")
+
+      Divider().color(Theme.DIVIDER).margin({ top: Theme.SP_LG, bottom: Theme.SP_LG })
+
+      Text(panelText($$.language, "AI 说明"))
+        .fontSize(Theme.FS_BODY)
+        .fontWeight(FontWeight.Medium)
         .fontColor(Theme.TEXT)
-        .layoutWeight(1)
+        .width('100%')
+        .margin({ bottom: 4 })
+      Text(panelText($$.language, "端侧模型：OCR（Core Vision Kit）、语音识别与朗读（Core Speech Kit）、") +
+        panelText($$.language, "中文分词与实体抽取（Natural Language Kit），均离线运行、数据不出设备；") +
+        panelText($$.language, "在两阶段编排中作为可被云端调用的端侧技能。") +
+        panelText($$.language, "端侧统计：八维学习者画像只由已确认入库记录、上传资料与本机复习反馈确定性统计生成，") +
+        panelText($$.language, "以 JSON 快照落盘并附版本签名，云端只读取 300~500 字紧凑上下文，非模型推理。") +
+        panelText($$.language, "规则与统计代码：来源补齐、置信度判定、错题卡分类、出题句式、画像统计、资料分类 id 校验、计划本地排期算法、疑点多信号加权、资料 TF-IDF 聚簇与抽取式摘要、音频离线转写切片；") +
+        panelText($$.language, "笔记页「端侧整理」与「核对提示」已移除。") +
+        panelText($$.language, "云端大模型：由用户自行接入兼容 OpenAI 协议的 API，负责学习规划问答、结合画像的疑难点发现、") +
+        panelText($$.language, "资料整理、目标计划与外文摘要；所有云端输出在界面标注「云端生成」，") +
+        panelText($$.language, "并列出引用的画像维度与调用的端侧技能。云端可随时关闭，关闭后不发起任何请求。"))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_SECONDARY)
+        .width('100%')
+
+      Text(panelText($$.language, "团队成员：孟科企、曹家齐"))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_HINT)
+        .width('100%')
+        .margin({ top: Theme.SP_LG })
+
+      Text(panelText($$.language, "负责人邮箱：mengkeqi@mails.neu.edu.cn"))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_HINT)
+        .width('100%')
+        .margin({ top: Theme.SP_LG })
+
+      Text(panelText($$.language, "第二十届全国大学生软件创新大赛作品，赛题一：AI 赋能学习生产力——面向移动终端的场景创新"))
+        .fontSize(Theme.FS_SMALL)
+        .fontColor(Theme.TEXT_HINT)
+        .width('100%')
+        .margin({ top: Theme.SP_LG })
     }
     .width('100%')
-    .padding({ top: 5, bottom: 5 })
+    .padding(Theme.SP_LG)
   }
+  .opacity($$.language.length >= 0 ? 1 : 1)
+  .width('100%')
+  .height('100%')
+  // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
+  .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+}
+
+@Builder
+function AboutRow(locale: PanelLocale, label: string, value: string) {
+  Row() {
+    Text(panelText(locale.language, label))
+      .fontSize(Theme.FS_SMALL)
+      .fontColor(Theme.TEXT_SECONDARY)
+      .width(80)
+    Text(panelText(locale.language, value))
+      .fontSize(Theme.FS_SMALL)
+      .fontColor(Theme.TEXT)
+      .layoutWeight(1)
+  }
+  .width('100%')
+  .padding({ top: 5, bottom: 5 })
 }

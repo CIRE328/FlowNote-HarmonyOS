@@ -5,54 +5,38 @@ import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { NoteItem, VerifyState, MediaType, NoteSource } from '../model/DataModels';
 
-// 校验状态标签：已核对/已修正/待确认/未核对
-@Component
-export struct VerifyTag {
-  @StorageProp('flownote_lang') language: string = 'zh-CN';
-  @Prop state: VerifyState;
-
-  build() {
-    Text(this.label())
-      .fontSize(Theme.FS_TINY)
-      .fontColor(this.color())
-      .backgroundColor(this.bg())
-      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-      .opacity(this.language.length >= 0 ? 1 : 1)
-      .borderRadius(Theme.RADIUS_SM)
+// 校验状态标签：已核对/已修正/待确认/未核对（纯展示，使用 @Builder 减少自定义组件节点）
+function verifyTagLabel(state: VerifyState): string {
+  if (state === VerifyState.CONFIRMED) {
+    return t("已核对");
   }
-
-  private label(): string {
-    if (this.state === VerifyState.CONFIRMED) {
-      return t("已核对");
-    }
-    if (this.state === VerifyState.CORRECTED) {
-      return t("已修正");
-    }
-    if (this.state === VerifyState.DOUBT) {
-      return t("待确认");
-    }
-    return t("未核对");
+  if (state === VerifyState.CORRECTED) {
+    return t("已修正");
   }
-
-  private color(): ResourceColor {
-    if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
-      return Theme.SUCCESS;
-    }
-    if (this.state === VerifyState.DOUBT) {
-      return Theme.WARNING;
-    }
-    return Theme.TEXT_HINT;
+  if (state === VerifyState.DOUBT) {
+    return t("待确认");
   }
+  return t("未核对");
+}
 
-  private bg(): ResourceColor {
-    if (this.state === VerifyState.CONFIRMED || this.state === VerifyState.CORRECTED) {
-      return Theme.SUCCESS_LIGHT;
-    }
-    if (this.state === VerifyState.DOUBT) {
-      return Theme.WARNING_LIGHT;
-    }
-    return Theme.BG;
+function verifyTagColor(state: VerifyState): ResourceColor {
+  if (state === VerifyState.CONFIRMED || state === VerifyState.CORRECTED) {
+    return Theme.SUCCESS;
   }
+  if (state === VerifyState.DOUBT) {
+    return Theme.WARNING;
+  }
+  return Theme.TEXT_HINT;
+}
+
+function verifyTagBg(state: VerifyState): ResourceColor {
+  if (state === VerifyState.CONFIRMED || state === VerifyState.CORRECTED) {
+    return Theme.SUCCESS_LIGHT;
+  }
+  if (state === VerifyState.DOUBT) {
+    return Theme.WARNING_LIGHT;
+  }
+  return Theme.BG;
 }
 
 // 单个笔记卡片：展示正文、时间码、来源标注、置信度、术语标签、校验状态、修正历史
@@ -103,7 +87,13 @@ export struct NoteCard {
           .fontSize(Theme.FS_TINY)
           .fontColor(Theme.TEXT_HINT)
           .margin({ left: 6, right: 6 })
-        VerifyTag({ state: this.note.verify })
+        Text(verifyTagLabel(this.note.verify))
+          .fontSize(Theme.FS_TINY)
+          .fontColor(verifyTagColor(this.note.verify))
+          .backgroundColor(verifyTagBg(this.note.verify))
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+          .opacity(this.language.length >= 0 ? 1 : 1)
+          .borderRadius(Theme.RADIUS_SM)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)

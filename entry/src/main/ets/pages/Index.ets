@@ -409,11 +409,11 @@ struct Index {
       } else if (this.panelType === 'help') {
         HelpPanel()
       } else if (this.panelType === 'about') {
-        AboutPanel()
+        AboutPanel({ language: this.language })
       } else if (this.panelType === 'test') {
         TestPanel()
       } else {
-        TipsPanel()
+        TipsPanel({ language: this.language })
       }
     }
     .width('100%')

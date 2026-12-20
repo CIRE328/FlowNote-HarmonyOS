@@ -48,8 +48,14 @@ interface RawSession {
 
 export class StorageService {
   private static dataStore: preferences.Preferences | null = null;
+  // 测试用写入失败模拟：仅让写入路径返回 false，不触碰真实数据与密钥
+  private static simulateWriteFailure: boolean = false;
   // 所有写操作串行执行，避免连续保存时旧快照后落盘覆盖新数据
   private static writeChain: Promise<void> = Promise.resolve();
+
+  static setSimulateWriteFailure(enabled: boolean): void {
+    StorageService.simulateWriteFailure = enabled;
+  }
 
   private static enqueueWrite(task: () => Promise<void>): Promise<void> {
     const next: Promise<void> = StorageService.writeChain.then(task, task);
@@ -112,7 +118,7 @@ export class StorageService {
     }
     let ok: boolean = false;
     return StorageService.enqueueWrite(async () => {
-      if (StorageService.dataStore === null) {
+      if (StorageService.dataStore === null || StorageService.simulateWriteFailure) {
         return;
       }
       try {
@@ -146,7 +152,7 @@ export class StorageService {
   static putStringChecked(key: string, value: string): Promise<boolean> {
     let ok: boolean = false;
     return StorageService.enqueueWrite(async () => {
-      if (StorageService.dataStore === null) {
+      if (StorageService.dataStore === null || StorageService.simulateWriteFailure) {
         return;
       }
       try {
@@ -177,7 +183,7 @@ export class StorageService {
   static async clearAll(): Promise<boolean> {
     let ok: boolean = false;
     await StorageService.enqueueWrite(async () => {
-      if (StorageService.dataStore === null) {
+      if (StorageService.dataStore === null || StorageService.simulateWriteFailure) {
         return;
       }
       try {

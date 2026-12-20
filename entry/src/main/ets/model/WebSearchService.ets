@@ -92,8 +92,11 @@ export class WebSearchService {
 
   static async clear(): Promise<boolean> {
     const endpointCleared: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, '');
+    if (!endpointCleared) {
+      return false;
+    }
     await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
-    return endpointCleared;
+    return true;
   }
 
   // 把命中结果拼成给大模型看的「公开资料摘录」，并明确标注来源

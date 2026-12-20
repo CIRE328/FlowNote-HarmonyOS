@@ -40,7 +40,7 @@ const TAG: string = 'FlowNoteEntry';
 export default class EntryAbility extends UIAbility {
 
   private mainWindow: window.Window | null = null;
-  private initTask: Promise<void> | null = null;
+  private initTask: Promise<void> = Promise.resolve();
   // 存储是否已初始化完成（决定接续数据是立即持久化还是交给 initData 合并落盘）
   private dataInitialized: boolean = false;
   // 冷启动时收到接续数据，需在 initData 中与本地已存会话合并并落盘
@@ -405,9 +405,7 @@ export default class EntryAbility extends UIAbility {
 
   // 先等待本地存储与会话加载完成，再进入首页，避免页面误判为空数据并写入演示数据
   private async loadMainContent(windowStage: window.WindowStage): Promise<void> {
-    if (this.initTask !== null) {
-      await this.initTask;
-    }
+    await this.initTask;
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'loadContent failed: %{public}s', JSON.stringify(err));

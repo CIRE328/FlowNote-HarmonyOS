@@ -73,7 +73,7 @@ export struct LLMSettingsPanel {
   @StorageLink('flownote_data_rev') @Watch('onDataReset') dataRev: number = 0;
 
   // 首次加载任务：自动保存必须等它完成，避免用空字段覆盖已保存配置/删除密钥
-  private loadTask: Promise<void> | null = null;
+  private loadTask: Promise<void> = Promise.resolve();
   // 用户在加载完成前已切换过总开关/子功能：加载结果不得覆盖用户刚做的选择
   private userChangedToggles: boolean = false;
 
@@ -234,9 +234,7 @@ export struct LLMSettingsPanel {
 
   private async autoSave(): Promise<boolean> {
     // 先等待初始配置加载完成，确保 baseUrl/apiKey/model 不是初始空值
-    if (this.loadTask !== null) {
-      await this.loadTask;
-    }
+    await this.loadTask;
     const url: string = this.baseUrl.trim();
     if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
       showToast(this.getUIContext(), {
@@ -255,8 +253,9 @@ export struct LLMSettingsPanel {
 
   private enabledFeatureCount(): number {
     let count: number = 0;
+    const features: LLMFeatureFlags = this.features;
     for (const item of FEATURE_ITEMS) {
-      if (LLMConfigService.featureValue(this.features, item.key)) {
+      if (LLMConfigService.featureValue(features, item.key)) {
         count++;
       }
     }

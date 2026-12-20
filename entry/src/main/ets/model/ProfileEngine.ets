@@ -288,8 +288,10 @@ export class ProfileEngine {
       { label: t('晚上 18-22'), count: 0 },
       { label: t('深夜 22-5'), count: 0 }
     ];
+    const date: Date = new Date();
     for (const r of records) {
-      const hour: number = new Date(r.createdAt).getHours();
+      date.setTime(r.createdAt);
+      const hour: number = date.getHours();
       let idx: number = 4;
       if (hour >= 5 && hour < 8) {
         idx = 0;
