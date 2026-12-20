@@ -10,7 +10,8 @@ import { LLMConfig, LLMConfigService, LLMFeatureFlags, LLMFeatureKey } from '../
 import { CloudLLMService } from '../model/CloudLLMService';
 import { WebSearchService } from '../model/WebSearchService';
 import { Theme } from './Theme';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from './SafeUi';
+
 
 interface FeatureItem {
   key: LLMFeatureKey;
@@ -120,16 +121,16 @@ export struct LLMSettingsPanel {
     if (!ok) {
       this.searchResultOk = false;
       this.searchResultText = t("检索配置保存失败，请重试");
-      promptAction.showToast({ message: t("检索配置保存失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("检索配置保存失败，请重试"), duration: 1800 });
       return;
     }
     this.searchEndpoint = ep;
     this.searchKey = this.searchKey.trim();
-    promptAction.showToast({ message: t("检索端点已保存"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("检索端点已保存"), duration: 1800 });
   }
 
   private confirmClearSearchConfig(): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("清除检索配置"),
       message: t("清除后自定义检索端点与密钥将被移除，内置必应搜索仍可使用，确定清除吗？"),
       autoCancel: true,
@@ -148,14 +149,18 @@ export struct LLMSettingsPanel {
 
   private async doClearSearchConfig(): Promise<void> {
     try {
-      await WebSearchService.clear();
+      const cleared: boolean = await WebSearchService.clear();
+      if (!cleared) {
+        showToast(this.getUIContext(), { message: t("清除检索配置失败，请重试"), duration: 1800 });
+        return;
+      }
       this.searchEndpoint = '';
       this.searchKey = '';
       this.searchResultOk = false;
       this.searchResultText = t("已清除检索端点配置");
-      promptAction.showToast({ message: t("已清除检索端点配置"), duration: 1600 });
+      showToast(this.getUIContext(), { message: t("已清除检索端点配置"), duration: 1600 });
     } catch (error) {
-      promptAction.showToast({ message: t("清除检索配置失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("清除检索配置失败，请重试"), duration: 1800 });
     }
   }
 
@@ -199,7 +204,7 @@ export struct LLMSettingsPanel {
 
   private async showHttpsDialog(): Promise<void> {
     try {
-      await promptAction.showDialog({
+      await this.getUIContext().getPromptAction().showDialog({
         title: t("服务地址协议不安全"),
         message: t("为了你的数据安全请配置服务地址为以https://开头"),
         buttons: [{ text: t("我知道了"), color: Theme.PRIMARY }]
@@ -221,10 +226,10 @@ export struct LLMSettingsPanel {
     if (!saved) {
       this.resultOk = false;
       this.resultText = t("密钥保存失败，请重试");
-      promptAction.showToast({ message: t("密钥保存失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("密钥保存失败，请重试"), duration: 1800 });
       return;
     }
-    promptAction.showToast({ message: t("配置已保存到本机"), duration: 1600 });
+    showToast(this.getUIContext(), { message: t("配置已保存到本机"), duration: 1600 });
   }
 
   private async autoSave(): Promise<void> {
@@ -289,7 +294,7 @@ export struct LLMSettingsPanel {
     this.features = LLMConfigService.defaultFeatures();
     this.userChangedToggles = true;
     this.autoSave();
-    promptAction.showToast({ message: t("已恢复全部功能为开启"), duration: 1600 });
+    showToast(this.getUIContext(), { message: t("已恢复全部功能为开启"), duration: 1600 });
   }
 
   private async testConnection(): Promise<void> {
@@ -331,7 +336,7 @@ export struct LLMSettingsPanel {
   }
 
   private confirmClearConfig(): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("清除 API 配置"),
       message: t("将清除本机保存的服务地址、API Key、模型名与功能开关设置，确定清除吗？"),
       autoCancel: true,
@@ -350,7 +355,11 @@ export struct LLMSettingsPanel {
 
   private async doClearConfig(): Promise<void> {
     try {
-      await LLMConfigService.clear();
+      const cleared: boolean = await LLMConfigService.clear();
+      if (!cleared) {
+        showToast(this.getUIContext(), { message: t("清除配置失败，请重试"), duration: 1800 });
+        return;
+      }
       const base: LLMConfig = LLMConfigService.defaultConfig();
       this.llmEnabled = false;
       this.baseUrl = base.baseUrl;
@@ -360,9 +369,9 @@ export struct LLMSettingsPanel {
       this.userChangedToggles = false;
       this.resultOk = false;
       this.resultText = t("已清除本机 API 配置");
-      promptAction.showToast({ message: t("已清除 API 配置"), duration: 1600 });
+      showToast(this.getUIContext(), { message: t("已清除 API 配置"), duration: 1600 });
     } catch (error) {
-      promptAction.showToast({ message: t("清除配置失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("清除配置失败，请重试"), duration: 1800 });
     }
   }
 

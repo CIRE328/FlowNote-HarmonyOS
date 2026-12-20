@@ -15,7 +15,8 @@ import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { CloudLLMService, LLMResult } from '../model/CloudLLMService';
 import { SkillOrchestrator, SkillRunOptions } from '../model/SkillOrchestrator';
 import { SkillContext, SkillRunResult } from '../model/EdgeSkill';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from '../components/SafeUi';
+
 
 // 每次问答使用独立的取消键，避免上一轮与新一轮共享同一 key 时互相清掉取消标记
 const QA_CANCEL_PREFIX: string = 'profile_qa_';
@@ -127,7 +128,7 @@ export struct ProfilePage {
     this.selectedSlice = -1;
     this.showEvidence = false;
     this.refreshKey = this.refreshKey + 1;
-    promptAction.showToast({ message: t("画像已重新统计并保存到本机"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("画像已重新统计并保存到本机"), duration: 1800 });
   }
 
   private currentDim(): ProfileDimension | null {
@@ -164,18 +165,21 @@ export struct ProfilePage {
     }
     this.profileBusy = true;
     try {
-      await LearnerProfileStore.saveOverrideWithVersion(vark);
+      const saved: boolean = await LearnerProfileStore.saveOverrideWithVersion(vark);
+      if (!saved) {
+        throw new Error('save override failed');
+      }
       await this.reload();
-      promptAction.showToast({ message: t("已校准学习偏向：") + vark, duration: 1800 });
+      showToast(this.getUIContext(), { message: t("已校准学习偏向：") + vark, duration: 1800 });
     } catch (error) {
-      promptAction.showToast({ message: t("校准失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("校准失败，请重试"), duration: 1800 });
     } finally {
       this.profileBusy = false;
     }
   }
 
   private confirmResetProfile(): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("重置校准"),
       message: t("将清除学习偏向校准与全部画像反馈并重新统计，确定重置吗？"),
       autoCancel: true,
@@ -198,11 +202,14 @@ export struct ProfilePage {
     }
     this.profileBusy = true;
     try {
-      await LearnerProfileStore.reset();
+      const resetOk: boolean = await LearnerProfileStore.reset();
+      if (!resetOk) {
+        throw new Error('reset profile failed');
+      }
       await this.reload();
-      promptAction.showToast({ message: t("已重置画像校准与反馈"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("已重置画像校准与反馈"), duration: 1800 });
     } catch (error) {
-      promptAction.showToast({ message: t("重置失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("重置失败，请重试"), duration: 1800 });
     } finally {
       this.profileBusy = false;
     }
@@ -213,7 +220,7 @@ export struct ProfilePage {
   private async ask(): Promise<void> {
     const q: string = this.question.trim();
     if (q.length === 0) {
-      promptAction.showToast({ message: t("请输入你的学习规划问题"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请输入你的学习规划问题"), duration: 1800 });
       return;
     }
     if (this.qaCancelKey.length > 0) {
@@ -243,7 +250,7 @@ export struct ProfilePage {
           : (!LLMConfigService.ready(config)
             ? t("云端配置不完整")
             : t("画像问答与技能编排已在「详细功能设置」中关闭"));
-        promptAction.showToast({ message: reason + t("，无法发起问答"), duration: 2400 });
+        showToast(this.getUIContext(), { message: reason + t("，无法发起问答"), duration: 2400 });
         return;
       }
       // 需求 1：每次调用前都读取本地画像快照（签名变化会自动重算）
@@ -268,7 +275,7 @@ export struct ProfilePage {
           // 朗读等有副作用的端侧技能执行前必须由用户确认
           confirmSideEffect: async (skillName: string, title: string): Promise<boolean> => {
             try {
-              const res = await promptAction.showDialog({
+              const res = await this.getUIContext().getPromptAction().showDialog({
                 title: t("确认执行端侧技能"),
                 message: t("模型请求调用「") + title + '」（' + skillName + t("），该操作会在本机产生实际动作。是否允许执行？"),
                 buttons: [
@@ -336,13 +343,13 @@ export struct ProfilePage {
     this.answering = false;
     this.answerStage = '';
     this.answerError = '';
-    promptAction.showToast({ message: t("已取消本次提问"), duration: 1600 });
+    showToast(this.getUIContext(), { message: t("已取消本次提问"), duration: 1600 });
   }
 
   // 有用/无用反馈 → 回流校准被引用的画像维度权重（每次回答只记录一次，避免连点叠加权重）
   private async giveFeedback(useful: boolean): Promise<void> {
     if (this.feedbackDone) {
-      promptAction.showToast({ message: t("本次回答已反馈"), duration: 1500 });
+      showToast(this.getUIContext(), { message: t("本次回答已反馈"), duration: 1500 });
       return;
     }
     if (this.feedbackBusy) {
@@ -351,7 +358,10 @@ export struct ProfilePage {
     this.feedbackBusy = true;
     try {
       for (const key of this.lastDims) {
-        await LearnerProfileStore.recordFeedback(key, useful);
+        const saved: boolean = await LearnerProfileStore.recordFeedback(key, useful);
+        if (!saved) {
+          throw new Error('record feedback failed');
+        }
       }
       // 全部写入成功后才标记已反馈，避免保存失败时无法重试
       this.feedbackDone = true;
@@ -359,7 +369,7 @@ export struct ProfilePage {
         t("已记录：该建议无用，相关维度权重下调");
       await this.reload();
     } catch (error) {
-      promptAction.showToast({ message: t("反馈记录失败，请重试"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("反馈记录失败，请重试"), duration: 1800 });
     } finally {
       this.feedbackBusy = false;
     }
@@ -793,7 +803,7 @@ export struct ProfilePage {
       .width('100%')
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
-        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }

@@ -19,7 +19,8 @@ import { DoubtDiscoveryService, DoubtItem, DoubtResult } from '../model/DoubtDis
 import { Theme } from '../components/Theme';
 import { NoteCard } from '../components/CommonComponents';
 import { DoubtPanel } from '../components/DoubtPanel';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from '../components/SafeUi';
+
 
 @Component
 export struct NotesPage {
@@ -146,11 +147,17 @@ export struct NotesPage {
         await AIService.enrichTags([note], session.createdAt + note.timestamp);
       }
       // 先保持原校验状态写入记录库（便于记录曾为疑点证据），全部成功后再切换为已核对
-      await ConfirmedNoteStore.put(note, session.id, session.course,
+      const putOk: boolean = await ConfirmedNoteStore.put(note, session.id, session.course,
         session.scene, session.createdAt);
+      if (!putOk) {
+        throw new Error('confirmed store put failed');
+      }
       stored = true;
       note.verify = VerifyState.CONFIRMED;
-      await MaterialStore.ensureFromNote(note, session.course, session.scene);
+      const matOk: boolean = await MaterialStore.ensureFromNote(note, session.course, session.scene);
+      if (!matOk) {
+        throw new Error('material ensure failed');
+      }
       const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
       if (!saved) {
         throw new Error('save sessions failed');
@@ -159,7 +166,7 @@ export struct NotesPage {
       await this.loadConfirmed();
       // 画像数据源变化 → 重算并落盘，下次云端调用读取的就是更新后的画像
       await ProfileSnapshotStore.refresh(this.sessions);
-      promptAction.showToast({ message: t("已确认并入库，画像已更新"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("已确认并入库，画像已更新"), duration: 2000 });
     } catch (error) {
       // 失败回滚内存状态与已写入的入库记录，避免界面显示已入库但实际未保存
       note.verify = prevVerify;
@@ -173,7 +180,7 @@ export struct NotesPage {
         }
       }
       this.sessions = [...this.sessions];
-      promptAction.showToast({ message: t("入库失败，请重试"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("入库失败，请重试"), duration: 2000 });
     } finally {
       this.confirmBusy = false;
     }
@@ -192,7 +199,7 @@ export struct NotesPage {
     }
     const trimmed: string = this.correctionText.trim();
     if (trimmed.length === 0) {
-      promptAction.showToast({ message: t("修正内容不能为空"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("修正内容不能为空"), duration: 2000 });
       return;
     }
     this.correctionBusy = true;
@@ -230,11 +237,18 @@ export struct NotesPage {
           if (wasDoubt) {
             note.verify = VerifyState.DOUBT;
           }
-          await ConfirmedNoteStore.put(note, session.id, session.course,
+          const putOk: boolean = await ConfirmedNoteStore.put(note, session.id, session.course,
             session.scene, session.createdAt);
+          if (!putOk) {
+            throw new Error('confirmed store put failed');
+          }
           stored = true;
           note.verify = VerifyState.CORRECTED;
-          await MaterialStore.ensureFromNote(note, session.course, session.scene);
+          const matOk: boolean =
+            await MaterialStore.ensureFromNote(note, session.course, session.scene);
+          if (!matOk) {
+            throw new Error('material ensure failed');
+          }
           break;
         }
       }
@@ -246,7 +260,7 @@ export struct NotesPage {
       this.sessions = [...this.sessions];
       await this.loadConfirmed();
       await ProfileSnapshotStore.refresh(this.sessions);
-      promptAction.showToast({ message: t("修正已保存并入库，画像已更新"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("修正已保存并入库，画像已更新"), duration: 2000 });
     } catch (error) {
       if (target !== null) {
         target.text = prevText;
@@ -265,7 +279,7 @@ export struct NotesPage {
         }
       }
       this.sessions = [...this.sessions];
-      promptAction.showToast({ message: t("保存修正失败，请重试"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("保存修正失败，请重试"), duration: 2200 });
     } finally {
       this.correctionBusy = false;
     }
@@ -273,24 +287,38 @@ export struct NotesPage {
 
   // 撤销入库（用户可控）：从数据库移除并重算画像
   private async revokeNote(note: NoteItem): Promise<void> {
-    await ConfirmedNoteStore.remove(note.id);
+    const prevVerify: VerifyState = note.verify;
+    const removed: boolean = await ConfirmedNoteStore.remove(note.id);
     // 入库时镜像进资料库的条目同步移除，保证「入库状态」与资料库/画像资料维度一致
-    await MaterialStore.remove(note.id);
+    const matRemoved: boolean = removed ? await MaterialStore.remove(note.id) : false;
+    if (!removed || !matRemoved) {
+      this.sessions = [...this.sessions];
+      await this.loadConfirmed();
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+      return;
+    }
     note.verify = VerifyState.UNCHECKED;
     this.sessions = [...this.sessions];
-    await StorageService.saveSessions(this.sessions);
+    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+    if (!saved) {
+      note.verify = prevVerify;
+      this.sessions = [...this.sessions];
+      await this.loadConfirmed();
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+      return;
+    }
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: t("已撤销入库，画像已更新"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("已撤销入库，画像已更新"), duration: 1800 });
   }
 
   // 删除笔记（需用户确认），同步移除入库记录与资料库对应条目
   private confirmDeleteNote(note: NoteItem): void {
     if (this.isConfirmed(note.id)) {
-      promptAction.showToast({ message: t("已入库笔记请先撤销入库后再删除"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("已入库笔记请先撤销入库后再删除"), duration: 2000 });
       return;
     }
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("删除笔记"),
       message: t("删除后这条笔记及资料库中的对应记录将一并移除，确定删除吗？"),
       autoCancel: true,
@@ -321,26 +349,41 @@ export struct NotesPage {
 
   private async deleteNote(note: NoteItem): Promise<void> {
     const session: StudySession = this.currentSession();
+    const prevNotes: NoteItem[] = session.notes;
     const next: NoteItem[] = [];
     for (const n of session.notes) {
       if (n.id !== note.id) {
         next.push(n);
       }
     }
+    const removedConfirmed: boolean = await ConfirmedNoteStore.remove(note.id);
+    const removedMat: boolean = removedConfirmed ? await MaterialStore.remove(note.id) : false;
+    if (!removedConfirmed || !removedMat) {
+      this.sessions = [...this.sessions];
+      await this.loadConfirmed();
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+      return;
+    }
     session.notes = next;
-    await ConfirmedNoteStore.remove(note.id);
-    await MaterialStore.remove(note.id);
+    this.sessions = [...this.sessions];
+    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+    if (!saved) {
+      session.notes = prevNotes;
+      this.sessions = [...this.sessions];
+      await MaterialStore.ensureFromNote(note, session.course, session.scene);
+      await this.loadConfirmed();
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
+      return;
+    }
     // 仅当没有其他笔记共享该媒体路径时，才回收沙箱文件，避免误删共享音频导致另一条笔记失效
     if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE &&
       !this.isMediaUsedByOthers(note.mediaUri, note.id)) {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
     }
-    this.sessions = [...this.sessions];
-    await StorageService.saveSessions(this.sessions);
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: t("笔记已删除"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("笔记已删除"), duration: 1800 });
   }
 
   // 疑难点主动发现：结合本地画像由云端提出疑点，用户确认
@@ -349,7 +392,7 @@ export struct NotesPage {
       return;
     }
     this.doubtBusy = true;
-    promptAction.showToast({ message: t("正在结合画像分析疑点…"), duration: 1500 });
+    showToast(this.getUIContext(), { message: t("正在结合画像分析疑点…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       CloudLLMService.resetCancel('doubt-discover');
@@ -361,7 +404,7 @@ export struct NotesPage {
       this.doubtResult = result;
       this.showDoubt = true;
     } catch (error) {
-      promptAction.showToast({ message: t("疑点分析失败，请重试"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("疑点分析失败，请重试"), duration: 2000 });
     } finally {
       this.doubtBusy = false;
     }
@@ -370,18 +413,24 @@ export struct NotesPage {
   // 用户采纳 / 忽略：回流校准画像，并把采纳结果写入笔记状态
   private async decideDoubt(item: DoubtItem, adopt: boolean): Promise<void> {
     const changed: boolean = await DoubtDiscoveryService.apply(item, adopt, this.sessions);
-    if (changed) {
-      if (adopt) {
-        // 采纳为疑点后笔记不再处于已入库状态，资料库镜像条目同步移除，避免状态不一致
-        await MaterialStore.remove(item.noteId);
-      }
-      this.sessions = [...this.sessions];
-      await StorageService.saveSessions(this.sessions);
-      await this.loadConfirmed();
+    if (!changed) {
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+      return;
     }
+    if (adopt) {
+      // DoubtDiscoveryService.apply 已同步移除资料库镜像，并校验落盘结果
+    }
+    this.sessions = [...this.sessions];
+    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+    if (!saved) {
+      await this.loadConfirmed();
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+      return;
+    }
+    await this.loadConfirmed();
     // 反馈回流后重算画像，形成「画像 → 疑点 → 确认 → 画像」循环
     await ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({
+    showToast(this.getUIContext(), {
       message: adopt ? t("已标记待确认，复习页将生成错题卡") : t("已忽略，画像权重已调整"),
       duration: 1800
     });
@@ -419,17 +468,17 @@ export struct NotesPage {
   private async speakNote(note: NoteItem): Promise<void> {
     const ok = await this.tts.speak(note.text, (state: string, message: string) => {
       if (state === TtsState.COMPLETED) {
-        promptAction.showToast({ message: t("朗读完成"), duration: 1500 });
+        showToast(this.getUIContext(), { message: t("朗读完成"), duration: 1500 });
       } else if (state === TtsState.ERROR) {
-        promptAction.showToast({ message: message.length > 0 ? message : t("语音朗读失败"), duration: 2400 });
+        showToast(this.getUIContext(), { message: message.length > 0 ? message : t("语音朗读失败"), duration: 2400 });
       } else if (state === TtsState.STOPPED) {
-        promptAction.showToast({ message: t("已停止朗读"), duration: 1500 });
+        showToast(this.getUIContext(), { message: t("已停止朗读"), duration: 1500 });
       }
     });
     if (ok) {
-      promptAction.showToast({ message: t("正在朗读这条笔记"), duration: 1600 });
+      showToast(this.getUIContext(), { message: t("正在朗读这条笔记"), duration: 1600 });
     } else {
-      promptAction.showToast({ message: t("当前设备不支持语音朗读"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("当前设备不支持语音朗读"), duration: 1800 });
     }
   }
 
@@ -442,14 +491,14 @@ export struct NotesPage {
     if (this.tts.isSpeaking()) {
       this.tts.stop();
     }
-    promptAction.showToast({ message: t("正在播放音频…"), duration: 1200 });
+    showToast(this.getUIContext(), { message: t("正在播放音频…"), duration: 1200 });
     await this.audioPlayer.play(note.mediaUri, (state: string, message: string) => {
       if (state === 'completed') {
-        promptAction.showToast({ message: t("音频播放完成"), duration: 1500 });
+        showToast(this.getUIContext(), { message: t("音频播放完成"), duration: 1500 });
       } else if (state === 'error') {
-        promptAction.showToast({ message: message.length > 0 ? message : t("音频播放失败"), duration: 2400 });
+        showToast(this.getUIContext(), { message: message.length > 0 ? message : t("音频播放失败"), duration: 2400 });
       } else if (state === 'stopped') {
-        promptAction.showToast({ message: t("已停止播放"), duration: 1400 });
+        showToast(this.getUIContext(), { message: t("已停止播放"), duration: 1400 });
       }
     });
   }
@@ -468,7 +517,7 @@ export struct NotesPage {
     }
     const title: string = this.newSessionTitle.trim();
     if (title.length === 0) {
-      promptAction.showToast({ message: t("请填写会话名称"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请填写会话名称"), duration: 1800 });
       return;
     }
     this.sessionBusy = true;
@@ -480,14 +529,22 @@ export struct NotesPage {
         's_' + now.toString() + '_' + Math.floor(Math.random() * 1000).toString(),
         title, this.newSessionCourse.trim(), now, device
       );
+      const prevSessions: StudySession[] = this.sessions;
+      const prevActive: string = this.activeId;
       this.sessions = [session, ...this.sessions];
       this.activeId = session.id;
-      await StorageService.saveSessions(this.sessions);
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        this.sessions = prevSessions;
+        this.activeId = prevActive;
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+        return;
+      }
       await ProfileSnapshotStore.refresh(this.sessions);
       this.newSessionTitle = '';
       this.newSessionCourse = '';
       this.showSessionSheet = false;
-      promptAction.showToast({ message: t("已新建会话并切换"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("已新建会话并切换"), duration: 1800 });
     } finally {
       this.sessionBusy = false;
     }
@@ -505,32 +562,45 @@ export struct NotesPage {
     }
     const title: string = this.renameTitle.trim();
     if (title.length === 0) {
-      promptAction.showToast({ message: t("会话名称不能为空"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("会话名称不能为空"), duration: 1800 });
       return;
     }
     this.sessionBusy = true;
     try {
+      let target: StudySession | null = null;
+      let prevTitle: string = '';
+      let prevCourse: string = '';
       for (const s of this.sessions) {
         if (s.id === this.renamingId) {
+          target = s;
+          prevTitle = s.title;
+          prevCourse = s.course;
           s.title = title;
           s.course = this.renameCourse.trim();
           break;
         }
       }
-      this.renamingId = '';
       this.sessions = [...this.sessions];
-      await StorageService.saveSessions(this.sessions);
-      await ProfileSnapshotStore.refresh(this.sessions);
-      if (this.renamingId.length === 0) {
-        promptAction.showToast({ message: t("会话信息已更新"), duration: 1800 });
+      const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+      if (!saved) {
+        if (target !== null) {
+          target.title = prevTitle;
+          target.course = prevCourse;
+        }
+        this.sessions = [...this.sessions];
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+        return;
       }
+      this.renamingId = '';
+      await ProfileSnapshotStore.refresh(this.sessions);
+      showToast(this.getUIContext(), { message: t("会话信息已更新"), duration: 1800 });
     } finally {
       this.sessionBusy = false;
     }
   }
 
   private confirmRemoveSession(session: StudySession): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("删除会话"),
       message: t("将删除「") + session.title + t("」及其中 ") + session.notes.length.toString() +
         t(" 条笔记，并同步移除入库记录与资料库镜像，不可恢复。确定删除吗？"),
@@ -562,6 +632,8 @@ export struct NotesPage {
           mediaUris.push(n.mediaUri);
         }
       }
+      const prevSessions: StudySession[] = this.sessions;
+      const prevActive: string = this.activeId;
       const next: StudySession[] = [];
       for (const s of this.sessions) {
         if (s.id !== target.id) {
@@ -572,12 +644,25 @@ export struct NotesPage {
       if (this.activeId === target.id) {
         this.activeId = next.length > 0 ? next[0].id : '';
       }
-      await StorageService.saveSessions(this.sessions);
+      let allOk: boolean = await StorageService.saveSessionsChecked(this.sessions);
       for (const id of noteIds) {
-        await ConfirmedNoteStore.remove(id);
+        const removed: boolean = await ConfirmedNoteStore.remove(id);
+        if (!removed) {
+          allOk = false;
+        }
       }
-      await MaterialStore.removeMany(noteIds);
-      const context = getContext(this) as common.UIAbilityContext;
+      const matRemoved: boolean = await MaterialStore.removeMany(noteIds);
+      if (!matRemoved) {
+        allOk = false;
+      }
+      if (!allOk) {
+        this.sessions = prevSessions;
+        this.activeId = prevActive;
+        await this.loadConfirmed();
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+        return;
+      }
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       for (const uri of mediaUris) {
         if (!this.isMediaUsedByOthers(uri, '')) {
           DeviceService.removeSandboxMedia(uri, context.filesDir);
@@ -588,7 +673,7 @@ export struct NotesPage {
       }
       await this.loadConfirmed();
       await ProfileSnapshotStore.refresh(this.sessions);
-      promptAction.showToast({ message: t("会话已删除"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("会话已删除"), duration: 1800 });
     } finally {
       this.sessionBusy = false;
     }
@@ -858,7 +943,7 @@ export struct NotesPage {
         .width('100%')
         .padding({
           left: Theme.SP_LG, right: Theme.SP_LG,
-          top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+          top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
           bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
         })
       }
@@ -867,7 +952,7 @@ export struct NotesPage {
       .backgroundColor(Theme.BG)
       // 官方原生弹簧边缘效果：上下滑到尽头时内容拉伸并回弹
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-      .onScroll((xOffset: number, yOffset: number) => {
+      .onDidScroll((xOffset: number, yOffset: number) => {
         AppStorage.setOrCreate('flownote_notes_offset', yOffset);
       })
       .bindSheet($$this.showCorrection, this.correctionSheet(), {
@@ -1123,7 +1208,7 @@ export struct NotesPage {
       .height(40)
       .padding(0)
       .backgroundColor(Theme.OVERLAY)
-      .margin({ top: px2vp(this.avoidTopPx) + 16, right: 16 })
+      .margin({ top: this.getUIContext().px2vp(this.avoidTopPx) + 16, right: 16 })
       .onClick(() => { this.showPreview = false; })
     }
     .width('100%')

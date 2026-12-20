@@ -148,9 +148,10 @@ export class LLMConfigService {
     return true;
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_LLM_CONFIG, '');
+  static async clear(): Promise<boolean> {
+    const saved: boolean = await StorageService.putStringChecked(KEY_LLM_CONFIG, '');
     await SecretStore.remove(SECRET_ALIAS_LLM_KEY);
+    return saved;
   }
 
   // 服务地址必须使用 https:// 协议，避免密钥与内容明文传输

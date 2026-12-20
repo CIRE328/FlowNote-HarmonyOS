@@ -13,8 +13,8 @@ import {
 import { DistributedSyncService } from '../model/DistributedSyncService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
-import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { showToast } from '../components/SafeUi';
 
 @Component
 export struct RelayPage {
@@ -91,7 +91,7 @@ export struct RelayPage {
       return;
     }
     if (this.sessions.length === 0) {
-      promptAction.showToast({ message: t("本机暂无会话，无法发起接力"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("本机暂无会话，无法发起接力"), duration: 1800 });
       return;
     }
     this.relayBusy = true;
@@ -108,7 +108,7 @@ export struct RelayPage {
       // 失败时仍可通过本地接力包 + 系统接续（未超限时）完成接续
       let distOk: boolean = false;
       if (pkg.sessionsJson.length > 0) {
-        const context = getContext(this) as common.UIAbilityContext;
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
         const granted = await DistributedSyncService.ensurePermission(context);
         if (granted) {
           const sid = await DistributedSyncService.publish(context, pkg.sessionsJson);
@@ -118,7 +118,11 @@ export struct RelayPage {
           }
         }
       }
-      await RelayService.savePackage(pkg);
+      const pkgSaved: boolean = await RelayService.savePackage(pkg);
+      if (!pkgSaved) {
+        showToast(this.getUIContext(), { message: t("发起接力失败，请稍后重试"), duration: 2200 });
+        return;
+      }
 
       const toLabel = DeviceTypeService.categoryLabel(this.target);
       let status: string = t("已打包，待在{0}接续", t(toLabel)) + (distOk ? t("（已开启跨设备同步）") : '');
@@ -142,10 +146,10 @@ export struct RelayPage {
 
       await this.refreshLogs();
       await this.refreshPackageInfo();
-      promptAction.showToast({ message: t("接力包已生成"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("接力包已生成"), duration: 1800 });
     } catch (error) {
       console.warn('[FlowNote] startRelay failed');
-      promptAction.showToast({ message: t("发起接力失败，请稍后重试"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("发起接力失败，请稍后重试"), duration: 2200 });
     } finally {
       this.relayBusy = false;
     }
@@ -160,7 +164,7 @@ export struct RelayPage {
       await this.doReceiveRelay();
     } catch (error) {
       console.warn('[FlowNote] receiveRelay failed');
-      promptAction.showToast({ message: t("接收接力失败，请稍后重试"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("接收接力失败，请稍后重试"), duration: 2200 });
     } finally {
       this.relayBusy = false;
     }
@@ -169,7 +173,7 @@ export struct RelayPage {
   private async doReceiveRelay(): Promise<void> {
     const pkg = await RelayService.loadPackage();
     if (pkg === null) {
-      promptAction.showToast({ message: t("请先发起接力，或接力包已过期"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请先发起接力，或接力包已过期"), duration: 1800 });
       return;
     }
     const actualLabel = DeviceTypeService.categoryLabel(this.effective());
@@ -186,19 +190,22 @@ export struct RelayPage {
         if (!saved) {
           this.relayStatus = t("接收失败：保存到本机失败，请稍后重试");
           AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
-          promptAction.showToast({ message: this.relayStatus, duration: 2400 });
+          showToast(this.getUIContext(), { message: this.relayStatus, duration: 2400 });
           return;
         }
         this.sessions = merged;
-        await ConfirmedNoteStore.syncFromSessions(merged);
+        const synced: boolean = await ConfirmedNoteStore.syncFromSessions(merged);
+        if (!synced) {
+          console.warn('[FlowNote] sync confirmed notes failed after relay receive');
+        }
         // 成功接收后消费接力包，避免旧包在有效期内被反复恢复覆盖本地新内容
-        await StorageService.putString(KEY_RELAY_PACKAGE, '');
+        await StorageService.putStringChecked(KEY_RELAY_PACKAGE, '');
         restoredOk = true;
       }
     } catch (err) {
       // 数据版本不兼容或字段异常时终止本次接收，避免页面卡在无反馈状态
       console.warn('[FlowNote] receiveRelay parse/merge failed');
-      promptAction.showToast({ message: t("接力包数据异常，无法恢复，请重新发起接力"), duration: 2400 });
+      showToast(this.getUIContext(), { message: t("接力包数据异常，无法恢复，请重新发起接力"), duration: 2400 });
       return;
     }
     // 只有本机存在该会话时才切换，避免 activeId 悬空导致界面展示无关会话
@@ -216,7 +223,7 @@ export struct RelayPage {
     let distOk: boolean = false;
     if (pkg.distributedSessionId.length > 0) {
       distAttempted = true;
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const targetSessionId: string = pkg.sessionId;
       // 先注销本页之前建立的订阅，避免切到新会话后旧监听残留
       if (this.subscribedSessionId.length > 0 &&
@@ -260,7 +267,7 @@ export struct RelayPage {
 
     await this.refreshLogs();
     await this.refreshPackageInfo();
-    promptAction.showToast({ message: this.relayStatus, duration: 1800 });
+    showToast(this.getUIContext(), { message: this.relayStatus, duration: 1800 });
   }
 
   // 恢复阅读位置：先归零再写入，保证连续两次相同偏移也能触发笔记页的 @Watch
@@ -287,7 +294,7 @@ export struct RelayPage {
     try {
       const saved: boolean = await StorageService.saveSessionsChecked(merged);
       if (!saved) {
-        promptAction.showToast({ message: t("同步数据保存失败，重启后可能丢失"), duration: 2400 });
+        showToast(this.getUIContext(), { message: t("同步数据保存失败，重启后可能丢失"), duration: 2400 });
         return;
       }
       this.sessions = merged;
@@ -295,14 +302,17 @@ export struct RelayPage {
         this.activeId = targetSessionId;
       }
       try {
-        await ConfirmedNoteStore.syncFromSessions(merged);
+        const synced: boolean = await ConfirmedNoteStore.syncFromSessions(merged);
+        if (!synced) {
+          console.warn('[FlowNote] sync confirmed notes failed after remote sync');
+        }
       } catch (syncError) {
         console.warn('[FlowNote] sync confirmed notes failed');
       }
       const status: string = t("已同步其他设备的最新笔记");
       this.relayStatus = status;
       AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
-      promptAction.showToast({ message: status, duration: 1800 });
+      showToast(this.getUIContext(), { message: status, duration: 1800 });
     } catch (err) {
       console.warn('[FlowNote] applyRemotePayload save failed');
     }
@@ -557,7 +567,7 @@ export struct RelayPage {
       .width('100%')
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
-        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }

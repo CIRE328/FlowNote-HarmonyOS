@@ -20,8 +20,9 @@ import { Theme } from '../components/Theme';
 import { HandwritingBoard } from '../components/HandwritingBoard';
 import { CameraCapturePanel } from '../components/CameraCapturePanel';
 import { formatTime } from '../model/DataModels';
-import { promptAction } from '@kit.ArkUI';
+
 import { common } from '@kit.AbilityKit';
+import { showToast } from '../components/SafeUi';
 
 @Component
 export struct CapturePage {
@@ -153,7 +154,7 @@ export struct CapturePage {
       this.emptySession = null;
       this.sessions = [session];
       this.activeId = session.id;
-      StorageService.saveSessions(this.sessions);
+      StorageService.saveSessionsChecked(this.sessions);
     }
     return session;
   }
@@ -172,7 +173,7 @@ export struct CapturePage {
   }
 
   // 统一把一条笔记写入指定会话（异步采集在发起时就锁定会话 ID）并持久化，返回是否写入成功
-  private commitNote(note: NoteItem, targetSessionId: string = ''): boolean {
+  private async commitNote(note: NoteItem, targetSessionId: string = ''): Promise<boolean> {
     if (this.destroyed) {
       return false;
     }
@@ -187,8 +188,16 @@ export struct CapturePage {
     // 来源标注追加时间码，便于在笔记页按时间轴定位
     note.sourceRef = note.sourceRef + ' · ' + formatTime(offset);
     session.notes.push(note);
+    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+    if (!saved) {
+      const idx: number = session.notes.indexOf(note);
+      if (idx >= 0) {
+        session.notes.splice(idx, 1);
+      }
+      this.sessions = [...this.sessions];
+      return false;
+    }
     this.sessions = [...this.sessions];   // 触发响应式刷新
-    StorageService.saveSessions(this.sessions);
     // 采集结果同步进入总资料库（手写图片笔记在 saveHandwriting 中单独写入）
     this.mirrorNoteToMaterial(note, session, offset);
     // 开启翻译时，对非译文笔记异步生成译文（fire-and-forget，译文不会再次触发翻译）
@@ -231,7 +240,7 @@ export struct CapturePage {
       return;
     }
     try {
-      await MaterialStore.add({
+      const added: boolean = await MaterialStore.add({
         id: note.id,
         title: note.sourceLabel() + ' · ' + formatTime(offset),
         content: content,
@@ -244,6 +253,10 @@ export struct CapturePage {
         mediaUri: note.mediaType === MediaType.IMAGE ? note.mediaUri : '',
         createdAt: Date.now()
       });
+      if (!added) {
+        showToast(this.getUIContext(), { message: t("资料库同步失败，笔记已保存"), duration: 2400 });
+        return;
+      }
       await ProfileSnapshotStore.refresh(this.sessions);
     } catch (error) {
       console.warn('[FlowNote] mirror note to materials error: ' + JSON.stringify(error));
@@ -260,7 +273,7 @@ export struct CapturePage {
         return;
       }
       if (!LLMConfigService.isFeatureEnabled(config, 'captureTranslate')) {
-        promptAction.showToast({
+        showToast(this.getUIContext(), {
           message: t("采集后自动翻译未开启（总开关或详细功能设置关闭），未生成译文"),
           duration: 2400
         });
@@ -283,11 +296,11 @@ export struct CapturePage {
         );
         note.originalText = text;
         note.verify = VerifyState.DOUBT;   // 云端生成，需核对
-        if (this.commitNote(note, targetSessionId)) {
-          promptAction.showToast({ message: t("已生成译文笔记"), duration: 1800 });
+        if (await this.commitNote(note, targetSessionId)) {
+          showToast(this.getUIContext(), { message: t("已生成译文笔记"), duration: 1800 });
         }
       } else if (result.cancelled !== true) {
-        promptAction.showToast({ message: t("翻译失败：") + result.error, duration: 2600 });
+        showToast(this.getUIContext(), { message: t("翻译失败：") + result.error, duration: 2600 });
       }
     } catch (error) {
       console.warn('[FlowNote] translate error: ' + JSON.stringify(error));
@@ -311,16 +324,16 @@ export struct CapturePage {
     this.importBusy = true;
     this.importBusyText = t("正在选择文档…");
     try {
-      const picked = await DeviceService.pickDocument(getContext(this), [
+      const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
         'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
       ]);
       if (!picked.success) {
-        promptAction.showToast({ message: picked.message, duration: 2200 });
+        showToast(this.getUIContext(), { message: picked.message, duration: 2200 });
         return;
       }
       const suffix: string = DeviceService.fileSuffix(picked.fileName);
       if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx') {
-        promptAction.showToast({ message: t("仅支持 PDF / Word / PPT 文档"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("仅支持 PDF / Word / PPT 文档"), duration: 2200 });
         return;
       }
       // 解析前锁定目标会话，避免等待期间切换会话导致结果写错地方
@@ -328,9 +341,9 @@ export struct CapturePage {
       this.importBusyText = t("正在解析文档…");
       let sandboxPath: string = '';
       try {
-        sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+        sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
       } catch (error) {
-        promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
         return;
       }
       const result = await DocumentParseService.parse(sandboxPath, suffix);
@@ -355,16 +368,16 @@ export struct CapturePage {
         // 保存沙箱副本路径，避免系统选择器临时授权过期后无法再次打开
         note.mediaUri = sandboxPath;
         note.mediaType = MediaType.DOCUMENT;
-        if (!this.commitNote(note, targetSessionId)) {
-          // 目标会话已不存在：回收沙箱副本
+        if (!(await this.commitNote(note, targetSessionId))) {
+          // 目标会话已不存在或保存失败：回收沙箱副本
           DeviceService.removeSandboxFile(sandboxPath);
           return;
         }
-        promptAction.showToast({ message: result.message + t("，已加入笔记"), duration: 2200 });
+        showToast(this.getUIContext(), { message: result.message + t("，已加入笔记"), duration: 2200 });
       } else if (suffix === 'pdf') {
         DeviceService.removeSandboxFile(sandboxPath);
         // 扫描件/图片型 PDF 自动 OCR 后仍识别不出：弹窗提示
-        AlertDialog.show({
+        this.getUIContext().showAlertDialog({
           title: t("PDF 识别失败"),
           message: result.message,
           autoCancel: true,
@@ -376,10 +389,10 @@ export struct CapturePage {
         });
       } else {
         DeviceService.removeSandboxFile(sandboxPath);
-        promptAction.showToast({ message: result.message, duration: 2600 });
+        showToast(this.getUIContext(), { message: result.message, duration: 2600 });
       }
     } catch (error) {
-      promptAction.showToast({ message: t("文档解析失败，请重试"), duration: 2400 });
+      showToast(this.getUIContext(), { message: t("文档解析失败，请重试"), duration: 2400 });
     } finally {
       this.importBusy = false;
       this.importBusyText = '';
@@ -396,7 +409,7 @@ export struct CapturePage {
     try {
       await this.doImportMedia();
     } catch (error) {
-      promptAction.showToast({ message: t("导入音视频失败，请重试"), duration: 2400 });
+      showToast(this.getUIContext(), { message: t("导入音视频失败，请重试"), duration: 2400 });
     } finally {
       this.importBusy = false;
       this.importBusyText = '';
@@ -409,11 +422,11 @@ export struct CapturePage {
       this.capChecked = true;
       this.checkTranscribeCapability();
     }
-    const picked = await DeviceService.pickDocument(getContext(this), [
+    const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
       t("音频|.mp3,.m4a,.wav,.aac,.flac"), t("视频|.mp4,.mov,.mkv")
     ]);
     if (!picked.success) {
-      promptAction.showToast({ message: picked.message, duration: 2200 });
+      showToast(this.getUIContext(), { message: picked.message, duration: 2200 });
       return;
     }
     const suffix: string = DeviceService.fileSuffix(picked.fileName);
@@ -424,11 +437,11 @@ export struct CapturePage {
     this.importBusyText = t("正在读取媒体信息…");
     let sandboxPath: string = '';
     try {
-      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+      sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
     } catch (error) {
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
       return;
     }
 
@@ -437,7 +450,7 @@ export struct CapturePage {
       DeviceService.removeSandboxFile(sandboxPath);
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: meta.message, duration: 2600 });
+      showToast(this.getUIContext(), { message: meta.message, duration: 2600 });
       return;
     }
 
@@ -454,10 +467,11 @@ export struct CapturePage {
     // 使用沙箱副本路径，确保重启后仍可访问
     note.mediaUri = sandboxPath;
     note.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
-    if (!this.commitNote(note, targetSessionId)) {
+    if (!(await this.commitNote(note, targetSessionId))) {
       DeviceService.removeSandboxFile(sandboxPath);
       this.importBusy = false;
       this.importBusyText = '';
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2200 });
       return;
     }
 
@@ -492,7 +506,7 @@ export struct CapturePage {
       if (offline.cancelled) {
         this.importBusy = false;
         this.importBusyText = '';
-        promptAction.showToast({ message: t("已取消转写（已保留媒体信息）"), duration: 2400 });
+        showToast(this.getUIContext(), { message: t("已取消转写（已保留媒体信息）"), duration: 2400 });
         return;
       }
       if (offline.ok && offline.text.trim().length > 0) {
@@ -508,10 +522,14 @@ export struct CapturePage {
         offNote.mediaUri = sandboxPath;
         offNote.mediaType = MediaType.AUDIO;
         offNote.verify = VerifyState.DOUBT;
-        this.commitNote(offNote, targetSessionId);
+        const offCommitted: boolean = await this.commitNote(offNote, targetSessionId);
         this.importBusy = false;
         this.importBusyText = '';
-        promptAction.showToast({
+        if (!offCommitted) {
+          showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2200 });
+          return;
+        }
+        showToast(this.getUIContext(), {
           message: t("端侧离线转写完成（") + offline.slices.toString() + t(" 段）并加入笔记"),
           duration: 2200
         });
@@ -548,7 +566,7 @@ export struct CapturePage {
       } else {
         hint = t("云端视频内容转写") + featureReason + t("，仅保留媒体信息");
       }
-      promptAction.showToast({ message: hint, duration: 3000 });
+      showToast(this.getUIContext(), { message: hint, duration: 3000 });
       return;
     }
     const cap = await CloudLLMService.probeAudioSupport(config, transKey);
@@ -575,7 +593,7 @@ export struct CapturePage {
       this.transcribeCancelKey = '';
       this.importBusy = false;
       this.importBusyText = '';
-      promptAction.showToast({ message: cap.detail + t("，无法转写（已保留媒体信息）"), duration: 3000 });
+      showToast(this.getUIContext(), { message: cap.detail + t("，无法转写（已保留媒体信息）"), duration: 3000 });
       return;
     }
 
@@ -600,8 +618,12 @@ export struct CapturePage {
       transNote.mediaUri = sandboxPath;
       transNote.mediaType = isAudio ? MediaType.AUDIO : MediaType.VIDEO;
       transNote.verify = VerifyState.DOUBT;
-      this.commitNote(transNote, targetSessionId);
-      promptAction.showToast({ message: (isAudio ? t("音频") : t("视频")) + t("内容已转写并加入笔记"), duration: 2200 });
+      const transCommitted: boolean = await this.commitNote(transNote, targetSessionId);
+      if (transCommitted) {
+        showToast(this.getUIContext(), { message: (isAudio ? t("音频") : t("视频")) + t("内容已转写并加入笔记"), duration: 2200 });
+      } else {
+        showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2200 });
+      }
     } else if (trans.statusCode === 400 || trans.statusCode === 404 ||
       trans.statusCode === 405 || trans.statusCode === 415 || trans.statusCode === 501) {
       // 真实请求证实接口不存在/不支持：记为不支持并弹窗，暂不开放该功能
@@ -611,7 +633,7 @@ export struct CapturePage {
         t("当前接入的大模型服务不支持音频转写接口（") + trans.error + '）。' +
         t("暂不开放内容转写，已仅保留媒体信息。"));
     } else if (trans.cancelled !== true) {
-      promptAction.showToast({
+      showToast(this.getUIContext(), {
         message: (isAudio ? t("音频") : t("视频")) + t("转写失败：") + trans.error + t("（已保留媒体信息）"),
         duration: 3000
       });
@@ -656,7 +678,7 @@ export struct CapturePage {
   }
 
   private showTranscribeDialog(title: string, message: string): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: title,
       message: message,
       autoCancel: true,
@@ -677,7 +699,7 @@ export struct CapturePage {
   private async onCameraCaptured(result: CaptureResult): Promise<void> {
     this.showCover = false;
     if (!result.success) {
-      promptAction.showToast({ message: result.message, duration: 2200 });
+      showToast(this.getUIContext(), { message: result.message, duration: 2200 });
       return;
     }
     this.lastImageUri = result.uri;
@@ -694,24 +716,24 @@ export struct CapturePage {
     this.busyText = t("正在选择图片…");
     let uri: string = '';
     try {
-      const result = await DeviceService.pickFromGallery(getContext(this));
+      const result = await DeviceService.pickFromGallery(this.getUIContext().getHostContext() as common.UIAbilityContext);
       if (!result.success) {
-        promptAction.showToast({ message: result.message, duration: 2200 });
+        showToast(this.getUIContext(), { message: result.message, duration: 2200 });
         return;
       }
       // 相册返回的是临时授权 URI，必须复制到应用沙箱后再持久化，否则重启或授权过期后图片失效
       try {
         const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
         const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
-        const sandboxPath: string = DeviceService.copyUriToSandbox(getContext(this), result.uri, suffix);
+        const sandboxPath: string = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, result.uri, suffix);
         uri = 'file://' + sandboxPath;
       } catch (error) {
         // 复制失败时不再回退为临时授权 URI（重启后会失效），直接如实提示失败
-        promptAction.showToast({ message: t("图片保存失败，请重试"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("图片保存失败，请重试"), duration: 2200 });
         return;
       }
     } catch (error) {
-      promptAction.showToast({ message: t("选图失败，请重试"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("选图失败，请重试"), duration: 2200 });
       return;
     } finally {
       this.imagePicking = false;
@@ -728,8 +750,8 @@ export struct CapturePage {
   private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
     if (this.busy) {
       // 已有识别任务在执行：回收本次多余的沙箱副本
-      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
-      promptAction.showToast({ message: t("正在识别中，请稍候"), duration: 1600 });
+      DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+      showToast(this.getUIContext(), { message: t("正在识别中，请稍候"), duration: 1600 });
       return;
     }
     const targetSessionId: string = this.ensureSession().id;
@@ -739,7 +761,7 @@ export struct CapturePage {
       const ocr = await AICapabilityService.recognizeImage(uri);
       if (this.destroyed) {
         // 组件已销毁：回收已复制到沙箱的图片副本，避免孤儿文件
-        DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
+        DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
         return;
       }
       const recognized = ocr.success && ocr.text.trim().length > 0;
@@ -757,18 +779,18 @@ export struct CapturePage {
       if (!recognized) {
         note.verify = VerifyState.DOUBT;   // 未识别到文字即标为待确认
       }
-      if (!this.commitNote(note, targetSessionId)) {
-        // 目标会话已不存在：丢弃结果并回收沙箱图片副本
-        DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
+      if (!(await this.commitNote(note, targetSessionId))) {
+        // 目标会话已不存在或保存失败：丢弃结果并回收沙箱图片副本
+        DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
         return;
       }
-      promptAction.showToast({
+      showToast(this.getUIContext(), {
         message: recognized ? t("已识别并加入笔记") : (ocr.success ? t("未识别到文字，已加入待补充") : ocr.message),
         duration: 2400
       });
     } catch (error) {
-      DeviceService.removeSandboxMedia(uri, (getContext(this) as common.UIAbilityContext).filesDir);
-      promptAction.showToast({ message: t("图片识别失败，请重试"), duration: 2400 });
+      DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+      showToast(this.getUIContext(), { message: t("图片识别失败，请重试"), duration: 2400 });
     } finally {
       this.busy = false;
       this.busyText = '';
@@ -784,12 +806,12 @@ export struct CapturePage {
       this.voiceStarting = true;
       try {
         // 需要麦克风权限
-        const granted = await DeviceService.ensureMicPermission(getContext(this));
+        const granted = await DeviceService.ensureMicPermission(this.getUIContext().getHostContext() as common.UIAbilityContext);
         if (this.destroyed) {
           return;
         }
         if (!granted) {
-          promptAction.showToast({ message: t("未获得麦克风权限"), duration: 2200 });
+          showToast(this.getUIContext(), { message: t("未获得麦克风权限"), duration: 2200 });
           return;
         }
         const targetSessionId: string = this.ensureSession().id;
@@ -804,11 +826,11 @@ export struct CapturePage {
             this.speech = null;
             this.voiceActive = false;
           }
-          promptAction.showToast({ message: message, duration: 2600 });
+          showToast(this.getUIContext(), { message: message, duration: 2600 });
         });
         if (!ok) {
           session.cancel();
-          promptAction.showToast({ message: t("当前设备不支持端侧语音识别，请用拍照或选图采集"), duration: 2800 });
+          showToast(this.getUIContext(), { message: t("当前设备不支持端侧语音识别，请用拍照或选图采集"), duration: 2800 });
           return;
         }
         if (this.destroyed) {
@@ -820,7 +842,7 @@ export struct CapturePage {
         this.voiceActive = true;
         this.voiceText = '';
       } catch (error) {
-        promptAction.showToast({ message: t("语音识别启动失败，请重试"), duration: 2400 });
+        showToast(this.getUIContext(), { message: t("语音识别启动失败，请重试"), duration: 2400 });
       } finally {
         this.voiceStarting = false;
       }
@@ -848,7 +870,7 @@ export struct CapturePage {
       this.voiceActive = false;
 
       if (text.trim().length === 0) {
-        promptAction.showToast({ message: t("未识别到语音内容"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("未识别到语音内容"), duration: 2200 });
         this.voiceText = '';
         return;
       }
@@ -860,31 +882,32 @@ export struct CapturePage {
         0,
         0.92
       );
-      const committed: boolean = this.commitNote(note, targetSessionId);
+      const committed: boolean = await this.commitNote(note, targetSessionId);
       this.voiceText = '';
       if (committed) {
-        promptAction.showToast({ message: t("语音已转写并加入笔记"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("语音已转写并加入笔记"), duration: 2200 });
       } else {
-        promptAction.showToast({ message: t("目标会话已删除，语音结果未保存"), duration: 2400 });
+        showToast(this.getUIContext(), { message: t("目标会话已删除，语音结果未保存"), duration: 2400 });
       }
     } catch (error) {
       if (this.speech === session) {
         this.speech = null;
       }
       this.voiceActive = false;
-      promptAction.showToast({ message: t("停止语音识别失败，请重试"), duration: 2400 });
+      showToast(this.getUIContext(), { message: t("停止语音识别失败，请重试"), duration: 2400 });
     } finally {
       this.voiceStopping = false;
     }
   }
 
   // ===== 采集 4：手动记录存疑点（随时标记"没听懂"） =====
-  private addDoubtNote(): void {
-    const text = this.doubtText.trim();
+  private async addDoubtNote(): Promise<void> {
+    const text: string = this.doubtText.trim();
     if (text.length === 0) {
-      promptAction.showToast({ message: t("请先写下没听懂的地方"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请先写下没听懂的地方"), duration: 1800 });
       return;
     }
+    const targetSessionId: string = this.ensureSession().id;
     const note = new NoteItem(
       this.nextId('doubt-'),
       text,
@@ -894,9 +917,13 @@ export struct CapturePage {
       0.5
     );
     note.verify = VerifyState.DOUBT;
-    this.commitNote(note);
+    const committed: boolean = await this.commitNote(note, targetSessionId);
+    if (!committed) {
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+      return;
+    }
     this.doubtText = '';
-    promptAction.showToast({ message: t("已标记存疑，将在笔记中高亮"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("已标记存疑，将在笔记中高亮"), duration: 1800 });
   }
 
   // 保存手写批注为图片笔记，并同步进入总资料库
@@ -917,9 +944,14 @@ export struct CapturePage {
     );
     note.mediaUri = uri;
     note.mediaType = MediaType.IMAGE;
-    this.commitNote(note);
+    const committed: boolean = await this.commitNote(note);
+    if (!committed) {
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+      return;
+    }
+    let materialOk: boolean = false;
     try {
-      await MaterialStore.add({
+      materialOk = await MaterialStore.add({
         id: noteId,
         title: t("手写笔记 ") + timeText,
         content: t("手写批注"),
@@ -932,11 +964,18 @@ export struct CapturePage {
         mediaUri: uri,
         createdAt: Date.now()
       });
-      await ProfileSnapshotStore.refresh(this.sessions);
+      if (materialOk) {
+        await ProfileSnapshotStore.refresh(this.sessions);
+      }
     } catch (error) {
       console.warn('[FlowNote] save handwriting to materials error: ' + JSON.stringify(error));
+      materialOk = false;
     }
-    promptAction.showToast({ message: t("手写笔记已加入采集与资料库"), duration: 1800 });
+    if (materialOk) {
+      showToast(this.getUIContext(), { message: t("手写笔记已加入采集与资料库"), duration: 1800 });
+    } else {
+      showToast(this.getUIContext(), { message: t("资料库同步失败，笔记已保存"), duration: 2400 });
+    }
   }
 
   // 最近 3 条采集（倒序），用于即时回显
@@ -1254,7 +1293,7 @@ export struct CapturePage {
       .width('100%')
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
-        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }
@@ -1283,14 +1322,21 @@ export struct CapturePage {
   }
 
   // 切换场景并持久化（需求 4）
-  private setScene(scene: string): void {
+  private async setScene(scene: string): Promise<void> {
     const session: StudySession = this.currentSession();
+    const prevScene: string = session.scene;
     session.scene = scene;
     this.sessions = [...this.sessions];
-    StorageService.saveSessions(this.sessions);
+    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
+    if (!saved) {
+      session.scene = prevScene;
+      this.sessions = [...this.sessions];
+      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
+      return;
+    }
     // 场景变化会影响画像的场景维度，刷新快照
-    ProfileSnapshotStore.refresh(this.sessions);
-    promptAction.showToast({ message: t("本节已标记为：") + SceneUtil.label(scene), duration: 1600 });
+    await ProfileSnapshotStore.refresh(this.sessions);
+    showToast(this.getUIContext(), { message: t("本节已标记为：") + SceneUtil.label(scene), duration: 1600 });
   }
 
   @Builder

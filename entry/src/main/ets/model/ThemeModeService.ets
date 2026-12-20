@@ -24,8 +24,8 @@ export class ThemeModeService {
     return ThemeModeService.parse(saved);
   }
 
-  static async save(mode: string): Promise<void> {
-    await StorageService.putString(KEY_THEME_MODE, ThemeModeService.parse(mode));
+  static async save(mode: string): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_THEME_MODE, ThemeModeService.parse(mode));
   }
 
   static colorMode(mode: string): ConfigurationConstant.ColorMode {

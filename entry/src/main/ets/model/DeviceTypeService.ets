@@ -25,7 +25,7 @@
 //   官方文档             : OH_GetDeviceType 返回值 phone/default/tablet/tv/car/...
 //                         阔折叠/阔直板应用开发指南（Pura X 的 FoldStatus）
 
-import { deviceInfo, Callback, BusinessError } from '@kit.BasicServicesKit';
+import { deviceInfo, Callback, BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 import { display } from '@kit.ArkUI';
 import { t } from './I18nService';
 
@@ -64,6 +64,7 @@ const FOLD_EXPANDED: number = 1;
 const FOLD_FOLDED: number = 2;
 const FOLD_HALF: number = 3;
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class DeviceTypeService {
 
   // 自动识别：同步执行，不需要权限、不需要 context

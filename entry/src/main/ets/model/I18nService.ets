@@ -1148,7 +1148,16 @@ const EN_MAP: Record<string, string> = {
   "共 {0} 项，通过 {1}，失败 {2}": "Total {0}, passed {1}, failed {2}",
   "全部测试通过（共 {0} 项）": "All tests passed ({0} total)",
   "存在失败测试（共 {0} 项，失败 {1} 项）": "Some tests failed ({0} total, {1} failed)",
-  "测试运行异常": "Test run error"
+  "测试运行异常": "Test run error",
+  "设置保存失败，请重试": "Failed to save settings. Please try again",
+  "同步资料库失败，请重试": "Failed to sync the material library. Please try again",
+  "资料保存失败，请重试": "Failed to save material. Please try again",
+  "目标保存失败，请重试": "Failed to save goal. Please try again",
+  "目标删除失败，请重试": "Failed to delete goal. Please try again",
+  "资料删除失败，请重试": "Failed to delete material. Please try again",
+  "操作失败，请重试": "Operation failed. Please try again",
+  "计划保存失败，请重试": "Failed to save plan. Please try again",
+  "资料库同步失败，笔记已保存": "Material library sync failed; the note was saved"
 };
 
 export function normalizeLanguage(lang: string | undefined): string {
@@ -1195,10 +1204,14 @@ export class I18nService {
     AppStorage.setOrCreate(LANG_STORAGE_KEY, normalizeLanguage(lang));
   }
 
-  static async save(lang: string): Promise<void> {
+  static async save(lang: string): Promise<boolean> {
     const normalized: string = normalizeLanguage(lang);
+    const saved: boolean = await StorageService.putStringChecked(KEY_LANGUAGE, normalized);
+    if (!saved) {
+      return false;
+    }
     I18nService.apply(normalized);
-    await StorageService.putString(KEY_LANGUAGE, normalized);
+    return true;
   }
 
   // 供测试与自检使用：检查动态拼接的键是否存在于英文词典

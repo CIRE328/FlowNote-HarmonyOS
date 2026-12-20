@@ -91,15 +91,17 @@ export class GoalStore {
     }
   }
 
-  static addGoal(goal: StudyGoal): Promise<void> {
+  static addGoal(goal: StudyGoal): Promise<boolean> {
+    let ok: boolean = false;
     return GoalStore.enqueue(async () => {
       const list: StudyGoal[] = await GoalStore.goals();
       list.push(goal);
-      await StorageService.putString(KEY_GOALS, JSON.stringify(list));
-    });
+      ok = await StorageService.putStringChecked(KEY_GOALS, JSON.stringify(list));
+    }).then(() => ok);
   }
 
-  static updateGoal(goal: StudyGoal): Promise<void> {
+  static updateGoal(goal: StudyGoal): Promise<boolean> {
+    let ok: boolean = false;
     return GoalStore.enqueue(async () => {
       const list: StudyGoal[] = await GoalStore.goals();
       const next: StudyGoal[] = [];
@@ -110,11 +112,12 @@ export class GoalStore {
           next.push(g);
         }
       }
-      await StorageService.putString(KEY_GOALS, JSON.stringify(next));
-    });
+      ok = await StorageService.putStringChecked(KEY_GOALS, JSON.stringify(next));
+    }).then(() => ok);
   }
 
-  static removeGoal(id: string): Promise<void> {
+  static removeGoal(id: string): Promise<boolean> {
+    let ok: boolean = false;
     return GoalStore.enqueue(async () => {
       const list: StudyGoal[] = await GoalStore.goals();
       const next: StudyGoal[] = [];
@@ -123,7 +126,8 @@ export class GoalStore {
           next.push(g);
         }
       }
-      await StorageService.putString(KEY_GOALS, JSON.stringify(next));
+      const goalsOk: boolean =
+        await StorageService.putStringChecked(KEY_GOALS, JSON.stringify(next));
       // 同步清理该目标的历史计划，避免留下孤儿计划
       const planList: StudyPlan[] = await GoalStore.plans();
       const nextPlans: StudyPlan[] = [];
@@ -132,8 +136,10 @@ export class GoalStore {
           nextPlans.push(p);
         }
       }
-      await StorageService.putString(KEY_PLANS, JSON.stringify(nextPlans));
-    });
+      const plansOk: boolean =
+        await StorageService.putStringChecked(KEY_PLANS, JSON.stringify(nextPlans));
+      ok = goalsOk && plansOk;
+    }).then(() => ok);
   }
 
   static async plans(): Promise<StudyPlan[]> {
@@ -150,7 +156,8 @@ export class GoalStore {
     }
   }
 
-  static addPlan(plan: StudyPlan): Promise<void> {
+  static addPlan(plan: StudyPlan): Promise<boolean> {
+    let ok: boolean = false;
     return GoalStore.enqueue(async () => {
       const list: StudyPlan[] = await GoalStore.plans();
       const others: StudyPlan[] = [];
@@ -167,8 +174,8 @@ export class GoalStore {
       const kept: StudyPlan[] = same.slice(0, 4);
       const next: StudyPlan[] = others.concat(kept);
       next.push(plan);
-      await StorageService.putString(KEY_PLANS, JSON.stringify(next));
-    });
+      ok = await StorageService.putStringChecked(KEY_PLANS, JSON.stringify(next));
+    }).then(() => ok);
   }
 
   static async latestPlan(goalId: string): Promise<StudyPlan | null> {
@@ -184,10 +191,11 @@ export class GoalStore {
     return found;
   }
 
-  static clearPlans(): Promise<void> {
+  static clearPlans(): Promise<boolean> {
+    let ok: boolean = false;
     return GoalStore.enqueue(async () => {
-      await StorageService.putString(KEY_PLANS, '');
-    });
+      ok = await StorageService.putStringChecked(KEY_PLANS, '');
+    }).then(() => ok);
   }
 }
 

@@ -6,7 +6,7 @@
 import { t } from '../model/I18nService';
 import { TestSuite, TestRunSummary, TestCaseResult } from '../../../test/TestSuite';
 import { Theme } from './Theme';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from './SafeUi';
 
 @Component
 export struct TestPanel {
@@ -30,7 +30,7 @@ export struct TestPanel {
       this.failed = summary.failed;
       this.results = summary.results;
       this.hasRun = true;
-      promptAction.showToast({
+      showToast(this.getUIContext(), {
         message: summary.failed === 0
           ? t('全部测试通过（共 {0} 项）', summary.total.toString())
           : t('存在失败测试（共 {0} 项，失败 {1} 项）', summary.total.toString(), summary.failed.toString()),

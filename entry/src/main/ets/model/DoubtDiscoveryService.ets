@@ -570,7 +570,10 @@ export class DoubtDiscoveryService {
   // 同时把反馈回流到画像维度权重
   static async apply(item: DoubtItem, adopt: boolean,
                      sessions: StudySession[]): Promise<boolean> {
-    await LearnerProfileStore.recordFeedback(item.dimension, adopt);
+    const feedbackOk: boolean = await LearnerProfileStore.recordFeedback(item.dimension, adopt);
+    if (!feedbackOk) {
+      return false;
+    }
     if (!adopt) {
       return true;
     }
@@ -579,9 +582,15 @@ export class DoubtDiscoveryService {
         if (note.id === item.noteId) {
           // 已入库的笔记被采纳为疑点后，需同步移出已确认库，避免"已入库"与"待确认"状态不一致
           if (note.verify === VerifyState.CONFIRMED || note.verify === VerifyState.CORRECTED) {
-            await ConfirmedNoteStore.remove(note.id);
+            const confirmedRemoved: boolean = await ConfirmedNoteStore.remove(note.id);
+            if (!confirmedRemoved) {
+              return false;
+            }
             // 同步移除入库时的资料库镜像，避免资料库仍保留「已入库」内容
-            await MaterialStore.remove(note.id);
+            const materialRemoved: boolean = await MaterialStore.remove(note.id);
+            if (!materialRemoved) {
+              return false;
+            }
           }
           note.verify = VerifyState.DOUBT;
           note.doubtAdopted = true;

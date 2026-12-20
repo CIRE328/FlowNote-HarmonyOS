@@ -4,6 +4,7 @@
 // 【浅色主题】扇区使用品牌色系，背景与文字保持浅色/深色可读对比。
 
 import { t } from '../model/I18nService';
+import { common } from '@kit.AbilityKit';
 import { Theme } from './Theme';
 import { ProfileSlice } from '../model/LearnerProfile';
 
@@ -44,8 +45,8 @@ export struct PieChart {
   // 环形留白与扇区分隔线跟随主题卡片底色，避免深色模式下白底白字
   private ringColor(): string {
     try {
-      const ctx = getContext(this);
-      const argb: number = ctx.resourceManager.getColorSync($r('app.color.card'));
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const argb: number = ctx.resourceManager.getColorSync($r('app.color.card').id);
       const rgb: number = argb & 0xFFFFFF;
       let hex: string = rgb.toString(16);
       while (hex.length < 6) {

@@ -73,7 +73,7 @@ export class ConfirmedNoteStore {
   }
 
   private static async putUnlocked(note: NoteItem, sessionId: string, course: string,
-                                   scene: string, sessionCreatedAt: number): Promise<void> {
+                                   scene: string, sessionCreatedAt: number): Promise<boolean> {
     const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
     const excerpt: string = note.text.length > EXCERPT_MAX
       ? note.text.substring(0, EXCERPT_MAX) : note.text;
@@ -106,19 +106,24 @@ export class ConfirmedNoteStore {
     if (!replaced) {
       next.push(record);
     }
-    await StorageService.putString(KEY_DB, JSON.stringify(next));
-    await ConfirmedNoteStore.bumpVersion();
+    const dbOk: boolean = await StorageService.putStringChecked(KEY_DB, JSON.stringify(next));
+    if (!dbOk) {
+      return false;
+    }
+    return await ConfirmedNoteStore.bumpVersion();
   }
 
   // 由一条已确认/已修正的笔记构造证据记录并入库（同 id 覆盖）
   static put(note: NoteItem, sessionId: string, course: string,
-             scene: string, sessionCreatedAt: number): Promise<void> {
+             scene: string, sessionCreatedAt: number): Promise<boolean> {
+    let ok: boolean = false;
     return ConfirmedNoteStore.enqueue(async () => {
-      await ConfirmedNoteStore.putUnlocked(note, sessionId, course, scene, sessionCreatedAt);
-    });
+      ok = await ConfirmedNoteStore.putUnlocked(note, sessionId, course, scene, sessionCreatedAt);
+    }).then(() => ok);
   }
 
-  static remove(noteId: string): Promise<void> {
+  static remove(noteId: string): Promise<boolean> {
+    let ok: boolean = false;
     return ConfirmedNoteStore.enqueue(async () => {
       const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
       const next: ConfirmedRecord[] = [];
@@ -127,9 +132,13 @@ export class ConfirmedNoteStore {
           next.push(r);
         }
       }
-      await StorageService.putString(KEY_DB, JSON.stringify(next));
-      await ConfirmedNoteStore.bumpVersion();
-    });
+      const dbOk: boolean = await StorageService.putStringChecked(KEY_DB, JSON.stringify(next));
+      if (!dbOk) {
+        ok = false;
+        return;
+      }
+      ok = await ConfirmedNoteStore.bumpVersion();
+    }).then(() => ok);
   }
 
   static clear(): Promise<boolean> {
@@ -143,7 +152,8 @@ export class ConfirmedNoteStore {
   }
 
   // 接力/接续后补齐衍生数据：源端已确认的笔记在目标端补写入已确认记录与资料库
-  static syncFromSessions(sessions: StudySession[]): Promise<void> {
+  static syncFromSessions(sessions: StudySession[]): Promise<boolean> {
+    let allOk: boolean = true;
     return ConfirmedNoteStore.enqueue(async () => {
       const existing: ConfirmedRecord[] = await ConfirmedNoteStore.all();
       const existingIds: string[] = [];
@@ -157,13 +167,17 @@ export class ConfirmedNoteStore {
           if (!inDbState || existingIds.indexOf(note.id) >= 0) {
             continue;
           }
-          await ConfirmedNoteStore.putUnlocked(note, session.id, session.course, session.scene,
-            session.createdAt);
-          await MaterialStore.ensureFromNote(note, session.course, session.scene);
+          const putOk: boolean = await ConfirmedNoteStore.putUnlocked(note, session.id,
+            session.course, session.scene, session.createdAt);
+          const matOk: boolean = await MaterialStore.ensureFromNote(note, session.course,
+            session.scene);
+          if (!putOk || !matOk) {
+            allOk = false;
+          }
           existingIds.push(note.id);
         }
       }
-    });
+    }).then(() => allOk);
   }
 
   // 版本戳：画像快照据此判断是否需要重算（避免每次调用都全量统计，减少上下文开销）
@@ -173,8 +187,8 @@ export class ConfirmedNoteStore {
     return isNaN(n) ? 0 : n;
   }
 
-  private static async bumpVersion(): Promise<void> {
+  private static async bumpVersion(): Promise<boolean> {
     const v: number = await ConfirmedNoteStore.version();
-    await StorageService.putString(KEY_VERSION, (v + 1).toString());
+    return await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
   }
 }

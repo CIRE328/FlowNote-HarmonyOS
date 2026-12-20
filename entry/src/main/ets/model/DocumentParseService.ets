@@ -14,7 +14,7 @@
 import { t } from './I18nService';
 import { pdfService } from '@kit.PDFKit';
 import { image } from '@kit.ImageKit';
-import { zlib, BusinessError } from '@kit.BasicServicesKit';
+import { zlib, BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { AICapabilityService, OcrResult } from './AICapabilityService';
 
@@ -37,6 +37,7 @@ interface SlideFile {
   num: number;
 }
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class DocumentParseService {
 
   // 根据扩展名分发
@@ -299,16 +300,33 @@ export class DocumentParseService {
   }
 
   private static rmdirRecursive(dir: string): void {
-    const entries: string[] = fileIo.listFileSync(dir);
+    let entries: string[] = [];
+    try {
+      entries = fileIo.listFileSync(dir);
+    } catch (error) {
+      const err = error as BusinessError;
+      console.warn(`[FlowNote] rmdirRecursive list failed: ${err.code} ${err.message}`);
+      return;
+    }
     for (const name of entries) {
       const p: string = dir + '/' + name;
-      const stat: fileIo.Stat = fileIo.statSync(p);
-      if (stat.isDirectory()) {
-        DocumentParseService.rmdirRecursive(p);
-      } else {
-        fileIo.unlinkSync(p);
+      try {
+        const stat: fileIo.Stat = fileIo.statSync(p);
+        if (stat.isDirectory()) {
+          DocumentParseService.rmdirRecursive(p);
+        } else {
+          fileIo.unlinkSync(p);
+        }
+      } catch (error) {
+        const err = error as BusinessError;
+        console.warn(`[FlowNote] rmdirRecursive remove failed: ${err.code} ${err.message}`);
       }
     }
-    fileIo.rmdirSync(dir);
+    try {
+      fileIo.rmdirSync(dir);
+    } catch (error) {
+      const err = error as BusinessError;
+      console.warn(`[FlowNote] rmdirRecursive dir failed: ${err.code} ${err.message}`);
+    }
   }
 }

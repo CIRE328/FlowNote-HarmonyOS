@@ -9,7 +9,8 @@ import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from './SafeUi';
+
 
 @Component
 export struct HandwritingBoard {
@@ -65,7 +66,7 @@ export struct HandwritingBoard {
     if (!this.hasInk) {
       return;
     }
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("清除画板"),
       message: t("将清除当前全部手写内容，确定清除吗？"),
       autoCancel: true,
@@ -108,7 +109,7 @@ export struct HandwritingBoard {
       return;
     }
     if (!this.hasInk) {
-      promptAction.showToast({ message: t("还没有书写内容"), duration: 1600 });
+      showToast(this.getUIContext(), { message: t("还没有书写内容"), duration: 1600 });
       return;
     }
     this.saving = true;
@@ -132,7 +133,7 @@ export struct HandwritingBoard {
         bytes.byteOffset, bytes.byteOffset + bytes.byteLength
       );
 
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       path = context.filesDir + '/handwriting_' + Date.now().toString() + '_' +
         Math.floor(Math.random() * 100000).toString() + '.png';
       file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
@@ -146,7 +147,7 @@ export struct HandwritingBoard {
       if (path.length > 0) {
         try { fileIo.unlinkSync(path); } catch (cleanupError) { /* 忽略清理失败 */ }
       }
-      promptAction.showToast({ message: t("保存失败：") + e.message, duration: 2200 });
+      showToast(this.getUIContext(), { message: t("保存失败：") + e.message, duration: 2200 });
     } finally {
       // 无论写入成功与否都关闭文件句柄，避免泄漏
       if (file !== null) {
@@ -245,8 +246,8 @@ export struct HandwritingBoard {
     .padding({
       left: Theme.SP_LG,
       right: Theme.SP_LG,
-      top: px2vp(this.avoidTopPx) + Theme.SP_LG,
-      bottom: px2vp(this.avoidBottomPx) + Theme.SP_LG
+      top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.SP_LG,
+      bottom: this.getUIContext().px2vp(this.avoidBottomPx) + Theme.SP_LG
     })
     .backgroundColor(Theme.BG)
   }

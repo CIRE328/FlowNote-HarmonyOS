@@ -45,8 +45,7 @@ export class GoalPlanService {
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         reason);
-      await GoalPlanService.persist(fallback);
-      return fallback;
+      return await GoalPlanService.persist(fallback);
     }
 
     const result: LLMResult = await CloudLLMService.chat(bundle.messages, config, false, [], cancelKey);
@@ -57,14 +56,12 @@ export class GoalPlanService {
       }
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         result.error);
-      await GoalPlanService.persist(fallback);
-      return fallback;
+      return await GoalPlanService.persist(fallback);
     }
     if (result.content.trim().length === 0) {
       const fallback: PlanResult = await GoalPlanService.localSchedule(goal, sessions, profile,
         t('云端返回内容为空'));
-      await GoalPlanService.persist(fallback);
-      return fallback;
+      return await GoalPlanService.persist(fallback);
     }
 
     const plan: StudyPlan = {
@@ -79,16 +76,30 @@ export class GoalPlanService {
       usedDimensions: bundle.usedDimensions,
       webUsed: false
     };
-    await GoalStore.addPlan(plan);
+    const saved: boolean = await GoalStore.addPlan(plan);
+    if (!saved) {
+      return {
+        ok: false, plan: null, source: t('云端生成'), degraded: false,
+        error: t('计划保存失败，请重试')
+      };
+    }
     return {
       ok: true, plan: plan, source: t('云端生成'), degraded: false, error: ''
     };
   }
 
-  private static async persist(result: PlanResult): Promise<void> {
-    if (result.plan !== null) {
-      await GoalStore.addPlan(result.plan);
+  private static async persist(result: PlanResult): Promise<PlanResult> {
+    if (result.plan === null) {
+      return result;
     }
+    const saved: boolean = await GoalStore.addPlan(result.plan);
+    if (!saved) {
+      return {
+        ok: false, plan: null, source: result.source, degraded: result.degraded,
+        error: t('计划保存失败，请重试')
+      };
+    }
+    return result;
   }
 
   private static describeGoal(goal: StudyGoal): string {

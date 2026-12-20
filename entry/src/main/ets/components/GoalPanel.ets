@@ -14,7 +14,7 @@ import { StudyGoal, StudyPlan, PlanResult, GoalPeriod, GoalStore,
 import { GoalPlanService } from '../model/GoalPlanService';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { CloudLLMService } from '../model/CloudLLMService';
-import { promptAction } from '@kit.ArkUI';
+import { showToast } from './SafeUi';
 
 @Component
 export struct GoalPanel {
@@ -75,12 +75,12 @@ export struct GoalPanel {
       return;
     }
     if (this.goalTitle.trim().length === 0) {
-      promptAction.showToast({ message: t("请填写目标名称"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请填写目标名称"), duration: 1800 });
       return;
     }
     const minutes: number = parseInt(this.goalMinutes, 10);
     if (isNaN(minutes) || minutes < 10 || minutes > 2000) {
-      promptAction.showToast({ message: t("每周期投入分钟数需为 10~2000 的数字"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("每周期投入分钟数需为 10~2000 的数字"), duration: 2200 });
       return;
     }
     this.adding = true;
@@ -96,13 +96,17 @@ export struct GoalPanel {
         createdAt: Date.now(),
         done: false
       };
-      await GoalStore.addGoal(goal);
+      const added: boolean = await GoalStore.addGoal(goal);
+      if (!added) {
+        showToast(this.getUIContext(), { message: t("目标保存失败，请重试"), duration: 1800 });
+        return;
+      }
       this.goalTitle = '';
       this.goalCourse = '';
       this.goalNote = '';
       this.goalShowAdd = false;
       await this.loadGoals();
-      promptAction.showToast({ message: t("目标已保存"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("目标已保存"), duration: 1800 });
     } finally {
       this.adding = false;
     }
@@ -114,12 +118,15 @@ export struct GoalPanel {
       period: goal.period, minutesPerPeriod: goal.minutesPerPeriod,
       note: goal.note, createdAt: goal.createdAt, done: !goal.done
     };
-    await GoalStore.updateGoal(updated);
+    const updatedOk: boolean = await GoalStore.updateGoal(updated);
+    if (!updatedOk) {
+      showToast(this.getUIContext(), { message: t("目标保存失败，请重试"), duration: 1800 });
+    }
     await this.loadGoals();
   }
 
   private confirmRemoveGoal(goal: StudyGoal): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("删除目标"),
       message: t("删除「") + goal.title + t("」将同时移除它的历史计划，确定删除吗？"),
       autoCancel: true,
@@ -137,7 +144,12 @@ export struct GoalPanel {
   }
 
   private async removeGoal(id: string): Promise<void> {
-    await GoalStore.removeGoal(id);
+    const removed: boolean = await GoalStore.removeGoal(id);
+    if (!removed) {
+      showToast(this.getUIContext(), { message: t("目标删除失败，请重试"), duration: 1800 });
+      await this.loadGoals();
+      return;
+    }
     if (this.goalExpandedId === id) {
       this.goalExpandedId = '';
     }
@@ -155,7 +167,7 @@ export struct GoalPanel {
     this.goalResultGoalId = goal.id;
     this.goalExpandedId = goal.id;
     this.goalResult = emptyPlanResult();
-    promptAction.showToast({ message: t("正在结合画像生成计划…"), duration: 1500 });
+    showToast(this.getUIContext(), { message: t("正在结合画像生成计划…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       if (seq !== this.goalSeq) {

@@ -136,21 +136,26 @@ export class MaterialStore {
     }
   }
 
-  private static async addUnlocked(item: MaterialItem): Promise<void> {
+  private static async addUnlocked(item: MaterialItem): Promise<boolean> {
     const list: MaterialItem[] = await MaterialStore.all();
     list.push(item);
-    await StorageService.putString(KEY_ITEMS, JSON.stringify(list));
-    await MaterialStore.bumpVersion();
+    const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(list));
+    if (!itemsOk) {
+      return false;
+    }
+    return await MaterialStore.bumpVersion();
   }
 
-  static add(item: MaterialItem): Promise<void> {
+  static add(item: MaterialItem): Promise<boolean> {
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
-      await MaterialStore.addUnlocked(item);
-    });
+      ok = await MaterialStore.addUnlocked(item);
+    }).then(() => ok);
   }
 
   // 笔记确认入库/修正时，确保资料库中存在对应条目；已存在则同步最新正文
-  static ensureFromNote(note: NoteItem, course: string, scene: string): Promise<void> {
+  static ensureFromNote(note: NoteItem, course: string, scene: string): Promise<boolean> {
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
       const list: MaterialItem[] = await MaterialStore.all();
       for (let i = 0; i < list.length; i++) {
@@ -170,14 +175,17 @@ export class MaterialStore {
               mediaUri: m.mediaUri,
               createdAt: m.createdAt
             };
-            await StorageService.putString(KEY_ITEMS, JSON.stringify(list));
-            await MaterialStore.bumpVersion();
+            const itemsOk: boolean =
+              await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(list));
+            ok = itemsOk && await MaterialStore.bumpVersion();
+          } else {
+            ok = true;
           }
           return;
         }
       }
       const hasImage: boolean = note.mediaType === MediaType.IMAGE && note.mediaUri.length > 0;
-      await MaterialStore.addUnlocked({
+      ok = await MaterialStore.addUnlocked({
         id: note.id,
         title: note.sourceLabel() + ' · ' + note.timeText(),
         content: note.text,
@@ -190,7 +198,7 @@ export class MaterialStore {
         mediaUri: hasImage ? note.mediaUri : '',
         createdAt: Date.now()
       });
-    });
+    }).then(() => ok);
   }
 
   private static originForNoteSource(source: NoteSource): string {
@@ -210,7 +218,8 @@ export class MaterialStore {
   }
 
   // 用户修改标题/分类/课程/场景/语言后保存（需求 2「允许用户修改」）
-  static update(item: MaterialItem): Promise<void> {
+  static update(item: MaterialItem): Promise<boolean> {
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
       const list: MaterialItem[] = await MaterialStore.all();
       const next: MaterialItem[] = [];
@@ -221,14 +230,15 @@ export class MaterialStore {
           next.push(m);
         }
       }
-      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
-      await MaterialStore.bumpVersion();
-    });
+      const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(next));
+      ok = itemsOk && await MaterialStore.bumpVersion();
+    }).then(() => ok);
   }
 
   // 批量写回分类结果：把每个分类下的 itemIds 对应资料的 category 更新
   // 未出现在任何分类中的资料视为「未分类」，清空旧分类，保证「移出分类」真正生效
-  static applyCategories(categories: MaterialCategory[]): Promise<void> {
+  static applyCategories(categories: MaterialCategory[]): Promise<boolean> {
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
       const list: MaterialItem[] = await MaterialStore.all();
       const next: MaterialItem[] = [];
@@ -255,10 +265,11 @@ export class MaterialStore {
           createdAt: m.createdAt
         });
       }
-      await StorageService.putString(KEY_ITEMS, JSON.stringify(next));
-      await StorageService.putString(KEY_CATEGORIES, JSON.stringify(categories));
-      await MaterialStore.bumpVersion();
-    });
+      const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(next));
+      const catsOk: boolean =
+        await StorageService.putStringChecked(KEY_CATEGORIES, JSON.stringify(categories));
+      ok = itemsOk && catsOk && await MaterialStore.bumpVersion();
+    }).then(() => ok);
   }
 
   static async categories(): Promise<MaterialCategory[]> {
@@ -273,8 +284,8 @@ export class MaterialStore {
     }
   }
 
-  static remove(id: string): Promise<void> {
-    return MaterialStore.removeMany([id]).then(() => {});
+  static remove(id: string): Promise<boolean> {
+    return MaterialStore.removeMany([id]);
   }
 
   // 批量删除资料，并同步清理已保存分类中的失效 itemId；所有写操作都检查落盘结果
@@ -323,12 +334,13 @@ export class MaterialStore {
     }).then(() => ok);
   }
 
-  static clear(): Promise<void> {
+  static clear(): Promise<boolean> {
+    let ok: boolean = false;
     return MaterialStore.enqueue(async () => {
-      await StorageService.putString(KEY_ITEMS, '');
-      await StorageService.putString(KEY_CATEGORIES, '');
-      await MaterialStore.bumpVersion();
-    });
+      const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, '');
+      const catsOk: boolean = await StorageService.putStringChecked(KEY_CATEGORIES, '');
+      ok = itemsOk && catsOk && await MaterialStore.bumpVersion();
+    }).then(() => ok);
   }
 
   // 按场景/语言统计，供画像引擎使用
@@ -389,9 +401,9 @@ export class MaterialStore {
     return isNaN(n) ? 0 : n;
   }
 
-  private static async bumpVersion(): Promise<void> {
+  private static async bumpVersion(): Promise<boolean> {
     const v: number = await MaterialStore.version();
-    await StorageService.putString(KEY_VERSION, (v + 1).toString());
+    return await StorageService.putStringChecked(KEY_VERSION, (v + 1).toString());
   }
 }
 

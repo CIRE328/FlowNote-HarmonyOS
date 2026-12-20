@@ -13,7 +13,7 @@
 import { t } from './I18nService';
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 import { OfflineAudioTranscriber, OfflineTranscribeOptions,
          OfflineTranscribeResult } from './AICapabilityService';
 
@@ -29,6 +29,7 @@ export interface MediaMetadataResult {
   message: string;
 }
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class MediaImportService {
 
   static async extractMetadata(sandboxPath: string): Promise<MediaMetadataResult> {

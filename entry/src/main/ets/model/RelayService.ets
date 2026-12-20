@@ -360,8 +360,8 @@ export class RelayService {
   }
 
   // 源端：持久化接力包（保留完整 sessionsJson，供本机接收 / 断点恢复 / 分布式同步取用）
-  static async savePackage(pkg: RelayPackage): Promise<void> {
-    await StorageService.putString(KEY_RELAY_PACKAGE, RelayService.toJson(pkg));
+  static async savePackage(pkg: RelayPackage): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_RELAY_PACKAGE, RelayService.toJson(pkg));
   }
 
   // 读取接力包；不存在、格式不合法或已过期（超过 7 天）均返回 null
@@ -551,7 +551,10 @@ export class RelayService {
       if (logs.length > 20) {
         logs = logs.slice(0, 20);
       }
-      await StorageService.putString(KEY_RELAY_LOG, JSON.stringify(logs));
+      const saved: boolean = await StorageService.putStringChecked(KEY_RELAY_LOG, JSON.stringify(logs));
+      if (!saved) {
+        console.warn('[FlowNote] relay log write failed');
+      }
     } catch (err) {
       console.warn('[FlowNote] relay log write failed');
     }

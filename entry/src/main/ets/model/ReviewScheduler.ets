@@ -47,12 +47,12 @@ export class ReviewScheduler {
     }
   }
 
-  static async saveAll(map: Record<string, ReviewSchedule>): Promise<void> {
-    await StorageService.putString(KEY_SCHEDULE, JSON.stringify(map));
+  static async saveAll(map: Record<string, ReviewSchedule>): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_SCHEDULE, JSON.stringify(map));
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_SCHEDULE, '');
+  static async clear(): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_SCHEDULE, '');
   }
 
   // 根据本次反馈（quality<3 为「需巩固」，>=3 为「已掌握」）计算新的排程

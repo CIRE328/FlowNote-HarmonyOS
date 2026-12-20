@@ -19,7 +19,7 @@
 
 import { t } from './I18nService';
 import { textProcessing, EntityType } from '@kit.NaturalLanguageKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
 // 单条文本的分析结果
 export interface NlpAnalysis {
@@ -59,6 +59,7 @@ const STOP_WORDS: string[] = [
   'such', 'there', 'here', 'more', 'most', 'some', 'any', 'all', 'one', 'two', 'each', 'other'
 ];
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class NlpService {
   // 初始化只做一次；失败后不再反复重试，避免每次点击都等超时
   private static inited: boolean = false;

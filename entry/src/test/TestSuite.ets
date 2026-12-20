@@ -25,6 +25,11 @@ import { DoubtDiscoveryService } from '../main/ets/model/DoubtDiscoveryService';
 import { LLMConfigService } from '../main/ets/model/LLMConfigService';
 import { NlpService } from '../main/ets/model/NlpService';
 import { DataResetService } from '../main/ets/model/DataResetService';
+import { ConfirmedNoteStore } from '../main/ets/model/ConfirmedNoteStore';
+import { MaterialStore } from '../main/ets/model/MaterialStore';
+import { GoalStore } from '../main/ets/model/GoalStore';
+import { ReviewScheduler, ReviewSchedule } from '../main/ets/model/ReviewScheduler';
+import { WebSearchService } from '../main/ets/model/WebSearchService';
 
 export interface TestCaseResult {
   name: string;
@@ -811,6 +816,39 @@ async function testStorageFailureHonesty(): Promise<string> {
   const clearedOk: boolean = await DataResetService.clearLearningData();
   if (clearedOk) {
     errors.push('存储未就绪时 clearLearningData 不应返回成功');
+  }
+  // 第 7 项回归：关键业务写操作在未落盘时必须如实返回 false
+  const testNote = new NoteItem('t-fail', '写入失败测试', NoteSource.AUDIO, '录音', 0, 0.9);
+  if (await ConfirmedNoteStore.put(testNote, 's', '课程', 'in_class', 0)) {
+    errors.push('ConfirmedNoteStore.put 写入失败时不应返回成功');
+  }
+  if (await ConfirmedNoteStore.remove('t-fail')) {
+    errors.push('ConfirmedNoteStore.remove 写入失败时不应返回成功');
+  }
+  if (await MaterialStore.remove('t-fail') || await MaterialStore.clear() ||
+    await MaterialStore.applyCategories([])) {
+    errors.push('MaterialStore 写入失败时不应返回成功');
+  }
+  if (await GoalStore.removeGoal('missing-goal') || await GoalStore.clearPlans()) {
+    errors.push('GoalStore 写入失败时不应返回成功');
+  }
+  const emptySchedules: Record<string, ReviewSchedule> = {};
+  if (await ReviewScheduler.saveAll(emptySchedules) || await ReviewScheduler.clear()) {
+    errors.push('ReviewScheduler 写入失败时不应返回成功');
+  }
+  if (await LearnerProfileStore.recordFeedback('vark', true) ||
+    await LearnerProfileStore.saveOverrideWithVersion('visual') ||
+    await LearnerProfileStore.reset()) {
+    errors.push('LearnerProfileStore 写入失败时不应返回成功');
+  }
+  if (await I18nService.save(LANG_ZH)) {
+    errors.push('I18nService.save 写入失败时不应返回成功');
+  }
+  if (await LLMConfigService.clear() || await WebSearchService.clear()) {
+    errors.push('配置清除写入失败时不应返回成功');
+  }
+  if (await RelayService.savePackage(new RelayPackage())) {
+    errors.push('RelayService.savePackage 写入失败时不应返回成功');
   }
   return joinErrors(errors);
 }

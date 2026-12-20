@@ -17,10 +17,11 @@ import { t } from './I18nService';
 import { camera } from '@kit.CameraKit';
 import { image } from '@kit.ImageKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { media } from '@kit.MediaKit';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { display } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
 // 采集结果
 export interface CaptureResult {
@@ -112,7 +113,6 @@ export class DeviceService {
     let cameraInput: camera.CameraInput | null = null;
     let previewOutput: camera.PreviewOutput | null = null;
     let photoOutput: camera.PhotoOutput | null = null;
-    let receiver: image.ImageReceiver | null = null;
     let session: camera.PhotoSession | null = null;
     try {
       const cameraManager: camera.CameraManager = camera.getCameraManager(context);
@@ -136,10 +136,7 @@ export class DeviceService {
       previewOutput = cameraManager.createPreviewOutput(previewProfile, surfaceId);
 
       if (photoProfile !== null) {
-        const size: image.Size = { width: photoProfile.size.width, height: photoProfile.size.height };
-        receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
-        const photoSurfaceId: string = await receiver.getReceivingSurfaceId();
-        photoOutput = cameraManager.createPhotoOutput(photoProfile, photoSurfaceId);
+        photoOutput = cameraManager.createPhotoOutput(photoProfile);
       }
 
       session = cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
@@ -168,7 +165,7 @@ export class DeviceService {
         cameraInput: cameraInput,
         previewOutput: previewOutput,
         photoOutput: photoOutput,
-        receiver: receiver,
+        receiver: null,
         session: session
       };
       return { success: true, message: '' };
@@ -176,9 +173,6 @@ export class DeviceService {
       const err = error as BusinessError;
       console.error(`[FlowNote] startCameraPreview failed: ${err.code} ${err.message}`);
       // 失败时释放已创建的局部资源
-      if (receiver !== null) {
-        try { receiver.off('imageArrival'); } catch (e) { /* 忽略释放异常 */ }
-      }
       if (session !== null) {
         try { await session.stop(); } catch (e) { /* 忽略释放异常 */ }
         try { await session.release(); } catch (e) { /* 忽略释放异常 */ }
@@ -192,9 +186,6 @@ export class DeviceService {
       if (cameraInput !== null) {
         try { await cameraInput.close(); } catch (e) { /* 忽略释放异常 */ }
       }
-      if (receiver !== null) {
-        try { await receiver.release(); } catch (e) { /* 忽略释放异常 */ }
-      }
       return { success: false, message: t("打开相机失败：") + err.message };
     }
   }
@@ -205,9 +196,9 @@ export class DeviceService {
     if (state === null) {
       return { success: false, uri: '', mediaType: 'image', message: t("相机预览未就绪") };
     }
-    if (state.photoOutput !== null && state.receiver !== null) {
+    if (state.photoOutput !== null) {
       const jpeg: ArrayBuffer | null =
-        await DeviceService.waitPhotoJpeg(state.receiver, state.photoOutput);
+        await DeviceService.waitPhotoJpeg(state.photoOutput);
       if (jpeg === null || jpeg.byteLength === 0) {
         return { success: false, uri: '', mediaType: 'image', message: t("拍照失败：未获取到照片数据") };
       }
@@ -296,20 +287,17 @@ export class DeviceService {
       let jpeg: ArrayBuffer | null = null;
 
       if (photoProfile !== null) {
-        // 标准拍照路径（真机）：ImageReceiver 直接接收 JPEG 数据
-        const size: image.Size = { width: photoProfile.size.width, height: photoProfile.size.height };
-        receiver = image.createImageReceiver(size, image.ImageFormat.JPEG, 8);
-        const surfaceId: string = await receiver.getReceivingSurfaceId();
+        // 标准拍照路径（真机）：通过 photoAvailable 回调获取完整画质照片
         cameraInput = cameraManager.createCameraInput(device);
         await cameraInput.open();
-        photoOutput = cameraManager.createPhotoOutput(photoProfile, surfaceId);
+        photoOutput = cameraManager.createPhotoOutput(photoProfile);
         session = cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
         session.beginConfig();
         session.addInput(cameraInput);
         session.addOutput(photoOutput);
         await session.commitConfig();
         await session.start();
-        jpeg = await DeviceService.waitPhotoJpeg(receiver, photoOutput);
+        jpeg = await DeviceService.waitPhotoJpeg(photoOutput);
       } else {
         // 降级路径（模拟器虚拟相机）：无 JPEG 拍照规格时，从预览流抓取一帧并转成 JPEG
         const previewProfile: camera.Profile | null =
@@ -423,9 +411,8 @@ export class DeviceService {
     return best;
   }
 
-  // 触发拍照并等待 ImageReceiver 返回 JPEG 字节（超时返回 null）
-  private static waitPhotoJpeg(receiver: image.ImageReceiver,
-    photoOutput: camera.PhotoOutput): Promise<ArrayBuffer | null> {
+  // 触发拍照并通过 photoAvailable 回调获取 JPEG 字节（超时返回 null）
+  private static waitPhotoJpeg(photoOutput: camera.PhotoOutput): Promise<ArrayBuffer | null> {
     return new Promise<ArrayBuffer | null>((resolve: (value: ArrayBuffer | null) => void) => {
       let settled: boolean = false;
       let timer: number = -1;
@@ -442,19 +429,18 @@ export class DeviceService {
       timer = setTimeout(() => {
         finish(null);
       }, 10000);
-      receiver.on('imageArrival', () => {
-        receiver.readNextImage().then(async (img: image.Image) => {
-          try {
-            const component: image.Component =
-              await img.getComponent(image.ComponentType.JPEG);
-            // 复制一份字节，避免 Image 释放后缓冲区失效
-            finish(component.byteBuffer.slice(0));
-          } catch (e) {
-            finish(null);
-          } finally {
-            try { await img.release(); } catch (e) { /* 忽略释放异常 */ }
-          }
-        }).catch(() => {
+      photoOutput.on('photoAvailable', (err: BusinessError, photo: camera.Photo) => {
+        if (err) {
+          finish(null);
+          return;
+        }
+        photo.main.getComponent(image.ComponentType.JPEG).then(async (component: image.Component) => {
+          // 复制一份字节，避免 Image 释放后缓冲区失效
+          const bytes: ArrayBuffer = component.byteBuffer.slice(0);
+          try { await photo.release(); } catch (e) { /* 忽略释放异常 */ }
+          finish(bytes);
+        }).catch(async () => {
+          try { await photo.release(); } catch (e) { /* 忽略释放异常 */ }
           finish(null);
         });
       });
@@ -557,7 +543,11 @@ export class DeviceService {
       }
       packer = image.createImagePacker();
       const packOption: image.PackingOption = { format: 'image/jpeg', quality: 90 };
-      return await packer.packing(pixelMap, packOption);
+      return await packer.packToData(pixelMap, packOption);
+    } catch (error) {
+      const err = error as BusinessError;
+      console.warn(`[FlowNote] frameToJpeg failed: ${err.code} ${err.message}`);
+      return null;
     } finally {
       if (packer !== null) {
         try { await packer.release(); } catch (e) { /* 忽略释放异常 */ }
@@ -573,7 +563,7 @@ export class DeviceService {
   // ------------------------------------------------------------------
   static async pickFromGallery(context: common.Context): Promise<CaptureResult> {
     try {
-      const photoPicker = new picker.PhotoViewPicker();
+      const photoPicker = new photoAccessHelper.PhotoViewPicker();
       const result = await photoPicker.select();
       if (result.photoUris.length > 0) {
         return { success: true, uri: result.photoUris[0], mediaType: 'image', message: t("选图成功") };
@@ -605,6 +595,7 @@ export class DeviceService {
   // 能力 4：录音到应用沙箱（AVRecorder，输出到 fd://）
   // 返回一个"录音句柄"，调用方持有多久后调用 stopRecording 完成。
   // ------------------------------------------------------------------
+  @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP, SuppressWarningsType.PERMISSION] })
   static async startRecording(context: common.Context): Promise<RecorderHandle | null> {
     const granted = await DeviceService.ensureMicPermission(context);
     if (!granted) {
@@ -760,13 +751,20 @@ export class DeviceService {
     }
     const dest: string = context.filesDir + '/import_' + Date.now().toString() + '_' +
       Math.floor(Math.random() * 100000).toString() + ext;
-    const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     try {
-      fileIo.copyFileSync(srcFile.fd, dest);
-    } finally {
-      fileIo.closeSync(srcFile);
+      const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      try {
+        fileIo.copyFileSync(srcFile.fd, dest);
+      } finally {
+        fileIo.closeSync(srcFile);
+      }
+      return dest;
+    } catch (error) {
+      const err = error as Error;
+      const be = error as BusinessError;
+      console.warn(`[FlowNote] copyUriToSandbox failed: ${be.code} ${be.message}`);
+      throw err;
     }
-    return dest;
   }
 
   // 删除沙箱内导入的临时文件（解析失败或记录被清理时调用）

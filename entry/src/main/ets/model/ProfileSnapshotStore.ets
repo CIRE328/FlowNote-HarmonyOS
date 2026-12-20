@@ -72,9 +72,17 @@ export class ProfileSnapshotStore {
     // 记录构建前的签名；若构建期间数据又变化，则不写入当前签名，让下次读取时重新计算
     const before: string = await ProfileSnapshotStore.currentSignature();
     const profile: LearnerProfile = await ProfileEngine.build(sessions);
-    await StorageService.putString(KEY_SNAPSHOT, JSON.stringify(profile));
+    const snapshotOk: boolean =
+      await StorageService.putStringChecked(KEY_SNAPSHOT, JSON.stringify(profile));
+    if (!snapshotOk) {
+      console.warn('[FlowNote] profile snapshot save failed');
+    }
     const after: string = await ProfileSnapshotStore.currentSignature();
-    await StorageService.putString(KEY_SIGNATURE, before === after ? after : '');
+    const signatureOk: boolean = await StorageService.putStringChecked(KEY_SIGNATURE,
+      before === after ? after : '');
+    if (!signatureOk) {
+      console.warn('[FlowNote] profile signature save failed');
+    }
     return profile;
   }
 

@@ -24,7 +24,7 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { image } from '@kit.ImageKit';
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
 export interface OcrResult {
   success: boolean;
@@ -32,6 +32,7 @@ export interface OcrResult {
   message: string;
 }
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class AICapabilityService {
   private static ocrReady: boolean = false;
   private static ocrAvailable: boolean = true;
@@ -195,6 +196,7 @@ const OFFLINE_SLICE_BYTES: number = OFFLINE_SLICE_SECONDS * OFFLINE_SAMPLE_RATE 
 const WRITE_CHUNK_BYTES: number = 1280;
 const WRITE_INTERVAL_MS: number = 40;
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class OfflineAudioTranscriber {
 
   // 读取文件字节
@@ -558,6 +560,7 @@ export class OfflineAudioTranscriber {
 const ASR_ROTATE_MS: number = 55 * 1000;
 const ASR_COMPLETE_TIMEOUT_MS: number = 4000;
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class SpeechSession {
   private engine: speechRecognizer.SpeechRecognitionEngine | null = null;
   private sessionId: string = '';
@@ -851,6 +854,7 @@ interface ChunkOutcome {
   message: string;
 }
 
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class TtsReader {
   private engine: textToSpeech.TextToSpeechEngine | null = null;
   private stateListener: ((state: string, message: string) => void) | null = null;
@@ -1172,6 +1176,7 @@ export class TtsReader {
 
 // 本地音频文件播放器：用于播放笔记附带的音频文件（如导入的讲座录音）
 // 状态回调：completed 播放完成 / error 播放失败 / stopped 被停止
+@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class AudioFilePlayer {
   private player: media.AVPlayer | null = null;
   private file: fileIo.File | null = null;

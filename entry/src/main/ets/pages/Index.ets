@@ -19,6 +19,7 @@ import { ProfilePage } from './ProfilePage';
 import { LibraryPage } from './LibraryPage';
 import { curves, SymbolGlyphModifier } from '@kit.ArkUI';
 import { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
+import { SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
 const PAGE_TITLES: string[] = [
   t("学习采集"), t("结构化笔记"), t("跨设备接力"), t("复习闭环"), t("学习者画像"), t("资料与目标")
@@ -121,17 +122,18 @@ struct Index {
 
   // 菜单按钮展开 / 收起：三横线弹簧形变为「×」
   private toggleMenu(): void {
-    animateTo({ duration: 280, curve: curves.springMotion(0.42, 0.85) }, () => {
+    this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.42, 0.85) }, () => {
       this.menuOpen = !this.menuOpen;
     });
   }
 
   private closeMenu(): void {
-    animateTo({ duration: 240, curve: curves.springMotion(0.42, 0.85) }, () => {
+    this.getUIContext().animateTo({ duration: 240, curve: curves.springMotion(0.42, 0.85) }, () => {
       this.menuOpen = false;
     });
   }
 
+  @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       HdsTabs({ barPosition: BarPosition.End, index: this.currentTab }) {
@@ -242,8 +244,8 @@ struct Index {
       .padding({ left: Theme.SP_LG, right: Theme.SP_LG, top: 8 })
     }
     .width('100%')
-    .height(px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE)
-    .padding({ top: px2vp(this.avoidTopPx) })
+    .height(this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE)
+    .padding({ top: this.getUIContext().px2vp(this.avoidTopPx) })
     .backgroundColor(Color.Transparent)
   }
 

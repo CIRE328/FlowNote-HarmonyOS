@@ -84,15 +84,16 @@ export class WebSearchService {
     if (!saved) {
       // 端点保存失败时回滚密钥与旧端点，避免半保存状态
       await SecretStore.put(SECRET_ALIAS_SEARCH_KEY, previousKey);
-      await StorageService.putString(KEY_ENDPOINT, previousEndpoint);
+      await StorageService.putStringChecked(KEY_ENDPOINT, previousEndpoint);
       return false;
     }
     return true;
   }
 
-  static async clear(): Promise<void> {
-    await StorageService.putString(KEY_ENDPOINT, '');
+  static async clear(): Promise<boolean> {
+    const endpointCleared: boolean = await StorageService.putStringChecked(KEY_ENDPOINT, '');
     await SecretStore.remove(SECRET_ALIAS_SEARCH_KEY);
+    return endpointCleared;
   }
 
   // 把命中结果拼成给大模型看的「公开资料摘录」，并明确标注来源

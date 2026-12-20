@@ -107,7 +107,9 @@ export default class EntryAbility extends UIAbility {
         if (active == null || active.length === 0 || !RelayService.hasSession(merged, active)) {
           AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, merged.length > 0 ? merged[0].id : '');
         }
-        await StorageService.saveSessions(merged);
+        if (!(await StorageService.saveSessionsChecked(merged))) {
+          hilog.warn(DOMAIN, TAG, 'persist continued sessions failed');
+        }
         await ConfirmedNoteStore.syncFromSessions(merged);
         await this.backfillConfirmedMaterials(merged);
         this.dataInitialized = true;
@@ -123,7 +125,9 @@ export default class EntryAbility extends UIAbility {
       if (active == null || active.length === 0 || !RelayService.hasSession(merged, active)) {
         AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, merged[0].id);
       }
-      await StorageService.saveSessions(merged);
+      if (!(await StorageService.saveSessionsChecked(merged))) {
+        hilog.warn(DOMAIN, TAG, 'persist startup sessions failed');
+      }
       await this.backfillConfirmedMaterials(merged);
     }
     this.dataInitialized = true;
@@ -481,7 +485,10 @@ export default class EntryAbility extends UIAbility {
   // 热启动接续：持久化并补齐衍生数据后，再补写资料库
   private async persistHotRestored(merged: StudySession[]): Promise<void> {
     try {
-      await StorageService.saveSessions(merged);
+      if (!(await StorageService.saveSessionsChecked(merged))) {
+        hilog.warn(DOMAIN, TAG, 'persistHotRestored save failed');
+        return;
+      }
       await ConfirmedNoteStore.syncFromSessions(merged);
       await this.backfillConfirmedMaterials(merged);
     } catch (error) {
@@ -500,7 +507,10 @@ export default class EntryAbility extends UIAbility {
       const existing: StudySession[] = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS) ?? [];
       const merged: StudySession[] = RelayService.mergeSessions(existing, remote, currentLabel);
       AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
-      await StorageService.saveSessions(merged);
+      if (!(await StorageService.saveSessionsChecked(merged))) {
+        AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, t('同步数据保存失败，重启后可能丢失'));
+        return;
+      }
       if (RelayService.hasSession(merged, targetSessionId)) {
         AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, targetSessionId);
       } else if (RelayService.hasSession(merged, remote[0].id)) {
@@ -552,6 +562,8 @@ export default class EntryAbility extends UIAbility {
   private applySystemBarColors(mainWindow: window.Window, colorMode?: ConfigurationConstant.ColorMode): void {
     const dark: boolean = this.isDarkMode(colorMode);
     try {
+      // @SuppressWarnings syscap
+      // setWindowSystemBarProperties 在 2in1 上不可用；已由 try/catch + catch 日志兜底，不影响其他设备
       mainWindow.setWindowSystemBarProperties({
         // 顶栏与底部 Tab 同色（浅色为白底、深色为深底），状态栏图标随模式反色
         statusBarContentColor: dark ? '#FFFFFF' : '#000000',

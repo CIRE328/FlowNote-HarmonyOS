@@ -13,8 +13,9 @@ import { StorageService } from '../model/StorageService';
 import { NotificationService } from '../model/NotificationService';
 import { ReviewScheduler, ReviewSchedule } from '../model/ReviewScheduler';
 import { Theme } from '../components/Theme';
-import { promptAction } from '@kit.ArkUI';
+
 import { common } from '@kit.AbilityKit';
+import { showToast } from '../components/SafeUi';
 
 @Component
 export struct ReviewPage {
@@ -127,12 +128,12 @@ export struct ReviewPage {
 
   // 把今日到期待复习数写入 Preferences，供桌面卡片展示
   private async syncWidgetCount(): Promise<void> {
-    await StorageService.putString('widget_pending_count', this.dueCount().toString());
+    await StorageService.putStringChecked('widget_pending_count', this.dueCount().toString());
   }
 
   // 保存掌握度（掌握度回流：下次生成卡片时恢复）
   // 在已有记录基础上增量合并，只更新本次卡片，避免覆盖其他会话/已删除会话仍需要的记录
-  private async persistMastery(masters: Record<string, number>): Promise<void> {
+  private async persistMastery(masters: Record<string, number>): Promise<boolean> {
     const json: string = await StorageService.getString('review_mastery', '{}');
     let map: Record<string, number> = {};
     try {
@@ -155,7 +156,7 @@ export struct ReviewPage {
         next[key] = masters[key];
       }
     }
-    await StorageService.putString('review_mastery', JSON.stringify(next));
+    return await StorageService.putStringChecked('review_mastery', JSON.stringify(next));
   }
 
   private scheduleOf(card: ReviewCard): ReviewSchedule | null {
@@ -234,11 +235,14 @@ export struct ReviewPage {
       }
       const scheduleSnapshot: Record<string, ReviewSchedule> = nextMap;
       await this.enqueueSave(async () => {
-        await this.persistMastery(masterySnapshot);
-        await ReviewScheduler.saveAll(scheduleSnapshot);
+        const masteryOk: boolean = await this.persistMastery(masterySnapshot);
+        const scheduleOk: boolean = await ReviewScheduler.saveAll(scheduleSnapshot);
+        if (!masteryOk || !scheduleOk) {
+          throw new Error('save review state failed');
+        }
       });
       await this.syncWidgetCount();
-      promptAction.showToast({
+      showToast(this.getUIContext(), {
         message: level >= 3
           ? t("已掌握 · 排程：下次复习 ") + ReviewScheduler.dueText(next.dueAt, now)
           : t("需巩固 · 排程：") + ReviewScheduler.dueText(next.dueAt, now) + t("再复习"),
@@ -250,7 +254,7 @@ export struct ReviewPage {
       card.reviewCount = prevReviewCount;
       this.schedules = prevSchedules;
       this.cards = [...this.cards];
-      promptAction.showToast({ message: t("掌握度保存失败，请重试"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("掌握度保存失败，请重试"), duration: 2200 });
     } finally {
       const idx: number = this.masteryBusyIds.indexOf(card.id);
       if (idx >= 0) {
@@ -265,35 +269,51 @@ export struct ReviewPage {
     }
   }
 
+  // 开关状态需要先确认落盘成功，再提示开启/关闭结果
+  private async setPushEnabled(isOn: boolean): Promise<void> {
+    this.pushEnabled = isOn;
+    const saved: boolean =
+      await StorageService.putStringChecked('review_push_enabled', isOn ? 'true' : 'false');
+    if (!saved) {
+      this.pushEnabled = !isOn;
+      showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
+      return;
+    }
+    showToast(this.getUIContext(), {
+      message: isOn ? t("已开启复习提醒") : t("已关闭复习提醒"),
+      duration: 1600
+    });
+  }
+
   // 发送一次复习提醒（系统通知）；关闭开关后不再发送
   private async sendReminder(): Promise<void> {
     if (this.reminderBusy) {
       return;
     }
     if (!this.pushEnabled) {
-      promptAction.showToast({ message: t("复习提醒已关闭，请先开启开关"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("复习提醒已关闭，请先开启开关"), duration: 2000 });
       return;
     }
     this.reminderBusy = true;
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const granted = await NotificationService.ensureEnabled(context);
       if (!granted) {
-        promptAction.showToast({ message: t("未获得通知权限"), duration: 2000 });
+        showToast(this.getUIContext(), { message: t("未获得通知权限"), duration: 2000 });
         return;
       }
       const pending: number = this.dueCount();
       if (pending <= 0) {
-        promptAction.showToast({ message: t("当前没有到期需复习的内容"), duration: 1800 });
+        showToast(this.getUIContext(), { message: t("当前没有到期需复习的内容"), duration: 1800 });
         return;
       }
       const sent = await NotificationService.publishReviewReminder(pending);
-      promptAction.showToast({
+      showToast(this.getUIContext(), {
         message: sent ? t("已发送复习提醒（") + pending + t(" 张待巩固）") : t("通知发送失败"),
         duration: 2000
       });
     } catch (error) {
-      promptAction.showToast({ message: t("发送复习提醒失败，请重试"), duration: 2000 });
+      showToast(this.getUIContext(), { message: t("发送复习提醒失败，请重试"), duration: 2000 });
     } finally {
       this.reminderBusy = false;
     }
@@ -353,12 +373,7 @@ export struct ReviewPage {
             .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.pushEnabled })
               .onChange((isOn: boolean) => {
-                this.pushEnabled = isOn;
-                StorageService.putString('review_push_enabled', isOn ? 'true' : 'false');
-                promptAction.showToast({
-                  message: isOn ? t("已开启复习提醒") : t("已关闭复习提醒"),
-                  duration: 1600
-                });
+                this.setPushEnabled(isOn);
               })
           }
           .width('100%')
@@ -408,7 +423,7 @@ export struct ReviewPage {
           .onClick(() => {
             this.generateCards();
             this.loadState();
-            promptAction.showToast({ message: t("已根据最新核对结果重新生成"), duration: 2000 });
+            showToast(this.getUIContext(), { message: t("已根据最新核对结果重新生成"), duration: 2000 });
           })
         }
         .width('100%')
@@ -476,7 +491,7 @@ export struct ReviewPage {
       .width('100%')
       .padding({
         left: Theme.SP_LG, right: Theme.SP_LG,
-        top: px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
+        top: this.getUIContext().px2vp(this.avoidTopPx) + Theme.HEADER_HEIGHT + Theme.HEADER_FADE + Theme.SP_MD,
         bottom: Theme.TAB_BAR_HEIGHT + Theme.TAB_BAR_MARGIN + Theme.SP_MD
       })
     }

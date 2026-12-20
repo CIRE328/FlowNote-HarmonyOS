@@ -108,7 +108,7 @@ FlowNote/
 | 功能 | 实现方式 | 权限 | 产出 |
 |------|----------|------|------|
 | 拍照识别 | 先进入取景预览面板（`XComponent` 实时预览 +「确定拍照 / 取消」）；Camera Kit 底层接口（真机 `PhotoOutput` 标准 JPEG 拍照，模拟器无 JPEG 规格时降级抓取预览帧）；预览按 `display.rotation` 调用 `getPreviewRotation` / `setPreviewRotation` 并监听屏幕变化，拍照按设备重力与镜头安装角度调用 `getPhotoRotation()` 写入旋转角度，适配平板与折叠屏展开态；再经端侧 OCR 识别 | `ohos.permission.CAMERA`，动态申请 | 照片 + 文字笔记 |
-| 相册选图识别 | `PhotoViewPicker.select()` → 拷贝到应用沙箱 → 端侧 OCR（避免临时授权过期后图片失效）；复制失败直接提示重试并中止，不回退为临时授权 URI | 无需相册权限 | 同上 |
+| 相册选图识别 | `photoAccessHelper.PhotoViewPicker.select()` → 拷贝到应用沙箱 → 端侧 OCR（避免临时授权过期后图片失效）；复制失败直接提示重试并中止，不回退为临时授权 URI | 无需相册权限 | 同上 |
 | 语音转写 | `speechRecognizer`（离线端侧） | `ohos.permission.MICROPHONE`，动态申请 | 实时转写文本 |
 | 导入文档（课下） | `DocumentViewPicker` → PDFKit / zlib 解压 OOXML 抽文字；扫描件 PDF 自动逐页 OCR（最多前 12 页） | 无需权限 | 「文档解析」笔记 |
 | 导入音视频（课下） | `AVMetadataExtractor` 取元数据；音频优先端侧离线转写（WAV PCM → 16kHz 单声道 → 56s 切片 `writeAudio`），非 WAV 或不可用时如实提示并可回退云端转写；首次触发导入时才按需探测云端转写能力；导入的音频可在笔记内真实播放（AVPlayer），视频暂不支持笔记内播放并明确提示 | 无需权限 | 「媒体信息」笔记 + 音频转写笔记 |
@@ -118,7 +118,7 @@ FlowNote/
 
 **端侧稳定性增强**：OCR 支持方向检测配置、首轮为空自动重试、大图按长边 2048 计算 `desiredSize`、`initPromise` 复用；相机预览旋转随当前屏幕方向设置（`display.on('change')` 复用预览输出，折叠屏形态或横竖屏切换时同步更新），拍照时通过 `photoOutput.getPhotoRotation()` 按系统重力方向与镜头安装角度写入 `PhotoCaptureSetting.rotation`，平板与折叠屏展开态拍照不再方向错误，模拟器抓帧降级路径也按预览旋转角度转正；相机面板在初始化完成前被关闭会立即释放相机资源；ASR 区分 `finish()`/`cancel()`、`onError` 重置与 55s 自动续接；TTS 按句号/换行分段（≤180 字/段）顺序朗读，支持 `stop()` 与状态回调，新一轮朗读会先停止旧播报再绑定监听器，避免旧 `STOPPED` 事件误报；NLP 单次分词失败仅本次降级，实体抽取支持传入采集时间戳解析相对时间。
 
-### 2. 导航与界面（1.5.0 UI 重构，1.6.0 增补外观模式，1.7.0 完善英文体验与测试）
+### 2. 导航与界面（1.5.0 UI 重构，1.6.0 增补外观模式，1.7.0 完善英文体验、测试、编译告警清零与异常处理）
 
 - **顶部悬浮栏**：官方强调型大标题栏（Title_L 30vp Bold、标题区 72vp、顶部 8vp）；右上角原生圆形描边菜单按钮（系统四点图标，展开为返回图标，带点击回弹、跟手形变、弹簧回位与光晕）；顶部不设底色，内容层 `linearGradientBlur` 实现自上而下逐渐加重的渐进模糊。
 - **菜单**：设置 / 快速上手 / 功能说明 / 关于四项，原生 `Menu` 弹出、`bindSheet` 展示；四面板首行统一标题；「功能说明」为原生分组折叠卡片，默认全部折叠。
@@ -160,9 +160,25 @@ FlowNote/
 - **疑点发现**：云端结构化 JSON + 原文逐字定位校验；模型返回的 JSON 结构做数组/对象/字符串类型守卫，非法条目跳过，结构不符时按失败处理并降级；端侧降级为多信号加权打分（疑问/转折词、低置信度与存疑/修正、术语低频/未确认、复习 `lapses>0` 或 `ease<2.2` 的关联知识点），保留去重与 Top N；采纳后进入待确认/错题卡，若该笔记此前已入库会同步移出已确认库并移除资料库镜像以保持状态一致；忽略回流权重，均触发画像重算。
 - **确认入库**：确认/修正写入 `ConfirmedNoteStore`，并通过 `MaterialStore.ensureFromNote` 写入资料库、刷新画像快照；入库状态可见、可撤销；已入库笔记隐藏删除按钮，撤销入库后方可删除（撤销入库同步移除确认记录与资料库镜像；删除同步移除确认记录、资料库条目与沙箱媒体文件，共享媒体仍被其他笔记引用时保留文件）；入库时端侧 NLP 静默补齐术语；启动时自动补齐历史已入库但资料库缺失的条目；接力同步同时覆盖「已核对」与「已修正」记录。
 - **启动加载与「已恢复内容」**：启动先加载本地会话再进入首页，不注入任何演示或测试数据；仅当冷启动接续且接力包确因超限被裁剪时才从资料库补回缺失内容并归入排在末尾的「已恢复内容」会话（若找回条目已在已确认库中则保持「已核对」状态），普通启动与完整接续不会从资料库反向生成会话，避免清除学习数据后笔记"复活"；系统接续传入的 want 包超过 7 天会被忽略，防止旧包被重复应用。
-- **数据一致性与存储安全**：会话、资料库、已确认库、目标计划、复习掌握度与排程的写操作均串行执行，避免并发读-改-写互相覆盖；JSON 解析失败时保留原始数据备份并跳过损坏项，反序列化对来源/校验状态/场景/媒体类型缺失或非法值做归一化兜底；云端转写/翻译、疑点发现、联网检索、目标计划、资料整理、画像问答与音频能力探测均接入取消句柄，翻译/转写/问答每次请求使用独立取消键避免并发冲突；**组件销毁或用户主动取消时立即终止请求，切换页面不会中断正在进行的任务（避免误触）**，异步结果按发起时锁定的会话写入，目标会话已不存在则丢弃结果；API Key 与检索 Key 使用 `@kit.AssetStoreKit` 加密保存（非破坏式更新，保存失败明确提示），Preferences 不落明文；「清除所有信息」同步删除密钥并回收沙箱媒体文件，清除后已打开的设置面板重新加载避免旧配置被写回；大模型与检索端点均强制 `https://`；云端只读推理遇 429/502/503 或瞬时超时退避 800ms 重试 1 次，失败返回「限流/服务器繁忙」并降级；服务端返回非法 JSON 时给出明确的格式异常提示。
+- **数据一致性与存储安全**：会话、资料库、已确认库、目标计划、复习掌握度与排程的写操作均串行执行，避免并发读-改-写互相覆盖；会话、已确认库、资料库、目标与计划、复习掌握度与排程、画像校准、语言/外观/设备设置等关键写操作统一通过 `saveSessionsChecked / putStringChecked` 校验落盘结果，失败时不提示成功并尽可能回滚内存状态；JSON 解析失败时保留原始数据备份并跳过损坏项，反序列化对来源/校验状态/场景/媒体类型缺失或非法值做归一化兜底；云端转写/翻译、疑点发现、联网检索、目标计划、资料整理、画像问答与音频能力探测均接入取消句柄，翻译/转写/问答每次请求使用独立取消键避免并发冲突；**组件销毁或用户主动取消时立即终止请求，切换页面不会中断正在进行的任务（避免误触）**，异步结果按发起时锁定的会话写入，目标会话已不存在则丢弃结果；API Key 与检索 Key 使用 `@kit.AssetStoreKit` 加密保存（非破坏式更新，保存失败明确提示），Preferences 不落明文；「清除所有信息」同步删除密钥并回收沙箱媒体文件，清除后已打开的设置面板重新加载避免旧配置被写回；大模型与检索端点均强制 `https://`；云端只读推理遇 429/502/503 或瞬时超时退避 800ms 重试 1 次，失败返回「限流/服务器繁忙」并降级；服务端返回非法 JSON 时给出明确的格式异常提示。
 - **数据管理**：使用统计；「清除所有信息」与「删除笔记、接力与复习进度」两档，均二次确认；「清除所有信息」弹窗说明清除成功后自动重启，取消不清除，确认后清数据并调用 `restartApp()` 重启。
 - **分布式同步**：接力时发布 `distributedDataObject`，目标端订阅（需双设备组网）。
+
+### 5. 编译告警清零（1.7.0）
+
+1.7.0 完成全量编译告警清理，全量 `clean` + `assembleHap` 后 ArkTS 编译告警总数为 **0**，且不改变页面 UI、业务逻辑、存储结构与运行时降级行为：
+
+| 告警类别 | 清理前 | 清理后 | 处理方式 |
+|----------|--------|--------|----------|
+| 废弃 API（`has been deprecated`） | 197 | **0** | 替换为当前 API 26 推荐接口：`px2vp` → `UIContext.px2vp`；`promptAction.showToast/showDialog` → `UIContext.getPromptAction()`；`AlertDialog.show` → `UIContext.showAlertDialog`；`getContext(this)` → `UIContext.getHostContext()`；`animateTo` → `UIContext.animateTo`；`Scroll.onScroll` → `onDidScroll`；`getColorSync(Resource)` → 未废弃的 `resId` 重载；相机 `createPhotoOutput(profile, surfaceId)` + `ImageReceiver` → `createPhotoOutput(profile)` + `photoAvailable`；`ImagePacker.packing` → `packToData`；`picker.PhotoViewPicker` → `photoAccessHelper.PhotoViewPicker` |
+| `Function may throw exceptions` | 94 | **0** | 新增 `components/SafeUi.ets` 统一 `showToast` 安全封装（内部 `try/catch` + 日志，覆盖全部页面/组件提示）；`DeviceService.frameToJpeg` 补 `catch` 返回 `null`；`copyUriToSandbox` 文件操作纳入 `try/catch/finally`；`DocumentParseService.rmdirRecursive` 每步文件操作独立捕获并记录日志 |
+| 系统能力（SysCap，含端侧 AI、OCR/ASR/TTS、NLP、PDFKit、AVPlayer/AVRecorder、折叠屏、HdsTabs 等） | 118 | **0** | 保留并依赖既有运行时能力探测与降级（`canIUse`、初始化失败返回不可用、`try/catch` 兜底、失败提示且不伪造结果）；使用官方 `@SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })` 在能力封装类/方法上精确抑制，不删改功能调用 |
+| 设备限制（`This API is unavailable to 2in1 / tablet, 2in1`） | 2 | **0** | `EntryAbility.applySystemBarColors` 的 `setWindowSystemBarProperties` 与 `AppPanels.restartApplication` 的 `restartApp` 保留原 `try/catch` / `terminateSelf` 兜底，并添加 `// @SuppressWarnings syscap` 说明注释 |
+| 权限声明提示（`ohos.permission.MICROPHONE`） | 1 | **0** | `DeviceService.startRecording` 在调用前已通过 `ensureMicPermission` 动态申请麦克风权限，使用 `@SuppressWarnings` 的 `PERMISSION` 规则标注该受控调用 |
+| `@Entry` 参数提醒 | 1 | **0** | `widget/pages/WidgetCard.ets` 增加 `const widgetStorage: LocalStorage = new LocalStorage()`，改为 `@Entry(widgetStorage)`，满足 `@LocalStorageProp` 的显式存储要求，卡片数据协议与界面不变 |
+| **合计** | **413** | **0** | — |
+
+验证方式：全量 `clean` 后重新 `assembleHap`，编译输出告警总数为 0；本地单元测试 `Tests run: 14, Failure: 0, Error: 0, Pass: 14, Ignore: 0`。真机建议复测一次桌面卡片、状态栏配色、语言切换重启与拍照/选图流程。
 
 ## 五、AI 能力边界：端侧模型 / 端侧规则 / 云端大模型
 
@@ -247,7 +263,7 @@ FlowNote/
 - **云端接入**：`@kit.NetworkKit` `http.createHttp()` + OpenAI 兼容 `/chat/completions`（`ohos.permission.INTERNET`）；OpenAI `tools` 协议两阶段编排（最多 3 轮）
 - **端侧 AI**：Core Vision Kit `textRecognition`；Core Speech Kit `speechRecognizer`（含 `writeAudio` 离线转写）/ `textToSpeech`；Natural Language Kit `textProcessing`
 - **应用接续与跨设备**：`continuable` + `continueType` + `onContinue` / `CONTINUATION` + `setMissionContinueState`；ArkData `distributedDataObject`；设备识别用 `deviceInfo.deviceType` 与 `display` 折叠接口
-- **文件与媒体**：Camera Kit（CameraInput / PhotoOutput / PhotoSession / ImageReceiver）、PhotoViewPicker、DocumentViewPicker、PDFKit、`@ohos.zlib`、AVMetadataExtractor、Canvas `toDataURL`、纯算法 UTF-8 字节计算（100KB 校验）
+- **文件与媒体**：Camera Kit（CameraInput / PhotoOutput（photoAvailable 回调）/ PhotoSession / ImageReceiver 预览帧降级）、photoAccessHelper.PhotoViewPicker、DocumentViewPicker、PDFKit、`@ohos.zlib`、AVMetadataExtractor、Canvas `toDataURL`、纯算法 UTF-8 字节计算（100KB 校验）
 - **系统触达**：Notification Kit（复习通知）、Form Kit（`EntryFormAbility` + `WidgetCard`）
 - **可视化与检索**：`CanvasRenderingContext2D.arc()` 自绘环形饼图；`WebSearchService` 内置必应 RSS + 可选自定义端点
 - **测试**：`entry/src/test` 测试夹具与 14 个核心用例（`@ohos/hypium` 本地单元测试 + 应用内临时测试入口共用；`oh-package.json5` devDependencies 引入 `@ohos/hypium@1.0.30`）

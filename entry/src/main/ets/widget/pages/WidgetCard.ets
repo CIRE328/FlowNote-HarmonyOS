@@ -4,7 +4,9 @@
 
 import { Theme } from '../../components/Theme';
 
-@Entry
+const widgetStorage: LocalStorage = new LocalStorage();
+
+@Entry(widgetStorage)
 @Component
 struct WidgetCard {
   // 由 FormExtensionAbility 注入的待复习数量与界面语言

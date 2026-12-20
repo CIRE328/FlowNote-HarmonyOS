@@ -11,9 +11,9 @@ import { DistributedSyncService } from '../model/DistributedSyncService';
 import { StudySession } from '../model/DataModels';
 import { ThemeModeService } from '../model/ThemeModeService';
 import { Theme } from './Theme';
-import { promptAction } from '@kit.ArkUI';
 import { common, Want } from '@kit.AbilityKit';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
+import { showToast } from './SafeUi';
 
 const APP_VERSION: string = '1.7.0';
 
@@ -137,7 +137,7 @@ export struct SettingsPanel {
   // 第一档：清除本机全部信息（二次确认）
   private async clearAllInformation(): Promise<void> {
     try {
-      const result = await promptAction.showDialog({
+      const result = await this.getUIContext().getPromptAction().showDialog({
         title: t("清除所有信息"),
         message: t("将清空本机全部数据：所有笔记与已确认入库记录、接力记录、复习进度、") +
           t("学习者画像与快照、资料库、目标与计划、云端大模型与检索配置及密钥、设备校正设置。") +
@@ -150,18 +150,18 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearAllInformation(getContext(this) as common.UIAbilityContext);
+      const ok = await DataResetService.clearAllInformation(this.getUIContext().getHostContext() as common.UIAbilityContext);
       if (ok) {
         // 设备校正与外观设置本身已被清除，运行时状态同步回到默认值
         this.override = DeviceOverride.AUTO;
         this.applyCategory();
         this.themeMode = ThemeModeService.SYSTEM;
-        ThemeModeService.apply(ThemeModeService.SYSTEM, getContext(this) as common.UIAbilityContext);
+        ThemeModeService.apply(ThemeModeService.SYSTEM, this.getUIContext().getHostContext() as common.UIAbilityContext);
         this.resetRuntimeState();
         // 清除成功后重启应用，避免界面停留在旧语言/旧状态
         await this.restartApplication();
       } else {
-        promptAction.showToast({ message: t("清除失败，请稍后重试"), duration: 2000 });
+        showToast(this.getUIContext(), { message: t("清除失败，请稍后重试"), duration: 2000 });
       }
     } catch (error) {
       // 用户取消对话框
@@ -171,7 +171,7 @@ export struct SettingsPanel {
   // 第二档：只删笔记、接力与复习进度（二次确认）
   private async clearLearningData(): Promise<void> {
     try {
-      const result = await promptAction.showDialog({
+      const result = await this.getUIContext().getPromptAction().showDialog({
         title: t("删除笔记、接力与复习进度"),
         message: t("将删除本机所有笔记（含已确认入库记录）、接力记录与复习进度，不可恢复；") +
           t("资料库、目标与计划、画像校准、云端配置与设备设置会保留。是否继续？"),
@@ -183,12 +183,12 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearLearningData(getContext(this) as common.UIAbilityContext);
+      const ok = await DataResetService.clearLearningData(this.getUIContext().getHostContext() as common.UIAbilityContext);
       if (ok) {
         this.resetRuntimeState();
-        promptAction.showToast({ message: t("已删除笔记、接力与复习进度"), duration: 2200 });
+        showToast(this.getUIContext(), { message: t("已删除笔记、接力与复习进度"), duration: 2200 });
       } else {
-        promptAction.showToast({ message: t("删除失败，请稍后重试"), duration: 2000 });
+        showToast(this.getUIContext(), { message: t("删除失败，请稍后重试"), duration: 2000 });
       }
     } catch (error) {
       // 用户取消对话框
@@ -240,17 +240,31 @@ export struct SettingsPanel {
   }
 
   private async choose(v: DeviceOverride): Promise<void> {
+    const prevOverride: string = this.override;
+    const prevCategory: string = this.effectiveCategory;
     this.override = v;
     this.applyCategory();
-    await StorageService.putString(KEY_DEVICE_OVERRIDE, v);
+    const saved: boolean = await StorageService.putStringChecked(KEY_DEVICE_OVERRIDE, v);
+    if (!saved) {
+      this.override = prevOverride;
+      this.effectiveCategory = prevCategory;
+      this.applyCategory();
+      showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
+    }
   }
 
   // 切换外观模式：立即应用到全局颜色资源并持久化
   private async chooseTheme(mode: string): Promise<void> {
     const normalized: string = ThemeModeService.parse(mode);
+    const prevMode: string = this.themeMode;
     this.themeMode = normalized;
-    ThemeModeService.apply(normalized, getContext(this) as common.UIAbilityContext);
-    await ThemeModeService.save(normalized);
+    ThemeModeService.apply(normalized, this.getUIContext().getHostContext() as common.UIAbilityContext);
+    const saved: boolean = await ThemeModeService.save(normalized);
+    if (!saved) {
+      this.themeMode = prevMode;
+      ThemeModeService.apply(prevMode, this.getUIContext().getHostContext() as common.UIAbilityContext);
+      showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
+    }
   }
 
   // 切换界面语言：弹窗提示需重启应用；取消则保持原语言，确定后保存并自动重启以全面切换语言
@@ -259,7 +273,7 @@ export struct SettingsPanel {
     if (next === this.language) {
       return;
     }
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t('需要重新启动应用'),
       message: t('切换语言需要重新启动应用才能生效，是否立即重启？'),
       autoCancel: true,
@@ -280,17 +294,23 @@ export struct SettingsPanel {
   }
 
   private async applyLanguageAndRestart(lang: string): Promise<void> {
-    await I18nService.save(lang);
+    const saved: boolean = await I18nService.save(lang);
+    if (!saved) {
+      showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
+      return;
+    }
     await this.restartApplication();
   }
 
   private async restartApplication(): Promise<void> {
-    const ctx = getContext(this) as common.UIAbilityContext;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const want: Want = {
       bundleName: ctx.abilityInfo.bundleName,
       abilityName: ctx.abilityInfo.name
     };
     try {
+      // @SuppressWarnings syscap
+      // restartApp 在 tablet/2in1 上不可用；已由 catch 回退 terminateSelf，功能路径不变
       await ctx.restartApp(want);
     } catch (e) {
       try {

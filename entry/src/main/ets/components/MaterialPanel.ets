@@ -21,8 +21,9 @@ import { CloudLLMService } from '../model/CloudLLMService';
 import { DeviceService } from '../model/DeviceService';
 import { DocumentParseService } from '../model/DocumentParseService';
 import { fileIo } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
+
 import { common } from '@kit.AbilityKit';
+import { showToast } from './SafeUi';
 
 const ORGANIZE_CANCEL_KEY: string = 'material_organize';
 
@@ -109,7 +110,7 @@ export struct MaterialPanel {
       return;
     }
     if (this.libTitle.trim().length === 0 || this.libContent.trim().length === 0) {
-      promptAction.showToast({ message: t("请填写标题与内容"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("请填写标题与内容"), duration: 1800 });
       return;
     }
     this.adding = true;
@@ -127,7 +128,11 @@ export struct MaterialPanel {
         mediaUri: '',
         createdAt: Date.now()
       };
-      await MaterialStore.add(item);
+      const added: boolean = await MaterialStore.add(item);
+      if (!added) {
+        showToast(this.getUIContext(), { message: t("资料保存失败，请重试"), duration: 1800 });
+        return;
+      }
       // 需求 1：资料也是画像数据源，刷新本地快照
       await ProfileSnapshotStore.refresh(this.sessions);
       this.libTitle = '';
@@ -135,7 +140,7 @@ export struct MaterialPanel {
       this.libCourse = '';
       this.libShowAdd = false;
       await this.loadItems();
-      promptAction.showToast({ message: t("资料已保存到本机，画像已更新"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("资料已保存到本机，画像已更新"), duration: 1800 });
     } finally {
       this.adding = false;
     }
@@ -146,25 +151,25 @@ export struct MaterialPanel {
     if (this.libImportBusy) {
       return;
     }
-    const picked = await DeviceService.pickDocument(getContext(this), [
+    const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
       'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', t("文本|.txt,.md")
     ]);
     if (!picked.success) {
-      promptAction.showToast({ message: picked.message, duration: 2200 });
+      showToast(this.getUIContext(), { message: picked.message, duration: 2200 });
       return;
     }
     const suffix: string = DeviceService.fileSuffix(picked.fileName);
     if (suffix !== 'pdf' && suffix !== 'docx' && suffix !== 'pptx' && suffix !== 'txt' && suffix !== 'md') {
-      promptAction.showToast({ message: t("仅支持 PDF / Word / PPT / TXT / MD 文件"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("仅支持 PDF / Word / PPT / TXT / MD 文件"), duration: 2200 });
       return;
     }
     this.libImportBusy = true;
     let sandboxPath: string = '';
     try {
-      sandboxPath = DeviceService.copyUriToSandbox(getContext(this), picked.uri, '.' + suffix);
+      sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
     } catch (error) {
       this.libImportBusy = false;
-      promptAction.showToast({ message: t("读取文件失败"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
       return;
     }
     let text: string = '';
@@ -175,7 +180,7 @@ export struct MaterialPanel {
         if (stat.size > 2 * 1024 * 1024) {
           this.libImportBusy = false;
           DeviceService.removeSandboxFile(sandboxPath);
-          promptAction.showToast({ message: t("文本文件超过 2MB，暂不支持导入"), duration: 2400 });
+          showToast(this.getUIContext(), { message: t("文本文件超过 2MB，暂不支持导入"), duration: 2400 });
           return;
         }
         text = fileIo.readTextSync(sandboxPath);
@@ -186,7 +191,7 @@ export struct MaterialPanel {
           this.libImportBusy = false;
           DeviceService.removeSandboxFile(sandboxPath);
           if (suffix === 'pdf') {
-            AlertDialog.show({
+            this.getUIContext().showAlertDialog({
               title: t("PDF 识别失败"),
               message: parsed.message,
               autoCancel: true,
@@ -197,7 +202,7 @@ export struct MaterialPanel {
               }
             });
           } else {
-            promptAction.showToast({ message: parsed.message, duration: 2600 });
+            showToast(this.getUIContext(), { message: parsed.message, duration: 2600 });
           }
           return;
         }
@@ -207,14 +212,14 @@ export struct MaterialPanel {
     } catch (error) {
       this.libImportBusy = false;
       DeviceService.removeSandboxFile(sandboxPath);
-      promptAction.showToast({ message: t("解析文件失败"), duration: 2200 });
+      showToast(this.getUIContext(), { message: t("解析文件失败"), duration: 2200 });
       return;
     }
     this.libImportBusy = false;
     // 资料库只保存解析后的文本，导入临时文件用完即删
     DeviceService.removeSandboxFile(sandboxPath);
     if (text.trim().length === 0) {
-      promptAction.showToast({ message: t("未从文件中解析到文字内容"), duration: 2400 });
+      showToast(this.getUIContext(), { message: t("未从文件中解析到文字内容"), duration: 2400 });
       return;
     }
     if (text.length > 6000) {
@@ -235,12 +240,16 @@ export struct MaterialPanel {
       mediaUri: '',
       createdAt: Date.now()
     };
-    await MaterialStore.add(item);
+    const added: boolean = await MaterialStore.add(item);
+    if (!added) {
+      showToast(this.getUIContext(), { message: t("资料保存失败，请重试"), duration: 2400 });
+      return;
+    }
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
     this.libCourse = '';
     this.libShowAdd = false;
-    promptAction.showToast({ message: kindMsg + t("，已解析并保存到资料库"), duration: 2400 });
+    showToast(this.getUIContext(), { message: kindMsg + t("，已解析并保存到资料库"), duration: 2400 });
   }
 
   // 简单语种判定：拉丁字母占比明显高于汉字时视为外文资料
@@ -272,7 +281,7 @@ export struct MaterialPanel {
     const seq: number = this.libRunSeq + 1;
     this.libRunSeq = seq;
     this.libBusy = true;
-    promptAction.showToast({ message: t("正在一键分类资料…"), duration: 1500 });
+    showToast(this.getUIContext(), { message: t("正在一键分类资料…"), duration: 1500 });
     try {
       const config: LLMConfig = await LLMConfigService.load();
       if (seq !== this.libRunSeq) {
@@ -304,7 +313,7 @@ export struct MaterialPanel {
     this.libRunSeq++;
     CloudLLMService.cancel(ORGANIZE_CANCEL_KEY);
     this.libBusy = false;
-    promptAction.showToast({ message: t("已取消分类"), duration: 1500 });
+    showToast(this.getUIContext(), { message: t("已取消分类"), duration: 1500 });
   }
 
   // 用户修改分类名（需求 2「允许用户修改」）
@@ -414,17 +423,22 @@ export struct MaterialPanel {
   // 保存用户确认后的分类结果到资料库，并刷新画像
   private async applyCategories(): Promise<void> {
     if (this.libResult.categories.length === 0) {
-      promptAction.showToast({ message: t("暂无分类结果"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("暂无分类结果"), duration: 1800 });
       return;
     }
-    await MaterialStore.applyCategories(this.libResult.categories);
+    const saved: boolean = await MaterialStore.applyCategories(this.libResult.categories);
+    if (!saved) {
+      showToast(this.getUIContext(), { message: t("资料保存失败，请重试"), duration: 2000 });
+      return;
+    }
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: t("分类已保存到资料库，画像已更新"), duration: 2000 });
+    showToast(this.getUIContext(), { message: t("分类已保存到资料库，画像已更新"), duration: 2000 });
   }
 
   // 用户直接修改某条资料的分类
   private async saveItemCategory(): Promise<void> {
+    let updatedOk: boolean = false;
     for (const m of this.libItems) {
       if (m.id === this.libEditId) {
         const updated: MaterialItem = {
@@ -434,15 +448,19 @@ export struct MaterialPanel {
           mediaUri: m.mediaUri,
           createdAt: m.createdAt
         };
-        await MaterialStore.update(updated);
+        updatedOk = await MaterialStore.update(updated);
         break;
       }
+    }
+    if (!updatedOk) {
+      showToast(this.getUIContext(), { message: t("资料保存失败，请重试"), duration: 1800 });
+      return;
     }
     this.libEditId = '';
     this.libEditCategory = '';
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: t("资料分类已修改"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("资料分类已修改"), duration: 1800 });
   }
 
   // ===== 编辑 / 删除资料 =====
@@ -458,9 +476,10 @@ export struct MaterialPanel {
     const title: string = this.editMatTitle.trim();
     const content: string = this.editMatContent.trim();
     if (title.length === 0 || content.length === 0) {
-      promptAction.showToast({ message: t("标题与内容不能为空"), duration: 1800 });
+      showToast(this.getUIContext(), { message: t("标题与内容不能为空"), duration: 1800 });
       return;
     }
+    let updatedOk: boolean = false;
     for (const m of this.libItems) {
       if (m.id === this.editMatId) {
         const updated: MaterialItem = {
@@ -468,18 +487,22 @@ export struct MaterialPanel {
           scene: m.scene, lang: m.lang, origin: m.origin, category: m.category,
           summary: m.summary, mediaUri: m.mediaUri, createdAt: m.createdAt
         };
-        await MaterialStore.update(updated);
+        updatedOk = await MaterialStore.update(updated);
         break;
       }
+    }
+    if (!updatedOk) {
+      showToast(this.getUIContext(), { message: t("资料保存失败，请重试"), duration: 1800 });
+      return;
     }
     this.showMatEdit = false;
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: t("资料已更新"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("资料已更新"), duration: 1800 });
   }
 
   private confirmRemoveMaterial(item: MaterialItem): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: t("删除资料"),
       message: t("将删除资料「") + item.title + t("」，删除后不可恢复。确定删除吗？"),
       autoCancel: true,
@@ -515,19 +538,23 @@ export struct MaterialPanel {
   }
 
   private async removeMaterial(item: MaterialItem): Promise<void> {
-    await MaterialStore.remove(item.id);
+    const removed: boolean = await MaterialStore.remove(item.id);
+    if (!removed) {
+      showToast(this.getUIContext(), { message: t("资料删除失败，请重试"), duration: 1800 });
+      return;
+    }
     if (this.libResult.source.length > 0) {
       this.dropIdFromResult(item.id);
     }
     if (item.mediaUri.length > 0) {
       const stillUsed: boolean = await this.isMediaReferenced(item.mediaUri);
       if (!stillUsed) {
-        DeviceService.removeSandboxMedia(item.mediaUri, (getContext(this) as common.UIAbilityContext).filesDir);
+        DeviceService.removeSandboxMedia(item.mediaUri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
       }
     }
     await ProfileSnapshotStore.refresh(this.sessions);
     await this.loadItems();
-    promptAction.showToast({ message: t("资料已删除"), duration: 1800 });
+    showToast(this.getUIContext(), { message: t("资料已删除"), duration: 1800 });
   }
 
   // 从当前分类结果中剔除已删除资料的 id，避免结果里残留失效条目

@@ -108,21 +108,21 @@ export class LearnerProfileStore {
     }
   }
 
-  static async saveFeedback(map: Record<string, number>): Promise<void> {
-    await StorageService.putString(KEY_PROFILE_FEEDBACK, JSON.stringify(map));
+  static async saveFeedback(map: Record<string, number>): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_PROFILE_FEEDBACK, JSON.stringify(map));
   }
 
   static async loadOverride(): Promise<string> {
     return await StorageService.getString(KEY_PROFILE_OVERRIDE, '');
   }
 
-  static async saveOverride(value: string): Promise<void> {
-    await StorageService.putString(KEY_PROFILE_OVERRIDE, value);
+  static async saveOverride(value: string): Promise<boolean> {
+    return await StorageService.putStringChecked(KEY_PROFILE_OVERRIDE, value);
   }
 
   // 用户采纳/忽略疑点 或 对规划回答点「有用/无用」→ 回流校准
   // useful=true 加 1，false 减 1；权重下限 0.5 上限 2，避免极端漂移
-  static async recordFeedback(dimKey: string, useful: boolean): Promise<void> {
+  static async recordFeedback(dimKey: string, useful: boolean): Promise<boolean> {
     const map: Record<string, number> = await LearnerProfileStore.loadFeedback();
     const current: number = map[dimKey] !== undefined ? map[dimKey] : 0;
     let next: number = current + (useful ? 1 : -1);
@@ -133,8 +133,11 @@ export class LearnerProfileStore {
       next = 4;
     }
     map[dimKey] = next;
-    await LearnerProfileStore.saveFeedback(map);
-    await LearnerProfileStore.bumpCalVersion();
+    const saved: boolean = await LearnerProfileStore.saveFeedback(map);
+    if (!saved) {
+      return false;
+    }
+    return await LearnerProfileStore.bumpCalVersion();
   }
 
   // 反馈值映射为维度权重：1 + feedback * 0.1，钳制在 [0.5, 2]
@@ -151,10 +154,13 @@ export class LearnerProfileStore {
   }
 
   // 清除全部画像校准与反馈（用户可控）
-  static async reset(): Promise<void> {
-    await StorageService.putString(KEY_PROFILE_FEEDBACK, '');
-    await StorageService.putString(KEY_PROFILE_OVERRIDE, '');
-    await LearnerProfileStore.bumpCalVersion();
+  static async reset(): Promise<boolean> {
+    const feedbackOk: boolean = await StorageService.putStringChecked(KEY_PROFILE_FEEDBACK, '');
+    const overrideOk: boolean = await StorageService.putStringChecked(KEY_PROFILE_OVERRIDE, '');
+    if (!feedbackOk || !overrideOk) {
+      return false;
+    }
+    return await LearnerProfileStore.bumpCalVersion();
   }
 
   // 校准版本号：画像快照据此判断是否需要重算
@@ -164,14 +170,17 @@ export class LearnerProfileStore {
     return isNaN(n) ? 0 : n;
   }
 
-  private static async bumpCalVersion(): Promise<void> {
+  private static async bumpCalVersion(): Promise<boolean> {
     const v: number = await LearnerProfileStore.calVersion();
-    await StorageService.putString(KEY_PROFILE_CAL_VERSION, (v + 1).toString());
+    return await StorageService.putStringChecked(KEY_PROFILE_CAL_VERSION, (v + 1).toString());
   }
 
   // 用户校准偏向也要让快照失效
-  static async saveOverrideWithVersion(value: string): Promise<void> {
-    await LearnerProfileStore.saveOverride(value);
-    await LearnerProfileStore.bumpCalVersion();
+  static async saveOverrideWithVersion(value: string): Promise<boolean> {
+    const saved: boolean = await LearnerProfileStore.saveOverride(value);
+    if (!saved) {
+      return false;
+    }
+    return await LearnerProfileStore.bumpCalVersion();
   }
 }
