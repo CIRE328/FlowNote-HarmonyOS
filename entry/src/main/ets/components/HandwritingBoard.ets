@@ -7,9 +7,8 @@ import { t } from '../model/I18nService';
 import { Theme } from './Theme';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
-import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { showToast } from './SafeUi';
+import { showToast, hostAbilityContext } from './SafeUi';
 
 
 @Component
@@ -133,7 +132,11 @@ export struct HandwritingBoard {
         bytes.byteOffset, bytes.byteOffset + bytes.byteLength
       );
 
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const context = hostAbilityContext(this.getUIContext());
+      if (context === null) {
+        showToast(this.getUIContext(), { message: t("页面上下文不可用，请重试"), duration: 2200 });
+        return;
+      }
       path = context.filesDir + '/handwriting_' + Date.now().toString() + '_' +
         Math.floor(Math.random() * 100000).toString() + '.png';
       file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);

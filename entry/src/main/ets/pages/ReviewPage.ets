@@ -14,8 +14,7 @@ import { NotificationService } from '../model/NotificationService';
 import { ReviewScheduler, ReviewSchedule } from '../model/ReviewScheduler';
 import { Theme } from '../components/Theme';
 
-import { common } from '@kit.AbilityKit';
-import { showToast } from '../components/SafeUi';
+import { showToast, hostAbilityContext } from '../components/SafeUi';
 
 @Component
 export struct ReviewPage {
@@ -296,7 +295,11 @@ export struct ReviewPage {
     }
     this.reminderBusy = true;
     try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const context = hostAbilityContext(this.getUIContext());
+      if (context === null) {
+        showToast(this.getUIContext(), { message: t("页面上下文不可用，请重试"), duration: 2000 });
+        return;
+      }
       const granted = await NotificationService.ensureEnabled(context);
       if (!granted) {
         showToast(this.getUIContext(), { message: t("未获得通知权限"), duration: 2000 });

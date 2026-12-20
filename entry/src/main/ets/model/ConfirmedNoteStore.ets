@@ -72,6 +72,43 @@ export class ConfirmedNoteStore {
     return false;
   }
 
+  static async get(noteId: string): Promise<ConfirmedRecord | null> {
+    const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+    for (const r of list) {
+      if (r.noteId === noteId) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  // 失败回滚用：按原样恢复旧记录（保留原 confirmedAt 等字段），不存在则新增
+  static restore(record: ConfirmedRecord): Promise<boolean> {
+    let ok: boolean = false;
+    return ConfirmedNoteStore.enqueue(async () => {
+      const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+      const next: ConfirmedRecord[] = [];
+      let replaced: boolean = false;
+      for (const r of list) {
+        if (r.noteId === record.noteId) {
+          next.push(record);
+          replaced = true;
+        } else {
+          next.push(r);
+        }
+      }
+      if (!replaced) {
+        next.push(record);
+      }
+      const dbOk: boolean = await StorageService.putStringChecked(KEY_DB, JSON.stringify(next));
+      if (!dbOk) {
+        ok = false;
+        return;
+      }
+      ok = await ConfirmedNoteStore.bumpVersion();
+    }).then(() => ok);
+  }
+
   private static async putUnlocked(note: NoteItem, sessionId: string, course: string,
                                    scene: string, sessionCreatedAt: number): Promise<boolean> {
     const list: ConfirmedRecord[] = await ConfirmedNoteStore.all();

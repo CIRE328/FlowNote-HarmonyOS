@@ -449,11 +449,12 @@ export struct ProfilePage {
         // ===== 维度切换 =====
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.profile.dimensions, (dim: ProfileDimension, index: number) => {
-            Text(dim.label)
+            Button(dim.label)
               .fontSize(Theme.FS_SMALL)
               .fontColor(this.dimIndex === index ? Theme.ON_PRIMARY : Theme.TEXT_SECONDARY)
               .backgroundColor(this.dimIndex === index ? Theme.PRIMARY : Theme.CARD)
-              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .height(32)
+              .padding({ left: 12, right: 12 })
               .borderRadius(Theme.RADIUS_SM)
               .margin({ right: 8, bottom: 8 })
               .animation({ duration: 200, curve: Curve.EaseOut })

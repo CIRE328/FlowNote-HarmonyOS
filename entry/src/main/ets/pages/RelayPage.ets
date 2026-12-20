@@ -13,8 +13,7 @@ import {
 import { DistributedSyncService } from '../model/DistributedSyncService';
 import { AppStateKeys } from '../model/AppState';
 import { Theme } from '../components/Theme';
-import { common } from '@kit.AbilityKit';
-import { showToast } from '../components/SafeUi';
+import { showToast, hostAbilityContext } from '../components/SafeUi';
 
 @Component
 export struct RelayPage {
@@ -95,6 +94,8 @@ export struct RelayPage {
       return;
     }
     this.relayBusy = true;
+    let published: boolean = false;
+    let packageSaved: boolean = false;
     try {
       // 读取用户在「设置」中选择的设备覆盖值，随接力包一并记录
       const ovStr: string =
@@ -108,21 +109,31 @@ export struct RelayPage {
       // 失败时仍可通过本地接力包 + 系统接续（未超限时）完成接续
       let distOk: boolean = false;
       if (pkg.sessionsJson.length > 0) {
-        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-        const granted = await DistributedSyncService.ensurePermission(context);
-        if (granted) {
-          const sid = await DistributedSyncService.publish(context, pkg.sessionsJson);
-          if (sid.length > 0) {
-            pkg.distributedSessionId = sid;
-            distOk = true;
+        const context = hostAbilityContext(this.getUIContext());
+        if (context !== null) {
+          const granted = await DistributedSyncService.ensurePermission(context);
+          if (granted) {
+            const sid = await DistributedSyncService.publish(context, pkg.sessionsJson);
+            if (sid.length > 0) {
+              pkg.distributedSessionId = sid;
+              distOk = true;
+              published = true;
+            }
           }
+        } else {
+          console.warn('[FlowNote] host context unavailable, skip distributed publish');
         }
       }
       const pkgSaved: boolean = await RelayService.savePackage(pkg);
       if (!pkgSaved) {
+        // 接力包未落盘：释放已发布的共享对象，避免残留无效的分布式会话
+        if (published) {
+          DistributedSyncService.releasePublisher();
+        }
         showToast(this.getUIContext(), { message: t("发起接力失败，请稍后重试"), duration: 2200 });
         return;
       }
+      packageSaved = true;
 
       const toLabel = DeviceTypeService.categoryLabel(this.target);
       let status: string = t("已打包，待在{0}接续", t(toLabel)) + (distOk ? t("（已开启跨设备同步）") : '');
@@ -149,6 +160,9 @@ export struct RelayPage {
       showToast(this.getUIContext(), { message: t("接力包已生成"), duration: 1800 });
     } catch (error) {
       console.warn('[FlowNote] startRelay failed');
+      if (published && !packageSaved) {
+        DistributedSyncService.releasePublisher();
+      }
       showToast(this.getUIContext(), { message: t("发起接力失败，请稍后重试"), duration: 2200 });
     } finally {
       this.relayBusy = false;
@@ -180,6 +194,7 @@ export struct RelayPage {
     const fromLabel = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(pkg.fromCategory));
     let restored: StudySession[] | null = null;
     let restoredOk: boolean = false;
+    let packageCleared: boolean = true;
     try {
       restored = RelayService.restoreSessions(pkg);
       // 合并恢复：保留本机已有会话与本地独有笔记，避免直接覆盖造成数据丢失
@@ -199,7 +214,11 @@ export struct RelayPage {
           console.warn('[FlowNote] sync confirmed notes failed after relay receive');
         }
         // 成功接收后消费接力包，避免旧包在有效期内被反复恢复覆盖本地新内容
-        await StorageService.putStringChecked(KEY_RELAY_PACKAGE, '');
+        const cleared: boolean = await StorageService.putStringChecked(KEY_RELAY_PACKAGE, '');
+        if (!cleared) {
+          packageCleared = false;
+          console.warn('[FlowNote] clear relay package failed after receive');
+        }
         restoredOk = true;
       }
     } catch (err) {
@@ -223,27 +242,36 @@ export struct RelayPage {
     let distOk: boolean = false;
     if (pkg.distributedSessionId.length > 0) {
       distAttempted = true;
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const targetSessionId: string = pkg.sessionId;
-      // 先注销本页之前建立的订阅，避免切到新会话后旧监听残留
-      if (this.subscribedSessionId.length > 0 &&
-        this.subscribedSessionId !== pkg.distributedSessionId) {
-        DistributedSyncService.unsubscribe(this.subscribedSessionId);
-        this.subscribedSessionId = '';
-      }
-      distOk = await DistributedSyncService.subscribe(context, pkg.distributedSessionId,
-        (payload: string) => {
-          this.applyRemotePayload(payload, targetSessionId, actualLabel);
-        });
-      if (distOk) {
-        this.subscribedSessionId = pkg.distributedSessionId;
+      const context = hostAbilityContext(this.getUIContext());
+      if (context !== null) {
+        const targetSessionId: string = pkg.sessionId;
+        // 先注销本页之前建立的订阅，避免切到新会话后旧监听残留
+        if (this.subscribedSessionId.length > 0 &&
+          this.subscribedSessionId !== pkg.distributedSessionId) {
+          DistributedSyncService.unsubscribe(this.subscribedSessionId);
+          this.subscribedSessionId = '';
+        }
+        distOk = await DistributedSyncService.subscribe(context, pkg.distributedSessionId,
+          (payload: string) => {
+            this.applyRemotePayload(payload, targetSessionId, actualLabel);
+          });
+        if (distOk) {
+          this.subscribedSessionId = pkg.distributedSessionId;
+        }
+      } else {
+        console.warn('[FlowNote] host context unavailable, skip distributed subscribe');
       }
     }
 
     this.continueDevice = t("已在{0}接续", t(actualLabel));
     let status: string = '';
     if (restoredOk) {
-      status = t("已恢复 ") + pkg.noteCount.toString() + t(" 条笔记");
+      if (packageCleared) {
+        status = t("已恢复 ") + pkg.noteCount.toString() + t(" 条笔记");
+      } else {
+        status = t("已恢复 {0} 条笔记，但接力包清除失败，请重新发起接力",
+          pkg.noteCount.toString());
+      }
     } else if (distOk) {
       status = t("仅恢复会话标识，等待其他设备同步完整笔记");
     } else if (distAttempted) {
@@ -523,9 +551,13 @@ export struct RelayPage {
                 .fontColor(Theme.TEXT)
                 .layoutWeight(1)
               if (this.logs.length > 3) {
-                Text(this.showAllLogs ? t("收起") : t("全部 ") + this.logs.length.toString() + t(" 条"))
+                Button(this.showAllLogs ? t("收起") : t("全部 ") + this.logs.length.toString() + t(" 条"))
                   .fontSize(Theme.FS_SMALL)
                   .fontColor(Theme.PRIMARY)
+                  .backgroundColor(Color.Transparent)
+                  .height(28)
+                  .padding({ left: 8, right: 8 })
+                  .borderRadius(Theme.RADIUS_SM)
                   .onClick(() => { this.showAllLogs = !this.showAllLogs; })
               }
             }

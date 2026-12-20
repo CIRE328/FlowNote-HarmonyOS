@@ -232,16 +232,25 @@ export struct LLMSettingsPanel {
     showToast(this.getUIContext(), { message: t("配置已保存到本机"), duration: 1600 });
   }
 
-  private async autoSave(): Promise<void> {
+  private async autoSave(): Promise<boolean> {
     // 先等待初始配置加载完成，确保 baseUrl/apiKey/model 不是初始空值
     if (this.loadTask !== null) {
       await this.loadTask;
     }
     const url: string = this.baseUrl.trim();
     if (url.length > 0 && !LLMConfigService.isHttpsBaseUrl(url)) {
-      return;
+      showToast(this.getUIContext(), {
+        message: t("为了你的数据安全请配置服务地址为以https://开头"),
+        duration: 2000
+      });
+      return false;
     }
-    await LLMConfigService.save(this.current());
+    const saved: boolean = await LLMConfigService.save(this.current());
+    if (!saved) {
+      showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
+      return false;
+    }
+    return true;
   }
 
   private enabledFeatureCount(): number {
@@ -290,11 +299,13 @@ export struct LLMSettingsPanel {
     this.autoSave();
   }
 
-  private restoreAllFeatures(): void {
+  private async restoreAllFeatures(): Promise<void> {
     this.features = LLMConfigService.defaultFeatures();
     this.userChangedToggles = true;
-    this.autoSave();
-    showToast(this.getUIContext(), { message: t("已恢复全部功能为开启"), duration: 1600 });
+    const saved: boolean = await this.autoSave();
+    if (saved) {
+      showToast(this.getUIContext(), { message: t("已恢复全部功能为开启"), duration: 1600 });
+    }
   }
 
   private async testConnection(): Promise<void> {

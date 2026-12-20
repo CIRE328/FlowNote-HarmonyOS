@@ -75,6 +75,12 @@ export interface MaterialCategory {
   reason: string;         // 云端给出的分类依据（结合画像）
 }
 
+// 单条资料的完整快照（含分类快照），用于删除/撤销失败时精确回滚
+export interface MaterialBackup {
+  item: MaterialItem | null;
+  categories: MaterialCategory[];
+}
+
 export interface OrganizeResult {
   ok: boolean;
   categories: MaterialCategory[];
@@ -282,6 +288,47 @@ export class MaterialStore {
     } catch (error) {
       return [];
     }
+  }
+
+  // 失败回滚用：读取单条资料及其分类列表的完整快照
+  static async snapshot(id: string): Promise<MaterialBackup> {
+    const list: MaterialItem[] = await MaterialStore.all();
+    let item: MaterialItem | null = null;
+    for (const m of list) {
+      if (m.id === id) {
+        item = m;
+        break;
+      }
+    }
+    const categories: MaterialCategory[] = await MaterialStore.categories();
+    return { item: item, categories: categories };
+  }
+
+  // 失败回滚用：恢复原资料条目与分类引用；没有旧条目时确保该 id 被移除
+  static restoreSnapshot(id: string, backup: MaterialBackup): Promise<boolean> {
+    let ok: boolean = false;
+    return MaterialStore.enqueue(async () => {
+      const list: MaterialItem[] = await MaterialStore.all();
+      const next: MaterialItem[] = [];
+      let existing: boolean = false;
+      for (const m of list) {
+        if (m.id === id) {
+          existing = true;
+          if (backup.item !== null) {
+            next.push(backup.item);
+          }
+        } else {
+          next.push(m);
+        }
+      }
+      if (!existing && backup.item !== null) {
+        next.push(backup.item);
+      }
+      const itemsOk: boolean = await StorageService.putStringChecked(KEY_ITEMS, JSON.stringify(next));
+      const catsOk: boolean =
+        await StorageService.putStringChecked(KEY_CATEGORIES, JSON.stringify(backup.categories));
+      ok = itemsOk && catsOk && await MaterialStore.bumpVersion();
+    }).then(() => ok);
   }
 
   static remove(id: string): Promise<boolean> {

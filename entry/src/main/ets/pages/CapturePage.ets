@@ -21,8 +21,7 @@ import { HandwritingBoard } from '../components/HandwritingBoard';
 import { CameraCapturePanel } from '../components/CameraCapturePanel';
 import { formatTime } from '../model/DataModels';
 
-import { common } from '@kit.AbilityKit';
-import { showToast } from '../components/SafeUi';
+import { showToast, hostAbilityContext } from '../components/SafeUi';
 
 @Component
 export struct CapturePage {
@@ -324,7 +323,12 @@ export struct CapturePage {
     this.importBusy = true;
     this.importBusyText = t("正在选择文档…");
     try {
-      const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
+      const context = hostAbilityContext(this.getUIContext());
+      if (context === null) {
+        showToast(this.getUIContext(), { message: t("文档解析失败，请重试"), duration: 2400 });
+        return;
+      }
+      const picked = await DeviceService.pickDocument(context, [
         'PDF|.pdf', 'Word|.docx', 'PPT|.pptx'
       ]);
       if (!picked.success) {
@@ -341,7 +345,7 @@ export struct CapturePage {
       this.importBusyText = t("正在解析文档…");
       let sandboxPath: string = '';
       try {
-        sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
+        sandboxPath = DeviceService.copyUriToSandbox(context, picked.uri, '.' + suffix);
       } catch (error) {
         showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
         return;
@@ -422,7 +426,12 @@ export struct CapturePage {
       this.capChecked = true;
       this.checkTranscribeCapability();
     }
-    const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
+    const context = hostAbilityContext(this.getUIContext());
+    if (context === null) {
+      showToast(this.getUIContext(), { message: t("导入音视频失败，请重试"), duration: 2400 });
+      return;
+    }
+    const picked = await DeviceService.pickDocument(context, [
       t("音频|.mp3,.m4a,.wav,.aac,.flac"), t("视频|.mp4,.mov,.mkv")
     ]);
     if (!picked.success) {
@@ -437,7 +446,7 @@ export struct CapturePage {
     this.importBusyText = t("正在读取媒体信息…");
     let sandboxPath: string = '';
     try {
-      sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
+      sandboxPath = DeviceService.copyUriToSandbox(context, picked.uri, '.' + suffix);
     } catch (error) {
       this.importBusy = false;
       this.importBusyText = '';
@@ -716,7 +725,12 @@ export struct CapturePage {
     this.busyText = t("正在选择图片…");
     let uri: string = '';
     try {
-      const result = await DeviceService.pickFromGallery(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      const context = hostAbilityContext(this.getUIContext());
+      if (context === null) {
+        showToast(this.getUIContext(), { message: t("选图失败，请重试"), duration: 2200 });
+        return;
+      }
+      const result = await DeviceService.pickFromGallery(context);
       if (!result.success) {
         showToast(this.getUIContext(), { message: result.message, duration: 2200 });
         return;
@@ -725,7 +739,7 @@ export struct CapturePage {
       try {
         const rawSuffix: string = DeviceService.fileSuffix(DeviceService.fileNameFromUri(result.uri));
         const suffix: string = rawSuffix.length > 0 ? '.' + rawSuffix : '.jpg';
-        const sandboxPath: string = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, result.uri, suffix);
+        const sandboxPath: string = DeviceService.copyUriToSandbox(context, result.uri, suffix);
         uri = 'file://' + sandboxPath;
       } catch (error) {
         // 复制失败时不再回退为临时授权 URI（重启后会失效），直接如实提示失败
@@ -746,11 +760,21 @@ export struct CapturePage {
     }
   }
 
+  // 安全回收沙箱媒体副本：宿主上下文缺失时跳过，不中断原流程
+  private cleanupSandboxMedia(uri: string): void {
+    const context = hostAbilityContext(this.getUIContext());
+    if (context === null) {
+      console.warn('[FlowNote] host context unavailable, skip media cleanup');
+      return;
+    }
+    DeviceService.removeSandboxMedia(uri, context.filesDir);
+  }
+
   // 图片 -> 端侧 OCR -> 笔记（写入识别开始前锁定的会话）
   private async recognizeIntoNote(uri: string, origin: string): Promise<void> {
     if (this.busy) {
       // 已有识别任务在执行：回收本次多余的沙箱副本
-      DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+      this.cleanupSandboxMedia(uri);
       showToast(this.getUIContext(), { message: t("正在识别中，请稍候"), duration: 1600 });
       return;
     }
@@ -761,7 +785,7 @@ export struct CapturePage {
       const ocr = await AICapabilityService.recognizeImage(uri);
       if (this.destroyed) {
         // 组件已销毁：回收已复制到沙箱的图片副本，避免孤儿文件
-        DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+        this.cleanupSandboxMedia(uri);
         return;
       }
       const recognized = ocr.success && ocr.text.trim().length > 0;
@@ -781,7 +805,7 @@ export struct CapturePage {
       }
       if (!(await this.commitNote(note, targetSessionId))) {
         // 目标会话已不存在或保存失败：丢弃结果并回收沙箱图片副本
-        DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+        this.cleanupSandboxMedia(uri);
         return;
       }
       showToast(this.getUIContext(), {
@@ -789,7 +813,7 @@ export struct CapturePage {
         duration: 2400
       });
     } catch (error) {
-      DeviceService.removeSandboxMedia(uri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+      this.cleanupSandboxMedia(uri);
       showToast(this.getUIContext(), { message: t("图片识别失败，请重试"), duration: 2400 });
     } finally {
       this.busy = false;
@@ -806,7 +830,12 @@ export struct CapturePage {
       this.voiceStarting = true;
       try {
         // 需要麦克风权限
-        const granted = await DeviceService.ensureMicPermission(this.getUIContext().getHostContext() as common.UIAbilityContext);
+        const context = hostAbilityContext(this.getUIContext());
+        if (context === null) {
+          showToast(this.getUIContext(), { message: t("语音识别启动失败，请重试"), duration: 2400 });
+          return;
+        }
+        const granted = await DeviceService.ensureMicPermission(context);
         if (this.destroyed) {
           return;
         }

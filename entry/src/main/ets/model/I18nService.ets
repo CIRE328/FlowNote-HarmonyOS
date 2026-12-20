@@ -1157,7 +1157,9 @@ const EN_MAP: Record<string, string> = {
   "资料删除失败，请重试": "Failed to delete material. Please try again",
   "操作失败，请重试": "Operation failed. Please try again",
   "计划保存失败，请重试": "Failed to save plan. Please try again",
-  "资料库同步失败，笔记已保存": "Material library sync failed; the note was saved"
+  "资料库同步失败，笔记已保存": "Material library sync failed; the note was saved",
+  "页面上下文不可用，请重试": "Page context unavailable. Please try again.",
+  "已恢复 {0} 条笔记，但接力包清除失败，请重新发起接力": "Restored {0} notes, but failed to clear the relay package. Please send the relay again."
 };
 
 export function normalizeLanguage(lang: string | undefined): string {

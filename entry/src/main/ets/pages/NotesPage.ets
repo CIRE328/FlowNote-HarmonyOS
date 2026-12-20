@@ -6,20 +6,19 @@ import { t } from '../model/I18nService';
 import { StudySession, NoteItem, NoteSource, VerifyState, SceneUtil, MediaType } from '../model/DataModels';
 import { AIService } from '../model/AIService';
 import { StorageService } from '../model/StorageService';
-import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
-import { MaterialStore } from '../model/MaterialStore';
+import { ConfirmedNoteStore, ConfirmedRecord } from '../model/ConfirmedNoteStore';
+import { MaterialStore, MaterialBackup } from '../model/MaterialStore';
 import { ProfileSnapshotStore } from '../model/ProfileSnapshotStore';
 import { TtsReader, TtsState, AudioFilePlayer } from '../model/AICapabilityService';
 import { DeviceService } from '../model/DeviceService';
 import { DeviceTypeService } from '../model/DeviceTypeService';
-import { common } from '@kit.AbilityKit';
 import { LLMConfigService, LLMConfig } from '../model/LLMConfigService';
 import { CloudLLMService } from '../model/CloudLLMService';
 import { DoubtDiscoveryService, DoubtItem, DoubtResult } from '../model/DoubtDiscoveryService';
 import { Theme } from '../components/Theme';
 import { NoteCard } from '../components/CommonComponents';
 import { DoubtPanel } from '../components/DoubtPanel';
-import { showToast } from '../components/SafeUi';
+import { showToast, hostAbilityContext } from '../components/SafeUi';
 
 
 @Component
@@ -131,6 +130,25 @@ export struct NotesPage {
     return this.confirmedIds.indexOf(id) >= 0;
   }
 
+  // 事务回滚：按操作前快照恢复确认库与资料库，避免误删既有入库记录或丢失资料字段
+  private async restoreConfirmedAndMaterial(noteId: string, prevConfirmed: ConfirmedRecord | null,
+                                            prevMaterial: MaterialBackup): Promise<void> {
+    try {
+      if (prevConfirmed !== null) {
+        await ConfirmedNoteStore.restore(prevConfirmed);
+      } else {
+        await ConfirmedNoteStore.remove(noteId);
+      }
+    } catch (rollbackError) {
+      console.warn('[FlowNote] confirmed note rollback failed');
+    }
+    try {
+      await MaterialStore.restoreSnapshot(noteId, prevMaterial);
+    } catch (rollbackError) {
+      console.warn('[FlowNote] material rollback failed');
+    }
+  }
+
   // 【需求 5 核心】确认后写入「已确认记录数据库」，并重算画像快照
   private async confirmNote(note: NoteItem): Promise<void> {
     if (this.confirmBusy) {
@@ -140,12 +158,21 @@ export struct NotesPage {
     const prevVerify: VerifyState = note.verify;
     const prevTags: string = note.tags;
     let stored: boolean = false;
+    let prevConfirmed: ConfirmedRecord | null = null;
+    let prevMaterial: MaterialBackup = { item: null, categories: [] };
     try {
+      // 已入库的笔记忽略重复确认，避免刷新入库时间与画像反馈
+      if (this.isConfirmed(note.id) || await ConfirmedNoteStore.has(note.id)) {
+        await this.loadConfirmed();
+        return;
+      }
       const session: StudySession = this.currentSession();
       // 静默补齐术语标签（仅在入库时做，服务画像的知识点维度）
       if (!note.hasTags()) {
         await AIService.enrichTags([note], session.createdAt + note.timestamp);
       }
+      prevConfirmed = await ConfirmedNoteStore.get(note.id);
+      prevMaterial = await MaterialStore.snapshot(note.id);
       // 先保持原校验状态写入记录库（便于记录曾为疑点证据），全部成功后再切换为已核对
       const putOk: boolean = await ConfirmedNoteStore.put(note, session.id, session.course,
         session.scene, session.createdAt);
@@ -168,18 +195,14 @@ export struct NotesPage {
       await ProfileSnapshotStore.refresh(this.sessions);
       showToast(this.getUIContext(), { message: t("已确认并入库，画像已更新"), duration: 2000 });
     } catch (error) {
-      // 失败回滚内存状态与已写入的入库记录，避免界面显示已入库但实际未保存
+      // 失败回滚内存状态并恢复操作前的入库/资料记录，避免误删既有入库记录
       note.verify = prevVerify;
       note.tags = prevTags;
       if (stored) {
-        try {
-          await ConfirmedNoteStore.remove(note.id);
-          await MaterialStore.remove(note.id);
-        } catch (rollbackError) {
-          console.warn('[FlowNote] confirm rollback failed');
-        }
+        await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
       }
       this.sessions = [...this.sessions];
+      await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("入库失败，请重试"), duration: 2000 });
     } finally {
       this.confirmBusy = false;
@@ -211,6 +234,8 @@ export struct NotesPage {
     let prevConfidence: number = 1;
     let prevTags: string = '';
     let stored: boolean = false;
+    let prevConfirmed: ConfirmedRecord | null = null;
+    let prevMaterial: MaterialBackup = { item: null, categories: [] };
     try {
       const session: StudySession = this.currentSession();
       for (const note of session.notes) {
@@ -237,6 +262,8 @@ export struct NotesPage {
           if (wasDoubt) {
             note.verify = VerifyState.DOUBT;
           }
+          prevConfirmed = await ConfirmedNoteStore.get(note.id);
+          prevMaterial = await MaterialStore.snapshot(note.id);
           const putOk: boolean = await ConfirmedNoteStore.put(note, session.id, session.course,
             session.scene, session.createdAt);
           if (!putOk) {
@@ -270,15 +297,11 @@ export struct NotesPage {
         target.confidence = prevConfidence;
         target.tags = prevTags;
         if (stored) {
-          try {
-            await ConfirmedNoteStore.remove(target.id);
-            await MaterialStore.remove(target.id);
-          } catch (rollbackError) {
-            console.warn('[FlowNote] correction rollback failed');
-          }
+          await this.restoreConfirmedAndMaterial(target.id, prevConfirmed, prevMaterial);
         }
       }
       this.sessions = [...this.sessions];
+      await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("保存修正失败，请重试"), duration: 2200 });
     } finally {
       this.correctionBusy = false;
@@ -288,10 +311,14 @@ export struct NotesPage {
   // 撤销入库（用户可控）：从数据库移除并重算画像
   private async revokeNote(note: NoteItem): Promise<void> {
     const prevVerify: VerifyState = note.verify;
+    const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
+    const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
     const removed: boolean = await ConfirmedNoteStore.remove(note.id);
     // 入库时镜像进资料库的条目同步移除，保证「入库状态」与资料库/画像资料维度一致
     const matRemoved: boolean = removed ? await MaterialStore.remove(note.id) : false;
     if (!removed || !matRemoved) {
+      // 任一步失败时把已删除的确认记录与资料条目按原样恢复，保证原子性
+      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
       this.sessions = [...this.sessions];
       await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
@@ -303,6 +330,8 @@ export struct NotesPage {
     if (!saved) {
       note.verify = prevVerify;
       this.sessions = [...this.sessions];
+      // 会话未保存成功：恢复内存状态并回滚确认库与资料库，避免界面与持久化状态不一致
+      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
       await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
       return;
@@ -356,9 +385,12 @@ export struct NotesPage {
         next.push(n);
       }
     }
+    const prevConfirmed: ConfirmedRecord | null = await ConfirmedNoteStore.get(note.id);
+    const prevMaterial: MaterialBackup = await MaterialStore.snapshot(note.id);
     const removedConfirmed: boolean = await ConfirmedNoteStore.remove(note.id);
     const removedMat: boolean = removedConfirmed ? await MaterialStore.remove(note.id) : false;
     if (!removedConfirmed || !removedMat) {
+      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
       this.sessions = [...this.sessions];
       await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
@@ -370,7 +402,8 @@ export struct NotesPage {
     if (!saved) {
       session.notes = prevNotes;
       this.sessions = [...this.sessions];
-      await MaterialStore.ensureFromNote(note, session.course, session.scene);
+      // 按快照精确恢复原资料条目与确认记录，避免 ensureFromNote 重建丢失分类/摘要/媒体路径
+      await this.restoreConfirmedAndMaterial(note.id, prevConfirmed, prevMaterial);
       await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 2000 });
       return;
@@ -378,8 +411,12 @@ export struct NotesPage {
     // 仅当没有其他笔记共享该媒体路径时，才回收沙箱文件，避免误删共享音频导致另一条笔记失效
     if (note.mediaUri.length > 0 && note.mediaType !== MediaType.NONE &&
       !this.isMediaUsedByOthers(note.mediaUri, note.id)) {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
+      const context = hostAbilityContext(this.getUIContext());
+      if (context !== null) {
+        DeviceService.removeSandboxMedia(note.mediaUri, context.filesDir);
+      } else {
+        console.warn('[FlowNote] host context unavailable, skip media cleanup');
+      }
     }
     await this.loadConfirmed();
     await ProfileSnapshotStore.refresh(this.sessions);
@@ -413,16 +450,8 @@ export struct NotesPage {
   // 用户采纳 / 忽略：回流校准画像，并把采纳结果写入笔记状态
   private async decideDoubt(item: DoubtItem, adopt: boolean): Promise<void> {
     const changed: boolean = await DoubtDiscoveryService.apply(item, adopt, this.sessions);
-    if (!changed) {
-      showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
-      return;
-    }
-    if (adopt) {
-      // DoubtDiscoveryService.apply 已同步移除资料库镜像，并校验落盘结果
-    }
     this.sessions = [...this.sessions];
-    const saved: boolean = await StorageService.saveSessionsChecked(this.sessions);
-    if (!saved) {
+    if (!changed) {
       await this.loadConfirmed();
       showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
       return;
@@ -662,11 +691,15 @@ export struct NotesPage {
         showToast(this.getUIContext(), { message: t("操作失败，请重试"), duration: 1800 });
         return;
       }
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      for (const uri of mediaUris) {
-        if (!this.isMediaUsedByOthers(uri, '')) {
-          DeviceService.removeSandboxMedia(uri, context.filesDir);
+      const context = hostAbilityContext(this.getUIContext());
+      if (context !== null) {
+        for (const uri of mediaUris) {
+          if (!this.isMediaUsedByOthers(uri, '')) {
+            DeviceService.removeSandboxMedia(uri, context.filesDir);
+          }
         }
+      } else {
+        console.warn('[FlowNote] host context unavailable, skip media cleanup');
       }
       if (this.renamingId === target.id) {
         this.renamingId = '';

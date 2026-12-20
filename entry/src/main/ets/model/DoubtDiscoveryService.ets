@@ -22,7 +22,8 @@ import { ProfileSnapshotStore } from './ProfileSnapshotStore';
 import { PromptBuilder, PromptBundle } from './PromptBuilder';
 import { NlpService, NlpAnalysis } from './NlpService';
 import { ConfirmedNoteStore, ConfirmedRecord } from './ConfirmedNoteStore';
-import { MaterialStore } from './MaterialStore';
+import { MaterialStore, MaterialBackup } from './MaterialStore';
+import { StorageService } from './StorageService';
 import { ReviewScheduler, ReviewSchedule } from './ReviewScheduler';
 import { t } from './I18nService';
 
@@ -566,41 +567,107 @@ export class DoubtDiscoveryService {
     };
   }
 
+  // 回滚采纳已做的存储变更：按快照恢复确认库与资料库
+  private static async restoreAdoptStores(noteId: string, prevConfirmed: ConfirmedRecord | null,
+                                          prevMaterial: MaterialBackup | null): Promise<void> {
+    try {
+      if (prevConfirmed !== null) {
+        await ConfirmedNoteStore.restore(prevConfirmed);
+      } else {
+        await ConfirmedNoteStore.remove(noteId);
+      }
+    } catch (rollbackError) {
+      console.warn('[FlowNote] doubt confirmed rollback failed');
+    }
+    if (prevMaterial !== null) {
+      try {
+        await MaterialStore.restoreSnapshot(noteId, prevMaterial);
+      } catch (rollbackError) {
+        console.warn('[FlowNote] doubt material rollback failed');
+      }
+    }
+  }
+
   // 用户确认：采纳 -> 把对应笔记标记为「待确认」，复习页据此生成错题卡
-  // 同时把反馈回流到画像维度权重
+  // 同时把反馈回流到画像维度权重；任一步失败都回滚，避免部分生效或重复叠加反馈
   static async apply(item: DoubtItem, adopt: boolean,
                      sessions: StudySession[]): Promise<boolean> {
-    const feedbackOk: boolean = await LearnerProfileStore.recordFeedback(item.dimension, adopt);
-    if (!feedbackOk) {
-      return false;
-    }
-    if (!adopt) {
-      return true;
-    }
+    // 先定位目标笔记，笔记不存在时不写反馈，避免对不存在对象产生副作用
+    let target: NoteItem | null = null;
     for (const session of sessions) {
       for (const note of session.notes) {
         if (note.id === item.noteId) {
-          // 已入库的笔记被采纳为疑点后，需同步移出已确认库，避免"已入库"与"待确认"状态不一致
-          if (note.verify === VerifyState.CONFIRMED || note.verify === VerifyState.CORRECTED) {
-            const confirmedRemoved: boolean = await ConfirmedNoteStore.remove(note.id);
-            if (!confirmedRemoved) {
-              return false;
-            }
-            // 同步移除入库时的资料库镜像，避免资料库仍保留「已入库」内容
-            const materialRemoved: boolean = await MaterialStore.remove(note.id);
-            if (!materialRemoved) {
-              return false;
-            }
-          }
-          note.verify = VerifyState.DOUBT;
-          note.doubtAdopted = true;
-          const line: string = t('【AI 疑点 · 用户采纳】') + '"' + item.quote + '" → ' + item.reason;
-          note.editHistory = note.editHistory.length > 0
-            ? note.editHistory + '\n' + line : line;
-          return true;
+          target = note;
+          break;
         }
       }
+      if (target !== null) {
+        break;
+      }
     }
-    return false;
+    if (target === null) {
+      return false;
+    }
+
+    const prevVerify: VerifyState = target.verify;
+    const prevDoubtAdopted: boolean = target.doubtAdopted;
+    const prevHistory: string = target.editHistory;
+    let prevConfirmed: ConfirmedRecord | null = null;
+    let prevMaterial: MaterialBackup | null = null;
+    let removedConfirmed: boolean = false;
+    let removedMaterial: boolean = false;
+
+    if (adopt) {
+      // 已入库的笔记被采纳为疑点后，需同步移出已确认库，避免"已入库"与"待确认"状态不一致
+      if (target.verify === VerifyState.CONFIRMED || target.verify === VerifyState.CORRECTED) {
+        prevConfirmed = await ConfirmedNoteStore.get(target.id);
+        prevMaterial = await MaterialStore.snapshot(target.id);
+        const confirmedRemoved: boolean = await ConfirmedNoteStore.remove(target.id);
+        if (!confirmedRemoved) {
+          await DoubtDiscoveryService.restoreAdoptStores(target.id, prevConfirmed, prevMaterial);
+          return false;
+        }
+        removedConfirmed = true;
+        // 同步移除入库时的资料库镜像，避免资料库仍保留「已入库」内容
+        const materialRemoved: boolean = await MaterialStore.remove(target.id);
+        if (!materialRemoved) {
+          await DoubtDiscoveryService.restoreAdoptStores(target.id, prevConfirmed, prevMaterial);
+          return false;
+        }
+        removedMaterial = true;
+      }
+      target.verify = VerifyState.DOUBT;
+      target.doubtAdopted = true;
+      const line: string = t('【AI 疑点 · 用户采纳】') + '"' + item.quote + '" → ' + item.reason;
+      target.editHistory = target.editHistory.length > 0
+        ? target.editHistory + '\n' + line : line;
+      // 会话落盘成功后再记录画像反馈；失败则回滚笔记状态与入库/资料库变更
+      const saved: boolean = await StorageService.saveSessionsChecked(sessions);
+      if (!saved) {
+        target.verify = prevVerify;
+        target.doubtAdopted = prevDoubtAdopted;
+        target.editHistory = prevHistory;
+        if (removedConfirmed || removedMaterial) {
+          await DoubtDiscoveryService.restoreAdoptStores(target.id, prevConfirmed, prevMaterial);
+        }
+        return false;
+      }
+    }
+
+    const feedbackOk: boolean = await LearnerProfileStore.recordFeedback(item.dimension, adopt);
+    if (!feedbackOk) {
+      if (adopt) {
+        target.verify = prevVerify;
+        target.doubtAdopted = prevDoubtAdopted;
+        target.editHistory = prevHistory;
+        if (removedConfirmed || removedMaterial) {
+          await DoubtDiscoveryService.restoreAdoptStores(target.id, prevConfirmed, prevMaterial);
+        }
+        // 回滚已落盘的会话状态，避免重启后残留「待确认」
+        await StorageService.saveSessionsChecked(sessions);
+      }
+      return false;
+    }
+    return true;
   }
 }

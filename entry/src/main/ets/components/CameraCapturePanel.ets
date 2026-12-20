@@ -3,10 +3,9 @@
 // 真机走标准 JPEG 拍照；模拟器虚拟相机无 JPEG 规格时由 DeviceService 自动降级抓取预览帧。
 
 import { t } from '../model/I18nService';
-import { common } from '@kit.AbilityKit';
 import { Theme } from './Theme';
 import { CaptureResult, DeviceService } from '../model/DeviceService';
-import { showToast } from './SafeUi';
+import { showToast, hostAbilityContext } from './SafeUi';
 
 @Component
 export struct CameraCapturePanel {
@@ -40,7 +39,12 @@ export struct CameraCapturePanel {
       this.errorText = t("相机预览初始化失败");
       return;
     }
-    const res = await DeviceService.startCameraPreview(this.getUIContext().getHostContext() as common.UIAbilityContext, surfaceId);
+    const context = hostAbilityContext(this.getUIContext());
+    if (context === null) {
+      this.errorText = t("相机预览初始化失败");
+      return;
+    }
+    const res = await DeviceService.startCameraPreview(context, surfaceId);
     if (this.disposed) {
       // 初始化完成前页面已关闭，立即释放相机资源
       DeviceService.closeCameraPreview();
@@ -58,7 +62,13 @@ export struct CameraCapturePanel {
       return;
     }
     this.capturing = true;
-    const result: CaptureResult = await DeviceService.captureCameraPreview(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    const context = hostAbilityContext(this.getUIContext());
+    if (context === null) {
+      this.capturing = false;
+      showToast(this.getUIContext(), { message: t("页面上下文不可用，请重试"), duration: 2200 });
+      return;
+    }
+    const result: CaptureResult = await DeviceService.captureCameraPreview(context);
     this.capturing = false;
     if (this.disposed) {
       await DeviceService.closeCameraPreview();

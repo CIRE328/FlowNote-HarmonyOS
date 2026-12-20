@@ -22,8 +22,7 @@ import { DeviceService } from '../model/DeviceService';
 import { DocumentParseService } from '../model/DocumentParseService';
 import { fileIo } from '@kit.CoreFileKit';
 
-import { common } from '@kit.AbilityKit';
-import { showToast } from './SafeUi';
+import { showToast, hostAbilityContext } from './SafeUi';
 
 const ORGANIZE_CANCEL_KEY: string = 'material_organize';
 
@@ -151,7 +150,12 @@ export struct MaterialPanel {
     if (this.libImportBusy) {
       return;
     }
-    const picked = await DeviceService.pickDocument(this.getUIContext().getHostContext() as common.UIAbilityContext, [
+    const context = hostAbilityContext(this.getUIContext());
+    if (context === null) {
+      showToast(this.getUIContext(), { message: t("页面上下文不可用，请重试"), duration: 2200 });
+      return;
+    }
+    const picked = await DeviceService.pickDocument(context, [
       'PDF|.pdf', 'Word|.docx', 'PPT|.pptx', t("文本|.txt,.md")
     ]);
     if (!picked.success) {
@@ -166,7 +170,7 @@ export struct MaterialPanel {
     this.libImportBusy = true;
     let sandboxPath: string = '';
     try {
-      sandboxPath = DeviceService.copyUriToSandbox(this.getUIContext().getHostContext() as common.UIAbilityContext, picked.uri, '.' + suffix);
+      sandboxPath = DeviceService.copyUriToSandbox(context, picked.uri, '.' + suffix);
     } catch (error) {
       this.libImportBusy = false;
       showToast(this.getUIContext(), { message: t("读取文件失败"), duration: 2200 });
@@ -549,7 +553,12 @@ export struct MaterialPanel {
     if (item.mediaUri.length > 0) {
       const stillUsed: boolean = await this.isMediaReferenced(item.mediaUri);
       if (!stillUsed) {
-        DeviceService.removeSandboxMedia(item.mediaUri, (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
+        const context = hostAbilityContext(this.getUIContext());
+        if (context !== null) {
+          DeviceService.removeSandboxMedia(item.mediaUri, context.filesDir);
+        } else {
+          console.warn('[FlowNote] host context unavailable, skip media cleanup');
+        }
       }
     }
     await ProfileSnapshotStore.refresh(this.sessions);

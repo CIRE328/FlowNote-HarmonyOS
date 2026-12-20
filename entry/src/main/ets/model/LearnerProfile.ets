@@ -124,8 +124,9 @@ export class LearnerProfileStore {
   // useful=true 加 1，false 减 1；权重下限 0.5 上限 2，避免极端漂移
   static async recordFeedback(dimKey: string, useful: boolean): Promise<boolean> {
     const map: Record<string, number> = await LearnerProfileStore.loadFeedback();
-    const current: number = map[dimKey] !== undefined ? map[dimKey] : 0;
-    let next: number = current + (useful ? 1 : -1);
+    const hadKey: boolean = map[dimKey] !== undefined;
+    const prevValue: number = map[dimKey] !== undefined ? map[dimKey] : 0;
+    let next: number = prevValue + (useful ? 1 : -1);
     if (next < -4) {
       next = -4;
     }
@@ -137,7 +138,14 @@ export class LearnerProfileStore {
     if (!saved) {
       return false;
     }
-    return await LearnerProfileStore.bumpCalVersion();
+    const versionSaved: boolean = await LearnerProfileStore.bumpCalVersion();
+    if (!versionSaved) {
+      // 版本号写入失败时恢复旧反馈值（未存在的键恢复为 0，权重等价于未记录），避免半写入
+      map[dimKey] = hadKey ? prevValue : 0;
+      await LearnerProfileStore.saveFeedback(map);
+      return false;
+    }
+    return true;
   }
 
   // 反馈值映射为维度权重：1 + feedback * 0.1，钳制在 [0.5, 2]

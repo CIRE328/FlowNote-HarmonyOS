@@ -11,9 +11,9 @@ import { DistributedSyncService } from '../model/DistributedSyncService';
 import { StudySession } from '../model/DataModels';
 import { ThemeModeService } from '../model/ThemeModeService';
 import { Theme } from './Theme';
-import { common, Want } from '@kit.AbilityKit';
+import { Want } from '@kit.AbilityKit';
 import { LLMSettingsPanel } from './LLMSettingsPanel';
-import { showToast } from './SafeUi';
+import { showToast, hostAbilityContext } from './SafeUi';
 
 const APP_VERSION: string = '1.7.0';
 
@@ -150,13 +150,16 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearAllInformation(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      const context = hostAbilityContext(this.getUIContext());
+      const ok = await DataResetService.clearAllInformation(context !== null ? context : undefined);
       if (ok) {
         // 设备校正与外观设置本身已被清除，运行时状态同步回到默认值
         this.override = DeviceOverride.AUTO;
         this.applyCategory();
         this.themeMode = ThemeModeService.SYSTEM;
-        ThemeModeService.apply(ThemeModeService.SYSTEM, this.getUIContext().getHostContext() as common.UIAbilityContext);
+        if (context !== null) {
+          ThemeModeService.apply(ThemeModeService.SYSTEM, context);
+        }
         this.resetRuntimeState();
         // 清除成功后重启应用，避免界面停留在旧语言/旧状态
         await this.restartApplication();
@@ -183,7 +186,8 @@ export struct SettingsPanel {
       if (result.index !== 1) {
         return;
       }
-      const ok = await DataResetService.clearLearningData(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      const context = hostAbilityContext(this.getUIContext());
+      const ok = await DataResetService.clearLearningData(context !== null ? context : undefined);
       if (ok) {
         this.resetRuntimeState();
         showToast(this.getUIContext(), { message: t("已删除笔记、接力与复习进度"), duration: 2200 });
@@ -257,12 +261,17 @@ export struct SettingsPanel {
   private async chooseTheme(mode: string): Promise<void> {
     const normalized: string = ThemeModeService.parse(mode);
     const prevMode: string = this.themeMode;
+    const context = hostAbilityContext(this.getUIContext());
     this.themeMode = normalized;
-    ThemeModeService.apply(normalized, this.getUIContext().getHostContext() as common.UIAbilityContext);
+    if (context !== null) {
+      ThemeModeService.apply(normalized, context);
+    }
     const saved: boolean = await ThemeModeService.save(normalized);
     if (!saved) {
       this.themeMode = prevMode;
-      ThemeModeService.apply(prevMode, this.getUIContext().getHostContext() as common.UIAbilityContext);
+      if (context !== null) {
+        ThemeModeService.apply(prevMode, context);
+      }
       showToast(this.getUIContext(), { message: t("设置保存失败，请重试"), duration: 1800 });
     }
   }
@@ -303,7 +312,11 @@ export struct SettingsPanel {
   }
 
   private async restartApplication(): Promise<void> {
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const ctx = hostAbilityContext(this.getUIContext());
+    if (ctx === null) {
+      console.warn('[FlowNote] host context unavailable, skip restart');
+      return;
+    }
     const want: Want = {
       bundleName: ctx.abilityInfo.bundleName,
       abilityName: ctx.abilityInfo.name
