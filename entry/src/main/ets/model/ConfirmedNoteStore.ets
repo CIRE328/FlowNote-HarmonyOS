@@ -9,8 +9,9 @@
 //   下次调用大模型时读取的就是更新后的画像 —— 形成「确认 → 画像 → 更准的疑点/规划」循环。
 // 【去重】以 noteId 为唯一键，重复确认只更新不新增；修正后再次确认会覆盖证据字段。
 
-import { NoteItem, VerifyState, StudyScene } from './DataModels';
+import { StudySession, NoteItem, VerifyState, StudyScene } from './DataModels';
 import { StorageService } from './StorageService';
+import { MaterialStore } from './MaterialStore';
 
 export interface ConfirmedRecord {
   noteId: string;
@@ -116,6 +117,25 @@ export class ConfirmedNoteStore {
   static async clear(): Promise<void> {
     await StorageService.putString(KEY_DB, '');
     await ConfirmedNoteStore.bumpVersion();
+  }
+
+  // 接力/接续后补齐衍生数据：源端已确认的笔记在目标端补写入已确认记录与资料库
+  static async syncFromSessions(sessions: StudySession[]): Promise<void> {
+    const existing: ConfirmedRecord[] = await ConfirmedNoteStore.all();
+    const existingIds: string[] = [];
+    for (const r of existing) {
+      existingIds.push(r.noteId);
+    }
+    for (const session of sessions) {
+      for (const note of session.notes) {
+        if (note.verify !== VerifyState.CONFIRMED || existingIds.indexOf(note.id) >= 0) {
+          continue;
+        }
+        await ConfirmedNoteStore.put(note, session.id, session.course, session.scene, session.createdAt);
+        await MaterialStore.ensureFromNote(note, session.course, session.scene);
+        existingIds.push(note.id);
+      }
+    }
   }
 
   // 版本戳：画像快照据此判断是否需要重算（避免每次调用都全量统计，减少上下文开销）

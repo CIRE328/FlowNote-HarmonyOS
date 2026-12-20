@@ -48,6 +48,10 @@ export struct NotesPage {
 
   aboutToAppear(): void {
     this.loadConfirmed();
+    // 页面挂载前若已下发恢复的阅读位置，@Watch 不会触发首次赋值，这里主动消费一次
+    if (this.pendingScroll > 0) {
+      this.onPendingScroll();
+    }
   }
 
   aboutToDisappear(): void {
@@ -310,7 +314,13 @@ export struct NotesPage {
                     .borderRadius(Theme.RADIUS_SM)
                     .margin({ right: 8 })
                     .animation({ duration: 200, curve: Curve.EaseOut })
-                    .onClick(() => { this.activeId = s.id; })
+                    .onClick(() => {
+                      if (this.activeId !== s.id) {
+                        this.activeId = s.id;
+                        // 阅读位置按会话记录，切换会话时归零，避免把上一个会话的偏移带入接力包
+                        AppStorage.setOrCreate('flownote_notes_offset', 0);
+                      }
+                    })
                 }, (s: StudySession) => s.id)
               }
             }

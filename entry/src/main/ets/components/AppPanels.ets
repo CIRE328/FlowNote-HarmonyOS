@@ -6,6 +6,7 @@
 import { DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride } from '../model/DeviceTypeService';
 import { StorageService, KEY_DEVICE_OVERRIDE } from '../model/StorageService';
 import { DataResetService } from '../model/DataResetService';
+import { DistributedSyncService } from '../model/DistributedSyncService';
 import { StudySession } from '../model/DataModels';
 import { ThemeModeService } from '../model/ThemeModeService';
 import { Theme } from './Theme';
@@ -197,6 +198,8 @@ export struct SettingsPanel {
     AppStorage.setOrCreate('flownote_relay_status', '');
     AppStorage.setOrCreate('flownote_notes_offset', 0);
     AppStorage.setOrCreate('flownote_pending_scroll', 0);
+    AppStorage.setOrCreate('flownote_pending_dosync', '');
+    DistributedSyncService.resetAll();
     const rev: number = AppStorage.get<number>('flownote_data_rev') ?? 0;
     AppStorage.setOrCreate('flownote_data_rev', rev + 1);
     this.sessions = [];

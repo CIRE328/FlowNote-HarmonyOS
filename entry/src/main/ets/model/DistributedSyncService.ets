@@ -8,26 +8,60 @@
 //  - 需要 ohos.permission.DISTRIBUTED_DATASYNC（user_grant，首次使用时申请）；
 //  - 需要双端登录同一华为账号、开启 WLAN/蓝牙并完成组网；
 //  - 单机无法验证跨设备效果，失败时降级为本地接力包恢复（RelayService 已实现）。
+//
+// 【生命周期】发布端只保留一个共享对象，重复发布前先释放旧对象；订阅端按 sessionId
+// 缓存共享对象与监听句柄，避免被 GC 回收导致同步静默失效，并提供统一的释放方法。
 
 import { distributedDataObject } from '@kit.ArkData';
 import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+
+const DATASYNC_PERMISSION: Permissions = 'ohos.permission.DISTRIBUTED_DATASYNC';
 
 // 共享数据载体（ArkTS 要求显式类）
 class SyncPayload {
   payload: string = '';
 }
 
+// 订阅端句柄：保存共享对象与监听函数引用，便于正确注销
+class SubscriberEntry {
+  object: distributedDataObject.DataObject;
+  listener: (sessionId: string, fields: Array<string>) => void;
+
+  constructor(obj: distributedDataObject.DataObject,
+    listener: (sessionId: string, fields: Array<string>) => void) {
+    this.object = obj;
+    this.listener = listener;
+  }
+}
+
 export class DistributedSyncService {
   private static currentObject: distributedDataObject.DataObject | null = null;
+  private static currentSessionId: string = '';
+  private static subscribers: Map<string, SubscriberEntry> = new Map();
 
-  // 申请分布式数据同步权限
-  static async ensurePermission(context: common.UIAbilityContext): Promise<boolean> {
+  // 同步检查是否已获得分布式数据同步权限（不弹窗）
+  static hasPermission(context: common.Context): boolean {
     try {
       const atManager = abilityAccessCtrl.createAtManager();
-      const permissions: Array<Permissions> = ['ohos.permission.DISTRIBUTED_DATASYNC'];
+      const status = atManager.checkAccessTokenSync(
+        context.applicationInfo.accessTokenId, DATASYNC_PERMISSION);
+      return status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // 申请分布式数据同步权限（已授权时直接返回 true，不再弹窗）
+  static async ensurePermission(context: common.UIAbilityContext): Promise<boolean> {
+    if (DistributedSyncService.hasPermission(context)) {
+      return true;
+    }
+    try {
+      const atManager = abilityAccessCtrl.createAtManager();
+      const permissions: Array<Permissions> = [DATASYNC_PERMISSION];
       const result = await atManager.requestPermissionsFromUser(context, permissions);
-      return result.authResults[0] === 0;
+      return result.authResults.length > 0 && result.authResults[0] === 0;
     } catch (error) {
       const e = error as BusinessError;
       console.warn(`[FlowNote] datasync permission failed: ${e.code}`);
@@ -35,16 +69,23 @@ export class DistributedSyncService {
     }
   }
 
-  // 发布：创建共享对象并返回 sessionId；失败返回空串（调用方降级为本地恢复）
+  // 释放发布端共享对象（重复发布前调用，避免旧对象残留占用同步资源）
+  static releasePublisher(): void {
+    DistributedSyncService.currentObject = null;
+    DistributedSyncService.currentSessionId = '';
+  }
+
+  // 发布（异步等待组网就绪）：创建共享对象并返回 sessionId；失败返回空串（调用方降级为本地恢复）
   static async publish(context: common.Context, payload: string): Promise<string> {
+    DistributedSyncService.releasePublisher();
     try {
       const src = new SyncPayload();
+      src.payload = payload;
       const obj = distributedDataObject.create(context, src);
       const sessionId: string = distributedDataObject.genSessionId();
       await obj.setSessionId(sessionId);
-      // 加入组网后再写入数据，确保对端能收到
-      src.payload = payload;
       DistributedSyncService.currentObject = obj;
+      DistributedSyncService.currentSessionId = sessionId;
       return sessionId;
     } catch (error) {
       const e = error as BusinessError;
@@ -53,21 +94,62 @@ export class DistributedSyncService {
     }
   }
 
-  // 订阅：用 sessionId 加入共享对象，收到远端数据时回调
+  // 同步版发布（供 onContinue 同步回调使用）：未授权或异常时返回空串。
+  // 共享对象与数据已就绪，setSessionId 的异步结果由回调内部处理。
+  static publishSync(context: common.Context, payload: string): string {
+    if (payload.length === 0 || !DistributedSyncService.hasPermission(context)) {
+      return '';
+    }
+    DistributedSyncService.releasePublisher();
+    try {
+      const src = new SyncPayload();
+      src.payload = payload;
+      const obj = distributedDataObject.create(context, src);
+      const sessionId: string = distributedDataObject.genSessionId();
+      DistributedSyncService.currentObject = obj;
+      DistributedSyncService.currentSessionId = sessionId;
+      obj.setSessionId(sessionId).catch((err: BusinessError) => {
+        console.warn(`[FlowNote] datasync publishSync join failed: ${err.code}, ${err.message}`);
+        if (DistributedSyncService.currentObject === obj) {
+          DistributedSyncService.releasePublisher();
+        }
+      });
+      return sessionId;
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] datasync publishSync failed: ${e.code}, ${e.message}`);
+      DistributedSyncService.releasePublisher();
+      return '';
+    }
+  }
+
+  // 订阅：用 sessionId 加入共享对象，收到远端数据时回调。
+  // 内部先确认/申请权限；句柄缓存到 subscribers，避免共享对象被 GC 回收。
   static async subscribe(
-    context: common.Context,
+    context: common.UIAbilityContext,
     sessionId: string,
     onPayload: (payload: string) => void
   ): Promise<boolean> {
+    if (sessionId.length === 0) {
+      return false;
+    }
+    const granted: boolean = await DistributedSyncService.ensurePermission(context);
+    if (!granted) {
+      return false;
+    }
+    // 同一 sessionId 重复订阅时先释放旧句柄
+    DistributedSyncService.unsubscribe(sessionId);
     try {
       const src = new SyncPayload();
       const obj = distributedDataObject.create(context, src);
-      obj.on('change', (sid: string, fields: Array<string>) => {
+      const listener = (sid: string, fields: Array<string>): void => {
         if (src.payload.length > 0) {
           onPayload(src.payload);
         }
-      });
+      };
+      obj.on('change', listener);
       await obj.setSessionId(sessionId);
+      DistributedSyncService.subscribers.set(sessionId, new SubscriberEntry(obj, listener));
       return true;
     } catch (error) {
       const e = error as BusinessError;
@@ -76,8 +158,35 @@ export class DistributedSyncService {
     }
   }
 
+  // 注销指定 sessionId 的订阅
+  static unsubscribe(sessionId: string): void {
+    const entry = DistributedSyncService.subscribers.get(sessionId);
+    if (entry === undefined) {
+      return;
+    }
+    try {
+      entry.object.off('change', entry.listener);
+    } catch (error) {
+      const e = error as BusinessError;
+      console.warn(`[FlowNote] datasync off change failed: ${e.code}`);
+    }
+    DistributedSyncService.subscribers.delete(sessionId);
+  }
+
+  // 清除数据 / 退出时释放全部发布与订阅句柄
+  static resetAll(): void {
+    DistributedSyncService.releasePublisher();
+    const keys: string[] = [];
+    DistributedSyncService.subscribers.forEach((entry: SubscriberEntry, key: string) => {
+      keys.push(key);
+    });
+    for (const key of keys) {
+      DistributedSyncService.unsubscribe(key);
+    }
+  }
+
   // 健康检查：当前是否持有可用的共享对象
   static isActive(): boolean {
-    return DistributedSyncService.currentObject !== null;
+    return DistributedSyncService.currentObject !== null || DistributedSyncService.subscribers.size > 0;
   }
 }

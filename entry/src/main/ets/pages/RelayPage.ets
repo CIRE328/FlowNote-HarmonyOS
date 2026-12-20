@@ -4,6 +4,7 @@
 
 import { StudySession } from '../model/DataModels';
 import { StorageService } from '../model/StorageService';
+import { ConfirmedNoteStore } from '../model/ConfirmedNoteStore';
 import { DeviceTypeService, DeviceCategory, DeviceOverride } from '../model/DeviceTypeService';
 import { RelayService, RelayLogItem, RELAY_LIMIT_BYTES } from '../model/RelayService';
 import { DistributedSyncService } from '../model/DistributedSyncService';
@@ -65,6 +66,10 @@ export struct RelayPage {
   }
 
   private async startRelay(): Promise<void> {
+    if (this.sessions.length === 0) {
+      promptAction.showToast({ message: '本机暂无会话，无法发起接力', duration: 1800 });
+      return;
+    }
     // 读取用户在「设置」中选择的设备覆盖值，随接力包一并记录
     const ovStr: string =
       (AppStorage.get<string>('flownote_device_override') as string) ?? DeviceOverride.AUTO;
@@ -73,9 +78,10 @@ export struct RelayPage {
       DeviceTypeService.parseOverride(ovStr), this.target
     );
 
-    // 尝试发布到分布式数据对象（双设备组网时生效；失败则降级为本地接力包）
+    // 完整笔记（含超过 100KB 的场景）始终尝试发布到分布式数据对象，双设备组网时实时同步；
+    // 失败时仍可通过本地接力包 + 系统接续（未超限时）完成接续
     let distOk: boolean = false;
-    if (!pkg.trimmed && pkg.sessionsJson.length > 0) {
+    if (pkg.sessionsJson.length > 0) {
       const context = getContext(this) as common.UIAbilityContext;
       const granted = await DistributedSyncService.ensurePermission(context);
       if (granted) {
@@ -89,7 +95,11 @@ export struct RelayPage {
     await RelayService.savePackage(pkg);
 
     const toLabel = DeviceTypeService.categoryLabel(this.target);
-    this.relayStatus = '已打包，待在' + toLabel + '接续' + (distOk ? '（已开启跨设备同步）' : '');
+    let status: string = '已打包，待在' + toLabel + '接续' + (distOk ? '（已开启跨设备同步）' : '');
+    if (pkg.trimmed && !distOk) {
+      status = '已打包（本机可接收）；笔记超 100KB，跨设备需授权跨设备同步';
+    }
+    this.relayStatus = status;
     this.continueDevice = '';
     AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
 
@@ -100,7 +110,7 @@ export struct RelayPage {
     log.mode = '发起接力';
     log.noteCount = pkg.noteCount;
     log.byteSize = pkg.byteSize;
-    log.result = pkg.trimmed ? '超限降级(仅ID)' : '打包成功';
+    log.result = pkg.trimmed ? '超限(跨设备同步)' : '打包成功';
     await RelayService.appendLog(log);
 
     await this.refreshLogs();
@@ -111,60 +121,99 @@ export struct RelayPage {
   private async receiveRelay(): Promise<void> {
     const pkg = await RelayService.loadPackage();
     if (pkg === null) {
-      promptAction.showToast({ message: '请先发起接力', duration: 1800 });
+      promptAction.showToast({ message: '请先发起接力，或接力包已过期', duration: 1800 });
       return;
     }
-    const toLabel = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(pkg.toCategory));
+    const actualLabel = DeviceTypeService.categoryLabel(this.effective());
     const fromLabel = DeviceTypeService.categoryLabel(DeviceTypeService.parseCategory(pkg.fromCategory));
     const restored = RelayService.restoreSessions(pkg);
 
-    if (restored !== null) {
-      for (const s of restored) {
-        if (s.id === pkg.sessionId) {
-          s.device = toLabel;
-        }
+    // 合并恢复：保留本机已有会话与本地独有笔记，避免直接覆盖造成数据丢失
+    if (restored !== null && restored.length > 0) {
+      const merged: StudySession[] = RelayService.mergeSessions(this.sessions, restored, actualLabel);
+      this.sessions = merged;
+      try {
+        await StorageService.saveSessions(merged);
+        await ConfirmedNoteStore.syncFromSessions(merged);
+      } catch (err) {
+        console.warn('[FlowNote] receiveRelay save failed');
       }
-      this.sessions = restored;
-      await StorageService.saveSessions(restored);
     }
-    this.activeId = pkg.sessionId;
-    // 恢复阅读位置：笔记页监听该值后自动滚动
-    if (pkg.scrollOffset > 0) {
-      AppStorage.setOrCreate('flownote_pending_scroll', pkg.scrollOffset);
+    // 只有本机存在该会话时才切换，避免 activeId 悬空导致界面展示无关会话
+    if (RelayService.hasSession(this.sessions, pkg.sessionId)) {
+      this.activeId = pkg.sessionId;
+    }
+
+    // 仅同类设备（本机闭环/同形态）恢复像素滚动位置；跨设备屏幕尺寸不同，避免跳到错误位置
+    if (pkg.scrollOffset > 0 && fromLabel === actualLabel) {
+      this.applyPendingScroll(pkg.scrollOffset);
     }
 
     // 若接力包携带分布式会话，订阅远端最新数据（双设备组网时生效）
+    let distAttempted: boolean = false;
+    let distOk: boolean = false;
     if (pkg.distributedSessionId.length > 0) {
+      distAttempted = true;
       const context = getContext(this) as common.UIAbilityContext;
-      const localJson: string = StorageService.encodeSessions(this.sessions);
-      await DistributedSyncService.subscribe(context, pkg.distributedSessionId, (payload: string) => {
-        if (payload.length > 0 && payload !== localJson) {
-          const remote = StorageService.decodeSessions(payload);
-          if (remote.length > 0) {
-            this.sessions = remote;
-            StorageService.saveSessions(remote);
-            promptAction.showToast({ message: '已同步其他设备的最新笔记', duration: 2000 });
-          }
-        }
-      });
+      const targetSessionId: string = pkg.sessionId;
+      distOk = await DistributedSyncService.subscribe(context, pkg.distributedSessionId,
+        (payload: string) => {
+          this.applyRemotePayload(payload, targetSessionId, actualLabel);
+        });
     }
 
-    this.continueDevice = '已在' + toLabel + '接续';
-    this.relayStatus = restored !== null ? '已恢复 ' + pkg.noteCount + ' 条笔记' : '仅恢复任务标识';
+    this.continueDevice = '已在' + actualLabel + '接续';
+    let status: string = '';
+    if (restored !== null && restored.length > 0) {
+      status = '已恢复 ' + pkg.noteCount.toString() + ' 条笔记';
+    } else if (distOk) {
+      status = '仅恢复会话标识，等待其他设备同步完整笔记';
+    } else if (distAttempted) {
+      status = '仅恢复会话标识（跨设备同步未连接）';
+    } else {
+      status = '仅恢复会话标识（接力包未携带完整笔记）';
+    }
+    this.relayStatus = status;
     AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, this.relayStatus);
 
     const log = new RelayLogItem();
     log.time = RelayService.formatTime(Date.now());
     log.from = fromLabel;
-    log.to = toLabel;
+    log.to = actualLabel;
     log.mode = '接收接力';
     log.noteCount = pkg.noteCount;
     log.byteSize = pkg.byteSize;
-    log.result = restored !== null ? '恢复成功' : '仅恢复ID';
+    log.result = restored !== null && restored.length > 0 ? '恢复成功' :
+      (distOk ? '等待跨设备同步' : '仅恢复ID');
     await RelayService.appendLog(log);
 
     await this.refreshLogs();
     promptAction.showToast({ message: this.relayStatus, duration: 1800 });
+  }
+
+  // 恢复阅读位置：先归零再写入，保证连续两次相同偏移也能触发笔记页的 @Watch
+  private applyPendingScroll(offset: number): void {
+    AppStorage.setOrCreate('flownote_pending_scroll', 0);
+    AppStorage.setOrCreate('flownote_pending_scroll', offset);
+  }
+
+  // 订阅回调：收到其他设备的最新会话数据后合并并持久化
+  private applyRemotePayload(payload: string, targetSessionId: string, deviceLabel: string): void {
+    const remote: StudySession[] | null = RelayService.decodeSessions(payload);
+    if (remote === null || remote.length === 0) {
+      return;
+    }
+    const merged: StudySession[] = RelayService.mergeSessions(this.sessions, remote, deviceLabel);
+    this.sessions = merged;
+    StorageService.saveSessions(merged);
+    ConfirmedNoteStore.syncFromSessions(merged);
+    if (RelayService.hasSession(merged, targetSessionId)) {
+      this.activeId = targetSessionId;
+    }
+    const status: string = '已同步其他设备的最新笔记';
+    this.relayStatus = status;
+    AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
+    promptAction.showToast({ message: status, duration: 1800 });
   }
 
   private async refreshLogs(): Promise<void> {
@@ -179,7 +228,11 @@ export struct RelayPage {
       return;
     }
     const percent = Math.round(pkg.byteSize / RELAY_LIMIT_BYTES * 100);
-    this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（占 100KB 的 ${percent}%）`;
+    if (pkg.trimmed) {
+      this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（超出 100KB，跨设备经分布式同步）`;
+    } else {
+      this.packageInfo = `接力包 ${pkg.noteCount} 条 · ${pkg.byteSize}B（占 100KB 的 ${percent}%）`;
+    }
   }
 
   private deviceIcon(category: DeviceCategory): Resource {
@@ -321,6 +374,13 @@ export struct RelayPage {
           .backgroundColor(Theme.ACCENT_LIGHT)
           .borderRadius(Theme.RADIUS_MD)
           .onClick(() => { this.receiveRelay(); })
+          .margin({ bottom: Theme.SP_SM })
+
+        Text('接力内容源自笔记页面所选内容')
+          .fontSize(Theme.FS_TINY)
+          .fontColor(Theme.TEXT_HINT)
+          .width('100%')
+          .textAlign(TextAlign.Center)
           .margin({ bottom: Theme.SP_MD })
 
         // 状态反馈（有内容才显示，避免空占位）

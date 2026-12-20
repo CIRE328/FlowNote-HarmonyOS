@@ -30,6 +30,7 @@ import {
   DeviceTypeService, DeviceProfile, DeviceCategory, DeviceOverride
 } from '../model/DeviceTypeService';
 import { RelayService, RelayPackage } from '../model/RelayService';
+import { DistributedSyncService } from '../model/DistributedSyncService';
 import { ThemeModeService } from '../model/ThemeModeService';
 
 const DOMAIN: number = 0x5200;
@@ -39,6 +40,13 @@ export default class EntryAbility extends UIAbility {
 
   private mainWindow: window.Window | null = null;
   private initTask: Promise<void> | null = null;
+  // 存储是否已初始化完成（决定接续数据是立即持久化还是交给 initData 合并落盘）
+  private dataInitialized: boolean = false;
+  // 冷启动时收到接续数据，需在 initData 中与本地已存会话合并并落盘
+  private pendingContinuation: boolean = false;
+  // 系统接续待订阅的分布式会话及对应的笔记会话 ID
+  private pendingSyncSessionId: string = '';
+  private pendingSyncTargetSessionId: string = '';
 
   // 应用启动：初始化数据 + 恢复可能的接续数据
   // 注意：生命周期方法签名必须保持 void，异步初始化放入独立方法
@@ -51,22 +59,47 @@ export default class EntryAbility extends UIAbility {
 
   private async initData(): Promise<void> {
     await StorageService.init(this.context);
-    // 接续恢复的数据优先，不用本地缓存覆盖
-    const continued: StudySession[] | undefined = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS);
-    if (continued != null && continued.length > 0) {
-      return;
+    if (this.pendingContinuation) {
+      this.pendingContinuation = false;
+      const continued: StudySession[] | undefined = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS);
+      if (continued != null && continued.length > 0) {
+        // 冷启动接续：与本地已存会话合并（保留本地会话），再持久化，避免重启后丢失接续内容
+        const saved: StudySession[] = await StorageService.loadSessions();
+        const merged: StudySession[] = RelayService.mergeSessions(saved, continued, this.currentDeviceLabel());
+        AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
+        const active: string | undefined = AppStorage.get<string>(AppStateKeys.ACTIVE_ID);
+        if (active == null || active.length === 0 || !RelayService.hasSession(merged, active)) {
+          AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, merged.length > 0 ? merged[0].id : '');
+        }
+        await StorageService.saveSessions(merged);
+        await ConfirmedNoteStore.syncFromSessions(merged);
+        await this.backfillConfirmedMaterials(merged);
+        this.dataInitialized = true;
+        return;
+      }
     }
     const saved: StudySession[] = await StorageService.loadSessions();
     const merged: StudySession[] = await this.restoreMissingNotes(saved);
     if (merged.length > 0) {
       AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
       const active: string | undefined = AppStorage.get<string>(AppStateKeys.ACTIVE_ID);
-      if (active == null || active.length === 0) {
+      if (active == null || active.length === 0 || !RelayService.hasSession(merged, active)) {
         AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, merged[0].id);
       }
       await StorageService.saveSessions(merged);
       await this.backfillConfirmedMaterials(merged);
     }
+    this.dataInitialized = true;
+  }
+
+  // 当前生效设备类别（与设置页的手动覆盖保持一致）
+  private currentDeviceLabel(): string {
+    const profile: DeviceProfile = DeviceTypeService.detect();
+    const overrideStr: string =
+      (AppStorage.get<string>(AppStateKeys.DEVICE_OVERRIDE) as string) ?? DeviceOverride.AUTO;
+    const category: DeviceCategory = DeviceTypeService.effectiveCategory(
+      profile, DeviceTypeService.parseOverride(overrideStr));
+    return DeviceTypeService.categoryLabel(category);
   }
 
   // 已入库但资料库中缺失的笔记，启动时补写入资料库
@@ -221,26 +254,58 @@ export default class EntryAbility extends UIAbility {
       return;
     }
 
+    const currentLabel: string = this.currentDeviceLabel();
+
     // 优先：完整接力包
     const pkgValue: Object | undefined = want.parameters['relayPackage'];
     if (pkgValue != null) {
       const pkg: RelayPackage | null = RelayService.fromJson(pkgValue as string);
       if (pkg !== null) {
         const restored: StudySession[] | null = RelayService.restoreSessions(pkg);
+        const existing: StudySession[] = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS) ?? [];
+        let merged: StudySession[] = existing;
         if (restored !== null && restored.length > 0) {
-          AppStorage.setOrCreate(AppStateKeys.SESSIONS, restored);
-          hilog.info(DOMAIN, TAG, 'continuation restored %{public}d sessions', restored.length);
+          // 合并而非覆盖：保留目标端本地会话与本地独有笔记
+          merged = RelayService.mergeSessions(existing, restored, currentLabel);
+          AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
+          if (this.dataInitialized) {
+            // 热启动：存储已就绪，立即落盘并补齐目标端衍生数据
+            StorageService.saveSessions(merged);
+            ConfirmedNoteStore.syncFromSessions(merged);
+          } else {
+            // 冷启动：等 StorageService.init 完成后由 initData 合并并落盘
+            this.pendingContinuation = true;
+          }
+          // 仅同类设备恢复像素滚动位置，跨设备屏幕尺寸不同不恢复，避免跳到错误位置
+          const fromLabel: string = DeviceTypeService.categoryLabel(
+            DeviceTypeService.parseCategory(pkg.fromCategory));
+          if (pkg.scrollOffset > 0 && fromLabel === currentLabel) {
+            AppStorage.setOrCreate('flownote_pending_scroll', 0);
+            AppStorage.setOrCreate('flownote_pending_scroll', pkg.scrollOffset);
+          }
         }
-        AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, pkg.sessionId);
-        // 恢复源端阅读位置
-        if (pkg.scrollOffset > 0) {
-          AppStorage.setOrCreate('flownote_pending_scroll', pkg.scrollOffset);
+        // 只有本机存在该会话时才切换，避免 activeId 悬空
+        if (RelayService.hasSession(merged, pkg.sessionId)) {
+          AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, pkg.sessionId);
         }
-        const toCategory: DeviceCategory = DeviceTypeService.parseCategory(pkg.toCategory);
-        const toLabel: string = DeviceTypeService.categoryLabel(toCategory);
-        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, '已在' + toLabel + '接续');
-        AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS,
-          restored !== null ? '已从其他设备恢复 ' + pkg.noteCount + ' 条笔记' : '数据超限，仅恢复会话索引');
+        // 待订阅的分布式数据对象：在窗口内容加载后申请权限并订阅
+        if (pkg.distributedSessionId.length > 0) {
+          this.pendingSyncSessionId = pkg.distributedSessionId;
+          this.pendingSyncTargetSessionId = pkg.sessionId;
+          AppStorage.setOrCreate('flownote_pending_dosync', pkg.distributedSessionId);
+        }
+        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, '已在' + currentLabel + '接续');
+        let status: string = '';
+        if (restored !== null && restored.length > 0) {
+          status = '已从其他设备恢复 ' + pkg.noteCount.toString() + ' 条笔记';
+        } else if (pkg.distributedSessionId.length > 0) {
+          status = '仅恢复会话索引，等待跨设备同步完整笔记';
+        } else {
+          status = '接力包数据超限，未携带完整笔记';
+        }
+        AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, status);
+        hilog.info(DOMAIN, TAG, 'continuation restored=%{public}s trimmed=%{public}s',
+          restored !== null ? 'true' : 'false', pkg.trimmed ? 'true' : 'false');
         return;
       }
     }
@@ -251,7 +316,7 @@ export default class EntryAbility extends UIAbility {
       const continuedId: string = idValue as string;
       if (continuedId.length > 0) {
         AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, continuedId);
-        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, '已从其他设备接续');
+        AppStorage.setOrCreate(AppStateKeys.CONTINUE_DEVICE, '已在' + currentLabel + '接续');
       }
     }
   }
@@ -275,7 +340,52 @@ export default class EntryAbility extends UIAbility {
       // 避免系统在下拉通知中心、进入多任务时把“系统状态栏底色”恢复为白色。
       this.setColorBar(windowStage);
       this.applySavedThemeMode();
+      // 系统接续若携带分布式会话，在界面就绪后申请权限并订阅远端完整笔记
+      this.trySubscribePendingSync();
     });
+  }
+
+  // 订阅系统接续带来的分布式数据对象（超限降级或实时同步场景）
+  private async trySubscribePendingSync(): Promise<void> {
+    const sessionKey: string = AppStorage.get<string>('flownote_pending_dosync') ?? '';
+    if (sessionKey.length === 0) {
+      return;
+    }
+    AppStorage.setOrCreate('flownote_pending_dosync', '');
+    const targetSessionId: string = this.pendingSyncTargetSessionId;
+    const granted: boolean = await DistributedSyncService.ensurePermission(this.context);
+    if (!granted) {
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '跨设备同步未授权，无法接收完整笔记');
+      return;
+    }
+    const ok: boolean = await DistributedSyncService.subscribe(this.context, sessionKey,
+      (payload: string) => {
+        this.applyRemoteSessions(payload, targetSessionId);
+      });
+    if (!ok) {
+      AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '跨设备同步未连接，仅恢复会话索引');
+    }
+  }
+
+  // 收到远端最新会话：合并本地数据并持久化，同时补齐已确认资料
+  private applyRemoteSessions(payload: string, targetSessionId: string): void {
+    const remote: StudySession[] | null = RelayService.decodeSessions(payload);
+    if (remote === null || remote.length === 0) {
+      return;
+    }
+    const currentLabel: string = this.currentDeviceLabel();
+    const existing: StudySession[] = AppStorage.get<StudySession[]>(AppStateKeys.SESSIONS) ?? [];
+    const merged: StudySession[] = RelayService.mergeSessions(existing, remote, currentLabel);
+    AppStorage.setOrCreate(AppStateKeys.SESSIONS, merged);
+    StorageService.saveSessions(merged);
+    if (RelayService.hasSession(merged, targetSessionId)) {
+      AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, targetSessionId);
+    } else if (RelayService.hasSession(merged, remote[0].id)) {
+      AppStorage.setOrCreate(AppStateKeys.ACTIVE_ID, remote[0].id);
+    }
+    AppStorage.setOrCreate(AppStateKeys.RELAY_STATUS, '已同步其他设备的完整笔记');
+    ConfirmedNoteStore.syncFromSessions(merged);
+    this.backfillConfirmedMaterials(merged);
   }
 
   // 应用上次保存的外观模式（跟随系统 / 浅色 / 深色）
@@ -414,11 +524,23 @@ export default class EntryAbility extends UIAbility {
     const pkg: RelayPackage = RelayService.build(
       sessions, activeId, profile, from, override, target
     );
-    wantParam['relayPackage'] = RelayService.toJson(pkg);
+
+    // 把完整笔记同步发布到分布式数据对象，供目标端在超限或实时同步时拉取
+    const syncSessionId: string = DistributedSyncService.publishSync(this.context, pkg.sessionsJson);
+    if (syncSessionId.length > 0) {
+      pkg.distributedSessionId = syncSessionId;
+    }
+    // 笔记超过 100KB 且没有可用的跨设备同步会话时，明确拒绝而不是静默丢失完整笔记
+    if (pkg.trimmed && pkg.distributedSessionId.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'onContinue reject: oversized package without datasync session');
+      return AbilityConstant.OnContinueResult.REJECT;
+    }
+    // 超限时 toWantJson 会剔除 sessionsJson，保证 wantParam 整体 < 100KB
+    wantParam['relayPackage'] = RelayService.toWantJson(pkg);
     wantParam['activeSessionId'] = activeId;
     wantParam['sessionTitle'] = pkg.sessionTitle;
-    hilog.info(DOMAIN, TAG, 'onContinue AGREE, bytes=%{public}d, trimmed=%{public}s',
-      pkg.byteSize, pkg.trimmed ? 'true' : 'false');
+    hilog.info(DOMAIN, TAG, 'onContinue AGREE, bytes=%{public}d, trimmed=%{public}s, sync=%{public}s',
+      pkg.byteSize, pkg.trimmed ? 'true' : 'false', pkg.distributedSessionId.length > 0 ? 'true' : 'false');
     return AbilityConstant.OnContinueResult.AGREE;
   }
 
@@ -437,6 +559,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    DistributedSyncService.resetAll();
     hilog.info(DOMAIN, TAG, 'onDestroy');
   }
 }
