@@ -173,7 +173,7 @@ struct Index {
       })
       // 鸿蒙官方悬浮胶囊页签样式：原生沉浸光感材质 + 渐变遮罩 + 官方默认尺寸与底部间距
       .barFloatingStyle({
-        barBottomMargin: Theme.TAB_BAR_MARGIN + this.getUIContext().px2vp(this.avoidBottomPx),
+        barBottomMargin: Theme.TAB_BAR_MARGIN,
         gradientMask: {
           maskColor: Theme.TAB_GRADIENT_MASK,
           maskHeight: 92
@@ -232,14 +232,14 @@ struct Index {
   }
 
   // 顶部强调型大标题悬浮栏：左对齐大标题 + 最右侧圆形菜单按钮。
-  // 遵循官方标题栏规范：Title_L（30vp Bold）大标题、标题区 72vp（含顶部 8vp 内边距），
+  // 遵循官方标题栏规范：Title_L（25vp Bold）标题、标题区 56vp（含顶部 8vp 内边距），
   // 顶部不设底色，只依赖内容层的线性渐变模糊（linearGradientBlur），内容上滑时模糊逐渐加重。
   @Builder
   topHeader() {
     Column() {
       Row() {
         Text(t(PAGE_TITLE_KEYS[this.currentTab]))
-          .fontSize(30)
+          .fontSize(25)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
           .maxLines(1)

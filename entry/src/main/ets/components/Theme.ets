@@ -53,8 +53,8 @@ export class Theme {
   // ===== 原生悬浮栏尺寸 =====
   // 顶栏内容高度、顶栏底部渐变模糊过渡高度、底部悬浮胶囊 Tab 栏高度与最小边距
   // 尺寸与官方 HdsTabs 悬浮胶囊规范一致：胶囊高度 56vp、距底部默认 28vp
-  // 顶部强调型大标题栏：遵循官方标题栏规范（总高 112vp = 状态栏避让 + 72vp 标题区）
-  static readonly HEADER_HEIGHT: number = 72;
+  // 顶部强调型大标题栏：遵循官方标题栏规范（状态栏避让 + 56vp 标题区 + 8vp 底部渐变过渡）
+  static readonly HEADER_HEIGHT: number = 56;
   static readonly HEADER_FADE: number = 8;
   static readonly TAB_BAR_HEIGHT: number = 56;
   static readonly TAB_BAR_MARGIN: number = 28;
