@@ -26,6 +26,7 @@ local.properties
 **/local.properties
 
 # 签名与密钥文件
+.sign/
 key/
 *.p12
 *.p7b
