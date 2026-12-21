@@ -1,13 +1,13 @@
 # FlowNote · 接力式 AI 学习流（HarmonyOS NEXT 可运行工程）
 
-赛题一「AI 赋能学习生产力」参赛作品的可运行版本（当前版本 1.7.0）。工程为 HarmonyOS NEXT 原生应用（Stage 模型，最低 API 26.0.0 / HarmonyOS 7.0.0），可直接导入 DevEco Studio（26.0.0 或更新版本）编译运行。
+赛题一「AI 赋能学习生产力」参赛作品的可运行版本（当前版本 1.7.0）。工程为 HarmonyOS NEXT 原生应用（Stage 模型，最低 API 26.0.0 / HarmonyOS 7.0.0），可直接导入 DevEco Studio（26.0.0 或更新版本）编译运行。本应用适配华为直板手机、阔直板手机、大折叠、三折叠、阔折叠、平板电脑与鸿蒙笔记本电脑；已登录华为开发者网站申请发布签名，正在准备上架华为应用市场。
 
 ## 一、快速开始
 
 1. 打开 DevEco Studio（需 26.0.0 或更新版本，以匹配项目最低 API 26.0.0 / HarmonyOS 7.0.0），选择 `File > Open`，选中本目录。
 2. 等待依赖同步（首次需联网下载 hvigor 依赖）。
 3. 连接真机或启动模拟器，选择 `entry` 模块，点击 Run。
-4. 首次启动为**空白数据**，主程序不会自动注入任何演示/测试数据，真实内容全部来自用户采集或导入。笔记页顶部提供会话切换条（含「＋ 新建」「管理」入口，可新建会话、重命名/改课程、删除会话）。如需在设备上自检，可打开左上角菜单 →「测试入口（临时）」运行内置测试集（测试代码与夹具位于 `entry/src/test`，仅使用内存数据，不写入用户笔记与设置；正式发布前需移除该临时入口）。
+4. 首次启动为**空白数据**，主程序不会自动注入任何演示/测试数据，真实内容全部来自用户采集或导入。笔记页顶部提供会话切换条（含「＋ 新建」「管理」入口，可新建会话、重命名/改课程、删除会话）。如需自检，可运行 `entry/src/test` 下的 `@ohos/hypium` 本地单元测试（15 个用例，仅使用内存数据，不写入用户笔记与设置）；应用内「测试入口（临时）」与 `TestPanel` 已移除。
 5. **（可选）接入云端大模型**：右上角菜单 →「设置」→「在线大模型」，填入兼容 OpenAI `/chat/completions` 协议的服务地址、API Key 与模型名并开启（输入框不预填默认值）。服务地址必须以 `https://` 开头，否则保存/测试连接会被拒绝并弹窗提示；API Key 由系统 Asset Store 加密保存。不填也能使用全部端侧功能；总开关关闭时不会发出任何网络请求。同一面板的「详细功能设置」提供 6 个云端功能子开关（采集后自动翻译、音频云端转写、疑点发现、资料整理与摘要、目标与学习计划、画像问答与技能编排），变更自动保存；关闭后有本地能力的 4 项自动改用端侧能力并如实标注来源，无本地替代的 2 项跳过请求并给出提示。
 6. **（可选）联网检索**：资料整理默认使用内置必应 RSS 搜索（无需 Key）；如需自有检索服务，可在「设置 → 在线大模型」下方的「联网检索」区填入支持 `GET ?q=关键词` 的端点（自定义端点优先）。自定义端点同样必须以 `https://` 开头，否则保存/测试连接会被拒绝并弹窗提示；自定义端点不可用（超时、非 200、结果不可解析等）时**不再自动回退内置必应**，避免把查询词发给用户未配置的第三方服务，而是如实标注「未联网检索」并在整理结果中说明原因。
 7. **界面语言**：应用界面支持「简体中文」与「English」两种显示语言，默认简体中文；在「设置 → 语言」点击另一语言后会立即弹窗提示需要重新启动应用：点击「取消」不写入设置、保持原语言，点击「确定」保存语言到本机（Preferences `language`，`zh-CN` / `en-US`）并调用 `UIAbilityContext.restartApp()` 自动重启应用，全面切换到目标语言，后续启动自动恢复，桌面元服务卡片同步语言。全部静态界面文案（页面、菜单面板、弹窗、状态提示）及端侧服务输出（画像维度与数据口径、复习排期、计划、疑点、资料整理、OCR/语音/导入/解析/检索/云端错误提示、通知等）均已接入英文翻译，词典缺失键检查为 0；英文模式下云端提示词、画像紧凑上下文、资料分类名与理由、疑点原因与建议、目标计划均按英文输出，复习卡出题支持英文定义句式，疑点端侧降级与分词回退补充英文词表/停用词（中英文笔记规则均生效）；持久化会话标题、设备标签与接力日志字段使用语言无关规范值并在展示时翻译；语言切换仅影响界面显示文案，不改变任何功能逻辑、业务数据、用户笔记内容与存储结构。
@@ -58,7 +58,6 @@ FlowNote/
 │   │   │   ├── CameraCapturePanel.ets 拍照识别取景面板（实时预览 + 确认拍照）
 │   │   │   ├── PieChart.ets          Canvas 自绘饼图
 │   │   │   ├── DoubtPanel.ets / MaterialPanel.ets / GoalPanel.ets 疑点、资料、目标面板
-│   │   │   ├── TestPanel.ets         临时验收测试入口（调用 entry/src/test，正式发布前移除）
 │   │   │   └── CommonComponents.ets  状态标签/章节标题/笔记卡片
 │   │   ├── entryformability/EntryFormAbility.ets 元服务卡片提供方
 │   │   ├── widget/pages/WidgetCard.ets 桌面卡片（待复习数量）
@@ -73,7 +72,7 @@ FlowNote/
 │   └── resources/                   base/ 与 dark/（字符串/浅深色颜色/页面配置/图标）
 ├── entry/src/test/                  测试代码与测试数据夹具（不进入主程序启动注入流程）
 │   ├── TestData.ets                 4 会话 / 14 条记录夹具 + 超限会话夹具
-│   ├── TestSuite.ets                14 个核心用例（应用内测试入口与本地单测共用）
+│   ├── TestSuite.ets                15 个核心用例（仅 @ohos/hypium 本地单测使用）
 │   ├── LocalUnit.test.ets           @ohos/hypium 本地单元测试用例
 │   └── List.test.ets                本地单元测试套件入口
 └── 各 json5 / hvigorfile.ts 工程配置
@@ -130,7 +129,7 @@ FlowNote/
 
 ### 3. 设备识别与接力
 
-**设备识别只看硬件类型 `deviceInfo.deviceType`，不使用屏幕宽度或断点**：
+**设备识别只看硬件类型 `deviceInfo.deviceType`，不使用屏幕宽度或断点**；本应用适配华为直板手机、阔直板手机、大折叠、三折叠、阔折叠、平板电脑与鸿蒙笔记本电脑：
 
 | deviceType | 归类 | 说明 |
 |-----------|------|------|
@@ -139,7 +138,7 @@ FlowNote/
 | `2in1`（部分版本为 `pc`） | 电脑 | 鸿蒙电脑、折叠电脑，不按手机处理 |
 | `tv` / `wearable` / `car` 等 | 手机（如实标注） | 可手动校正 |
 
-折叠能力 `display.isFoldable()` / `getFoldStatus()` / `foldStatusChange` 仅辅助展示（如「折叠电脑」「三折展开态」），不改变归类；`FoldStatus ≥ 11` 为双折叠轴状态。`module.json5` 的 `deviceTypes` 已声明 `default`、`tablet`、`2in1`。设置面板提供「跟随自动 / 手机 / 平板 / 电脑」四选一，Preferences 持久化且优先级高于自动识别；接力页顶部只用一行显示当前生效设备。
+折叠能力 `display.isFoldable()` / `getFoldStatus()` / `foldStatusChange` 仅辅助展示（如「折叠电脑」「三折展开态」），不改变归类；`FoldStatus ≥ 11` 为双折叠轴状态。`module.json5` 的 `deviceTypes` 已声明 `default`、`tablet`、`2in1`。设置面板提供「跟随自动 / 手机 / 平板 / 电脑」四选一，Preferences 持久化且优先级高于自动识别；接力页顶部只用一行显示当前生效设备。界面布局、相机预览与拍照方向随屏幕尺寸、旋转角度与折叠状态自适应。
 
 **接力能力**：
 - **打包**：只打包笔记页面当前所选会话（笔记、来源、置信度、校验状态）与设备信息，带 FNV-1a 校验和与字段完整性校验，按 UTF-8 编码纯算法精确计算字节数并校验 **100KB 上限**；超限时 `wantParam` 自动剔除笔记正文，完整数据改由分布式数据对象同步（本地保存的接力包仍保留完整数据，本机可直接接收）。
@@ -178,7 +177,7 @@ FlowNote/
 | `@Entry` 参数提醒 | 1 | **0** | `widget/pages/WidgetCard.ets` 增加 `const widgetStorage: LocalStorage = new LocalStorage()`，改为 `@Entry(widgetStorage)`，满足 `@LocalStorageProp` 的显式存储要求，卡片数据协议与界面不变 |
 | **合计** | **413** | **0** | — |
 
-验证方式：全量 `clean` 后重新 `assembleHap`，编译输出告警总数为 0；本地单元测试 `Tests run: 14, Failure: 0, Error: 0, Pass: 14, Ignore: 0`。真机建议复测一次桌面卡片、状态栏配色、语言切换重启与拍照/选图流程。
+验证方式：全量 `clean` 后重新 `assembleHap`，编译输出告警总数为 0；本地单元测试 `Tests run: 15, Failure: 0, Error: 0, Pass: 15, Ignore: 0`。真机建议复测一次桌面卡片、状态栏配色、语言切换重启与拍照/选图流程。发布签名已登录华为开发者网站提交申请，正在准备上架华为应用市场。
 
 ## 五、AI 能力边界：端侧模型 / 端侧规则 / 云端大模型
 
@@ -244,9 +243,9 @@ FlowNote/
 - **function calling / jsonMode 兼容性差异**：部分服务商不支持 `tools` 或 `response_format`，按上述策略降级并如实标注。
 - **疑点建议仍是 AI 推断**：`reason` 可能不准确，采纳前须用户确认，采纳后仅标记「待确认」并留痕，不自动改写笔记正文；若该笔记此前已入库，采纳时会同步移出已确认库与资料库镜像，重新确认后再入库。
 - **画像为统计而非测评**：术语热度未做同义词合并，掌握度仅覆盖产生过复习反馈的卡片；样本（已确认记录 + 上传资料）不足 3 条时提示不稳定，不宣称是心理学测评。
-- **无内置演示/测试数据**：主程序启动时不再注入任何示例会话；测试数据夹具（`TestData.ets`，4 会话 / 14 条记录 + 超限会话）仅存在于 `entry/src/test`，由临时测试入口与本地单元测试使用，不会写入用户数据。清除全部信息后重启保持为空。
+- **无内置演示/测试数据**：主程序启动时不再注入任何示例会话；测试数据夹具（`TestData.ets`，4 会话 / 14 条记录 + 超限会话）仅存在于 `entry/src/test`，仅由 `@ohos/hypium` 本地单元测试使用（应用内临时测试入口与 `TestPanel` 已移除），不会写入用户数据。清除全部信息后重启保持为空。
 - **系统级接续不支持模拟器**：需两台同一账号、开启 WLAN/蓝牙与「多设备协同 > 接续」的真机；模拟器可用「接收接力」验证本地打包—恢复。100KB 超限时 wantParam 仅传会话索引，完整数据经分布式数据对象同步（需双设备组网并授权；未授权时会明确拒绝或提示）；媒体文件不随包迁移（目标端图片失效显示占位、音频播放失败如实提示），复习排程进度不迁移；接力包接收成功后即清除，旧包不能重复应用。
-- **持久化范围**：会话、修正历史、接力包、设备覆盖、掌握度、提醒开关、接力日志、云端配置（不含密钥）、画像校准与反馈权重、画像 JSON 快照与签名、已确认记录库、资料库、目标与计划、外观模式、界面语言（`language`，默认 `zh-CN`）均用 Preferences 保存在本机；API Key 与检索 Key 通过 Asset Store 加密保存。项目尚未公开发布，已移除旧版本明文密钥迁移、旧版画像快照补字段、旧版恢复会话标题兼容等迁移代码，也不再保留演示数据播种标记。
+- **持久化范围**：会话、修正历史、接力包、设备覆盖、掌握度、提醒开关、接力日志、云端配置（不含密钥）、画像校准与反馈权重、画像 JSON 快照与签名、已确认记录库、资料库、目标与计划、外观模式、界面语言（`language`，默认 `zh-CN`）均用 Preferences 保存在本机；API Key 与检索 Key 通过 Asset Store 加密保存。已登录华为开发者网站申请发布签名，正在准备上架华为应用市场；已移除旧版本明文密钥迁移、旧版画像快照补字段、旧版恢复会话标题兼容等迁移代码，也不再保留演示数据播种标记。
 - **未接入意图框架**：未注册 `insight_intent.json`，暂不支持「对小艺说一句话唤起应用」；该能力需官方预置意图并在 AGC 审核。
 - **文档解析为抽取文字而非还原排版**：PDF 优先逐页文本（最多前 300 页，单页提取异常跳过），文字层为空时逐页渲染 OCR（最多前 12 页，失败弹窗）；Word 按 `<w:p>` 段落、PPT 按 `<a:p>` 段落抽取 `<w:t>`/`<a:t>` 并保留换行，PPT 幻灯片按页码自然序排序（slide2 不再排在 slide10 之后）；公式、批注、SmartArt 不参与；超长文本约 3000 字截断。
 - **音视频与翻译边界**：元数据提取与 WAV 离线转写在端侧完成；导入音频可在笔记内播放（AVPlayer），视频文件仅保留在沙箱并给出明确提示、暂不支持笔记内播放；云端 `/audio/transcriptions` 多数国产服务商（如 DeepSeek）不提供，单文件约 25MB 上限，不支持或未配置时弹窗暂不开放；HarmonyOS 无端侧翻译模型，翻译走云端，未配置时明确失败提示。
@@ -266,22 +265,19 @@ FlowNote/
 - **文件与媒体**：Camera Kit（CameraInput / PhotoOutput（photoAvailable 回调）/ PhotoSession / ImageReceiver 预览帧降级）、photoAccessHelper.PhotoViewPicker、DocumentViewPicker、PDFKit、`@ohos.zlib`、AVMetadataExtractor、Canvas `toDataURL`、纯算法 UTF-8 字节计算（100KB 校验）
 - **系统触达**：Notification Kit（复习通知）、Form Kit（`EntryFormAbility` + `WidgetCard`）
 - **可视化与检索**：`CanvasRenderingContext2D.arc()` 自绘环形饼图；`WebSearchService` 内置必应 RSS + 可选自定义端点
-- **测试**：`entry/src/test` 测试夹具与 14 个核心用例（`@ohos/hypium` 本地单元测试 + 应用内临时测试入口共用；`oh-package.json5` devDependencies 引入 `@ohos/hypium@1.0.30`）
+- **测试**：`entry/src/test` 测试夹具与 15 个核心用例（仅 `@ohos/hypium` 本地单元测试使用，应用内临时测试入口与 `TestPanel` 已移除；`oh-package.json5` devDependencies 引入 `@ohos/hypium@1.0.30`）
 
-## 八、测试与验收入口（临时）
+## 八、测试与验收（本地单元测试）
 
-测试代码与测试数据统一放在 `entry/src/test`，不参与主程序任何启动注入逻辑：
+测试代码与测试数据统一放在 `entry/src/test`，不参与主程序任何启动注入逻辑；应用内「测试入口（临时）」与 `TestPanel` 已移除：
 
 | 文件 | 说明 |
 |------|------|
 | `TestData.ets` | 4 会话 / 14 条记录夹具（来源 4/6/4、课堂 8 / 课下 6、待确认 3、已修正 1），以及超过 100KB 的超限会话夹具 |
-| `TestSuite.ets` | 14 个用例：夹具完整性、笔记状态与修正留痕、存储序列化往返与脏数据兜底、接力校验和与字节数、接力包构建/超限裁剪/篡改拒绝、接力合并去重与本地修改保护、复习卡/错题卡生成、设备识别与画像权重纯函数、端侧技能参数校验与统计、国际化词典完整性与动态键、距创建时长格式化、中英文 Prompt 与画像紧凑上下文、英文笔记规则（出题/疑点/分词）、存储未初始化失败如实返回 |
-| `LocalUnit.test.ets` / `List.test.ets` | `@ohos/hypium` 本地单元测试套件，逐个运行上述 14 个用例 |
+| `TestSuite.ets` | 15 个用例：夹具完整性、笔记状态与修正留痕、存储序列化往返与脏数据兜底、接力校验和与字节数、接力包构建/超限裁剪/篡改拒绝、接力合并去重与本地修改保护、复习卡/错题卡生成、设备识别与画像权重纯函数、端侧技能参数校验与统计、国际化词典完整性与动态键、距创建时长格式化、中英文 Prompt 与画像紧凑上下文、英文笔记规则（出题/疑点/分词）、存储未初始化失败如实返回、复习间隔重复排程纯算法 |
+| `LocalUnit.test.ets` / `List.test.ets` | `@ohos/hypium` 本地单元测试套件，逐个运行上述 15 个用例 |
 
-运行方式：
-
-1. **应用内临时入口**：左上角菜单 →「测试入口（临时）」→「运行全部测试」，逐项显示通过/失败与失败原因；测试仅使用内存夹具，不修改用户数据。该入口与 `entry/src/main/ets/components/TestPanel.ets` 为临时验收预留，正式发布前移除。
-2. **命令行本地单元测试**（本机 DevEco Studio 工具链，实测 14 个用例全部通过）：
+运行方式：**命令行本地单元测试**（本机 DevEco Studio 工具链，实测 15 个用例全部通过）：
 
 ```bash
 export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
@@ -290,6 +286,6 @@ export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
   --mode module -p module=entry@default -p product=default test --no-daemon
 ```
 
-结果位于 `entry/.test/default/intermediates/test/coverage_data/test_result.txt`（`Tests run: 14, Failure: 0, Error: 0, Pass: 14`）。
+运行后结果位于 `entry/.test/default/intermediates/test/coverage_data/test_result.txt`（`Tests run: 15, Failure: 0, Error: 0, Pass: 15`）。
 
-> 注意：`TestPanel.ets` 与 `Index.ets` 临时导入了 `../../../test/TestSuite`；移除临时测试入口时需同时删除该导入、菜单项与面板分支，但可保留 `entry/src/test` 供本地单测继续使用。
+> 说明：`TestPanel.ets` 与 `Index.ets` 中的临时测试入口导入、菜单项与面板分支均已移除；`entry/src/test` 保留供 `@ohos/hypium` 本地单测继续使用。
