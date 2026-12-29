@@ -22,6 +22,7 @@ export struct HandwritingBoard {
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private destroyed: boolean = false;
   private drawing: boolean = false;
   private activeTouchId: number = -1;
   private lastX: number = 0;
@@ -32,6 +33,10 @@ export struct HandwritingBoard {
   @State saving: boolean = false;
   @State penColor: string = '#212121';
   @State eraserOn: boolean = false;
+
+  aboutToDisappear(): void {
+    this.destroyed = true;
+  }
 
   private applyPenStyle(): void {
     this.ctx.lineCap = 'round';
@@ -145,7 +150,6 @@ export struct HandwritingBoard {
       return;
     }
     this.saving = true;
-    let file: fileIo.File | null = null;
     let path: string = '';
     try {
       // 导出前在底层铺白色背景，避免 PNG 透明背景在深色卡片上显示异常；
@@ -183,8 +187,17 @@ export struct HandwritingBoard {
       }
       path = context.filesDir + '/handwriting_' + Date.now().toString() + '_' +
         Math.floor(Math.random() * 100000).toString() + '.png';
-      file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
-      fileIo.writeSync(file.fd, buffer);
+      const file: fileIo.File = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
+      try {
+        await fileIo.write(file.fd, buffer);
+      } finally {
+        try { await fileIo.close(file); } catch (closeError) { /* 忽略 */ }
+      }
+
+      if (this.destroyed) {
+        try { await fileIo.unlink(path); } catch (cleanupError) { /* 忽略清理失败 */ }
+        return;
+      }
 
       if (this.onSave) {
         this.onSave('file://' + path);
@@ -192,15 +205,15 @@ export struct HandwritingBoard {
     } catch (error) {
       const e = error as BusinessError;
       if (path.length > 0) {
-        try { fileIo.unlinkSync(path); } catch (cleanupError) { /* 忽略清理失败 */ }
+        try { await fileIo.unlink(path); } catch (cleanupError) { /* 忽略清理失败 */ }
       }
-      showToast(this.getUIContext(), { message: t("保存失败：") + e.message, duration: 2200 });
+      if (!this.destroyed) {
+        showToast(this.getUIContext(), { message: t("保存失败：") + e.message, duration: 2200 });
+      }
     } finally {
-      // 无论写入成功与否都关闭文件句柄，避免泄漏
-      if (file !== null) {
-        try { fileIo.closeSync(file); } catch (closeError) { /* 忽略 */ }
+      if (!this.destroyed) {
+        this.saving = false;
       }
-      this.saving = false;
     }
   }
 
@@ -287,6 +300,7 @@ export struct HandwritingBoard {
         .onClick(() => { this.save(); })
         .margin({ top: Theme.SP_MD })
     }
+    .enabled(!this.saving)
     .opacity(this.language.length >= 0 ? 1 : 1)
     .width('100%')
     .height('100%')
