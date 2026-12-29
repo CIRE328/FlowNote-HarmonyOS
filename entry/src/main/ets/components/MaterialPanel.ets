@@ -214,14 +214,14 @@ export struct MaterialPanel {
     let kindMsg: string = t("文本导入成功");
     try {
       if (suffix === 'txt' || suffix === 'md') {
-        const stat: fileIo.Stat = fileIo.statSync(sandboxPath);
+        const stat: fileIo.Stat = await fileIo.stat(sandboxPath);
         if (stat.size > 2 * 1024 * 1024) {
           this.libImportBusy = false;
           DeviceService.removeSandboxFile(sandboxPath);
           showToast(this.getUIContext(), { message: t("文本文件超过 2MB，暂不支持导入"), duration: 2400 });
           return;
         }
-        text = fileIo.readTextSync(sandboxPath);
+        text = await fileIo.readText(sandboxPath);
         kindMsg = t("文本导入成功");
       } else {
         const parsed = await DocumentParseService.parse(sandboxPath, suffix);

@@ -519,9 +519,9 @@ export class CloudLLMService {
     const boundary: string = '----FlowNoteAudio' + Date.now().toString();
     let body: Uint8Array;
     try {
-      const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
+      const file: fileIo.File = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY);
       try {
-        const stat: fileIo.Stat = fileIo.statSync(file.fd);
+        const stat: fileIo.Stat = await fileIo.stat(file.fd);
         if (stat.size <= 0) {
           return CloudLLMService.fail(t('音频文件为空，无法转写'), 0, started);
         }
@@ -529,7 +529,7 @@ export class CloudLLMService {
           return CloudLLMService.fail(t('音频文件超过 25MB，暂不支持转写'), 0, started);
         }
         const buf: ArrayBuffer = new ArrayBuffer(stat.size);
-        const bytesRead: number = fileIo.readSync(file.fd, buf);
+        const bytesRead: number = await fileIo.read(file.fd, buf);
         if (bytesRead <= 0) {
           return CloudLLMService.fail(t('读取音频文件失败：') + t('文件为空或读取失败'), 0, started);
         }
@@ -554,7 +554,7 @@ export class CloudLLMService {
         body.set(midBytes, headBytes.length + fileBytes.length);
         body.set(tailBytes, headBytes.length + fileBytes.length + midBytes.length);
       } finally {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       }
     } catch (error) {
       const e: BusinessError = error as BusinessError;
